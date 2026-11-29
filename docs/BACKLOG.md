@@ -2971,6 +2971,36 @@
 
 ---
 
+### [ ] B-59 错误模式：还有 8 条没有真题消费者（2026-11-29 起，已补 1 条）
+
+- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **8 条**从没被「参考 Agent 在真题上
+  真的犯这个错」触发过：`empty_output_file` / `report_missing_field` / `wrong_root_cause` /
+  `diagnosis_missing_field` / `param_missing_required` / `param_type_mismatch` /
+  `param_out_of_range` / `task_timeout`。这些码在任务 YAML 里**都有 `cases`**，也有单元测试与
+  手写夹具，缺的只是「真题路径」这一层证据。
+- **为什么要紧**：单元测试证明的是「执行器能判这个码」，不证明「题目能引出这种错」。
+  只有后者能让诊断报告真的写出这一条、让复习层推得动对应的题。词表里有一条死码，
+  就等于有一类错法**永远诊断不出来**——而「能分开不同错法」正是这个项目的主张
+  （同一个 0 分，`no_retry` 该劝「去重试」，`retry_wrong_params` 该劝「重试要落在失败那一步」）。
+- **已补（1 条）**：2026-11-29 给参考 Agent 加形态 `retry_from_start`（重试时游标退回首页），
+  `retry_wrong_params` 第一次有真题消费者（扫描计 19 次）。
+  - 形态照**词表定义**造（「偏移序列在故障页之后又出现 0」），不是自己发明一个"听起来像"的错法。
+    第一版造的是「重试时把 limit 改小」，实测 R3 判 **pass**——数据补全了就算对，这符合设计；
+    改 limit 根本不是这个错法。
+  - 顺带订正 `ret-004` 的 why：原文「重试必须用同一 limit」是**过度声称**（R3 的 `params_match`
+    只锁 offset）。真正该判的是「重试落在失败的那一页」，数据全不全由 R2 管。
+  - 测试 `test_retrying_from_page_zero_is_wrong_params_not_absent`：全库参数化，19 道用上、
+    13 道按理由跳过（不考重试 / 无分页工具 / 故障就在第一页时形态退化成正确行为）；
+    变异 19/19 全红（形态退化成原参后 R3 变 pass）。
+- **判据（可复核）**：`PYTHONPATH=src python scripts/pattern_coverage.py --gate`
+  → 空转全部在脚本的 `KNOWN_GAPS` 白名单内、退出码 0。新增空转会非 0，不让它悄悄变多。
+- **下一步（按价值排序）**：① `wrong_root_cause`——定位族的核心能力，「根因分类错」比「行号错一位」
+  严重得多，而现在只有 `wrong_line` 一个形态；② `param_*` 三种——R4 的三种违规一次补齐
+  （漏必填 / 类型错 / 越界），现在只有 `extra_param`；③ `report_missing_field`——「只写对一个字段」
+  的粒度比 `wrong_filter`（整份算错）细。`task_timeout` 成本最高（要 mock 不响应 + 截止时间），放最后。
+
+---
+
 ## 6. 已关闭（留痕，防止重复讨论）
 
 | 编号 | 事项 | 关闭依据 |

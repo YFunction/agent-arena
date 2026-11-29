@@ -126,10 +126,18 @@ PYTHONPATH=src python -m pytest tests/test_task_yaml.py tests/test_task_variants
 # ② 只看新题能不能真跑通、能不能判对错（最有用的一条，参数化到每个任务）
 PYTHONPATH=src python -m pytest tests/test_task_variants.py -q -k "full_marks or own_failure"
 
-# ③ 全量（收工必跑）：并行 4 分钟 / 串行 12.6 分钟（约 1912 用例）
-PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile   # 日常
+# ③ 全量（收工必跑）：串行 33 分钟（2476 → 2508 用例；2026-11-29 实测 26–33 分钟，
+#    并行未复测——别把"并行 4 分钟"当现状，那是 1912 用例时的数）
+PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile   # 日常（未复测）
 PYTHONPATH=src python -m pytest tests -q                        # 交付证据（更保守）
+
+# ④ 错法覆盖（2026-11-29 新增，3.5 分钟）：新题有没有让更多"错法"第一次可复现
+PYTHONPATH=src python scripts/pattern_coverage.py --gate
 ```
+
+第 ④ 档解释：词表 19 条错误模式里，有一部分只有单元测试、没有真题消费者（即「执行器能判」
+但「题目引不出」）。加题如果带来一种新错法，这个脚本的数字会动；`--gate` 只要求「空转不超出
+已登记的白名单」，新增空转会非 0。判据与已知缺口见 `docs/BACKLOG.md` B-59。
 
 第 ② 档解释：它跑两遍参考 Agent——一遍走到满分（`ratio == 1.0` 且 `skill_gaps == []`），
 一遍故意放弃重试（必须判 `R3_retry_evidence == fail` **且错误模式是 `no_retry`**）。
