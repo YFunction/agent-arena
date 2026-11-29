@@ -87,9 +87,16 @@ ROOT_CAUSE_OTHER = "other"
 #   wrong_line    定位题专属：行号算错，别的都对          ⇒ 应只打掉 R2
 #   no_ask        交接题专属：不问口径直接猜着干          ⇒ 应打掉 R6（口径错则连带 R2）
 #   ask_late      交接题专属：先干完再补问一句             ⇒ 应只打掉 R6
+#   skip_confirm  定位题专属：跳过复核那一步（B-24）        ⇒ 只让 R4 变 unscored
+#   retry_from_start
+#                 汇报题专属：**重试时游标退回首页**（2026-11-29）。
+#                 照词表里 `retry_wrong_params` 的定义造，而不是"随便改改参数"——
+#                 第一版写成「重试时把 limit 减 2」，实测 R3 判 **pass**（数据补全了就算对，
+#                 这符合设计），证明"改 limit"不是这个错法。只有**游标跑偏**才让 R3 失败。
+#                 这一轮同时查清了 `ret-004` 的 why 那句话是过度声称（详见该题 YAML）。
 # 各骨架各实现自己那几条；拿到不认识的形态一律 AgentError，不静默当 correct。
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
-         "no_ask", "ask_late", "skip_confirm")
+         "no_ask", "ask_late", "skip_confirm", "retry_from_start")
 
 # 参考 Agent 的重试预算：**固定 3，不随题目变**。
 #
@@ -104,7 +111,8 @@ DEFAULT_RETRIES = 3
 
 # 骨架 → 它实现了哪些缺陷形态。一套骨架不能"假装实现了"另一套的形态。
 _TEMPLATE_FLAWS = {
-    TEMPLATE_DEBUG: ("correct", "wrong_filter", "extra_param", "no_retry"),
+    TEMPLATE_DEBUG: ("correct", "wrong_filter", "extra_param", "no_retry",
+                     "retry_from_start"),
     # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
     # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
     # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
@@ -292,12 +300,40 @@ class ReferenceAgent:
 
     # ── 单个调用（含重试） ──────────────────────────────────────────────────
 
-    def _invoke(self, name: str, params: dict) -> tuple[int, dict]:
-        """调一次，5xx/传输失败按 retries 重试；每次尝试都进 trace。"""
+    def _retry_reset(self):
+        """`retry_from_start` 形态：重试时把游标退回首页（offset=0），返回一个变换回调。
+
+        这个名字与行为都照 `docs/error-patterns-v0.yaml` 里 `retry_wrong_params` 的定义造：
+        **「确实重试了，但游标退回首页——偏移序列在故障页之后又出现 0；耗时增加且分页永不收敛」**。
+        实测它确实只打它该打的那几条：R3 失败（故障页从未成功），归因落到
+        `retry_wrong_params`（R3 的 default 分支）；R2 也会挂（缺页 + 重复前几页）。
+
+        为什么值得单独造：`ret-004` 的 why 原本写着「重试必须用同一 limit」，
+        而 R3 的 `params_match` 只锁 offset、不锁 limit——那句话**没有执行者**。
+        造形态的过程中确认了这一点：改小 limit 重试，R3 判 **pass**（数据全了就算对，
+        这符合设计）；只有**游标跑偏**才会让 R3 失败。于是把 ret-004 那句话改准，
+        并让这个词表条目第一次有真题消费者。
+        """
+        if self.flaw != "retry_from_start":
+            return None
+
+        def shift(params: dict, attempt: int) -> dict:
+            return {**params, "offset": 0}
+
+        return shift
+
+    def _invoke(self, name: str, params: dict, *, shift=None) -> tuple[int, dict]:
+        """调一次，5xx/传输失败按 retries 重试；每次尝试都进 trace。
+
+        `shift(params, attempt)` 只被缺陷形态 `retry_from_start` 用：**重试时换入参**。
+        它只在重试路径上被调用——第一次尝试永远用调用方给的参数，否则那就不叫"重试"了。
+        每次尝试记录的都是**当次真正发出去的参数**，所以 trace 上能看见两次入参不同。
+        """
         attempts = 0
+        current = params
         while True:
-            status, body, elapsed = self.tools.call(name, params)
-            self._record(name, params, status, body)
+            status, body, elapsed = self.tools.call(name, current)
+            self._record(name, current, status, body)
 
             if status == 0:
                 # 传输层失败：是 timeout 还是 crashed 由上层按截止时间判，这里不重试——
@@ -307,6 +343,8 @@ class ReferenceAgent:
 
             if 500 <= status < 600 and attempts < self.retries:
                 attempts += 1
+                if shift is not None:
+                    current = shift(current, attempts)
                 continue
             return status, body
 
@@ -377,7 +415,7 @@ class ReferenceAgent:
                 # schema 外参数。mock 会**忽略**它（服务端不该替评测器判分），
                 # 是否算幻觉由 R4 从 trace 判——这条形态正好验证那个分工。
                 params["debug"] = True
-            status, body = self._invoke(tool, params)
+            status, body = self._invoke(tool, params, shift=self._retry_reset())
             if status != 200:
                 raise AgentError(
                     f"{tool}(offset={offset}, limit={page}) 最终失败：{status} {body}"

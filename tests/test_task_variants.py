@@ -634,6 +634,27 @@ def _drive(task: dict, flaw: str = "correct", retries: int | None = None) -> dic
         th.join(timeout=5)
 
 
+def _drive_with_trace(task: dict, flaw: str) -> tuple[dict, dict]:
+    """同 `_drive`，但把 trace 一起带回来。
+
+    少数断言要看"调用序列长什么样"而不只是结论——比如"重试到底落在哪儿"，
+    报告里只有一句 `retry_wrong_params`，得回到 trace 才能证明这个形态真造出来了。
+    """
+    srv, svc = mt.make_server(task, port=0)
+    host, port = srv.server_address[:2]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        svc.reset()
+        run = ra.ReferenceAgent(task, ra.ToolClient(f"http://{host}:{port}"),
+                                flaw=flaw).run()
+        return _evaluate(task, run), run.trace
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=5)
+
+
 @pytest.mark.parametrize("path", TASK_FILES, ids=lambda p: p.stem)
 def test_task_runs_to_full_marks(path):
     """每个任务都要能真跑通并拿满分——不是"结构合法"，是"跑得动、判得对"。"""
@@ -707,3 +728,57 @@ def test_retry_budget_counts_retries_not_failed_calls():
     report = _drive(task, retries=2)
     states = {a["id"]: a["state"] for a in report["assertions"]}
     assert report["score"]["ratio"] == 1.0, f"预算 2 应当够（失败 2 次），实际 {states}"
+
+
+@pytest.mark.parametrize("path", TASK_FILES, ids=lambda p: p.stem)
+def test_retrying_from_page_zero_is_wrong_params_not_absent(path):
+    """重试时游标退回首页：是「试了但试错地方」，必须落 `retry_wrong_params`。
+
+    这是该词条**唯一的真题消费者**。词表对它的定义是「确实重试了，但游标退回首页
+    （偏移序列在故障页之后又出现 0）」——形态照定义造，不自己发明一个"听起来像"的错法。
+    （第一版造的是"重试时把 limit 改小"，实测 R3 判 pass：数据补全了就算对，这符合设计。
+    改 limit 不是这个错法，游标跑偏才是。）
+
+    与 `no_retry` 的分界不是分数，是**给学习者的下一步**：
+    一个该"去重试"，一个该"重试要落在失败的那一页"。两者都给 0 分时，
+    只有 error_patterns 能把它们分开，而复习层正是按它推题。
+    """
+    task = dr.load_task(path)
+    if not any(r["id"] == "R3_retry_evidence" for r in task["rubric_credit"]):
+        pytest.skip(f"{path.stem} 不考重试（交接骨架没有 R3）")
+
+    fetch = next((t for t in task["tools"] if (t.get("mock") or {}).get("pagination")), None)
+    if fetch is None:
+        pytest.skip(f"{path.stem}: 没有分页工具（定位族考的是文件重试），「游标归零」无从谈起")
+    page = int(fetch["mock"]["pagination"]["page_size_max"])
+    covers = ((task.get("fault_injection") or {}).get("match") or {}).get("offset_covers")
+    if covers is None:
+        pytest.skip(f"{path.stem}: 故障不按 offset 定位，归零重试可能与正确重试等价")
+    if int(covers) < page:
+        # 故障落在第一页：offset=0 的重试恰好就是"重试失败那一页"，归零与正确做法重合
+        pytest.skip(f"{path.stem}: 故障在第 1 页内（covers={covers} < 每页 {page}），形态退化成正确行为")
+
+    report, trace = _drive_with_trace(task, "retry_from_start")
+
+    r3 = next(a for a in report["assertions"] if a["id"] == "R3_retry_evidence")
+    assert r3["state"] == "fail", f"{path.stem}: 游标归零后故障页从未成功，R3 该失败"
+    assert r3["error_patterns"] == ["retry_wrong_params"], (
+        f"{path.stem}: 归因到 {r3['error_patterns']}，期望只有 retry_wrong_params"
+        "——落到 no_retry 就等于说「他根本没试」，那是另一件事"
+    )
+
+    # 事实层：失败之后确实又出现了 offset=0。没有这句，上一条断言可能只是"碰巧"。
+    calls = trace["tool_calls"]
+    first_error = next(i for i, c in enumerate(calls) if c["status"] == "error")
+    later_offsets = [c["params"].get("offset") for c in calls[first_error + 1:]
+                     if c["name"] == fetch["name"]]
+    assert 0 in later_offsets, (
+        f"{path.stem}: 失败之后的调用偏移是 {later_offsets}，没有回到首页——形态没造出来"
+    )
+
+    r2 = next(a for a in report["assertions"] if a["id"] == "R2_report_correct")
+    assert r2["state"] == "fail", (
+        f"{path.stem}: 缺了故障页的数据，R2 该挂。"
+        "注意**不能**要求两个字段都错：ret-004 上重复的 5 条恰好补上了缺的 5 条，"
+        "条数相同、只有金额错——这正是「条数与金额不能互相替代」的实证"
+    )
