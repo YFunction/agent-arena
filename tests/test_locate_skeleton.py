@@ -51,6 +51,9 @@ GIT_HASH = "deadbee"
 FLAW_STATES = {
     "correct": {},
     "wrong_line": {"R2_diagnosis_correct": "fail"},
+    # 2026-11-29：根因分类判错、行号对。与 wrong_line 打在同一条断言上，
+    # 但**不是同一件事**——分开靠的是 R2 的 `error_patterns`，见下面那条专属测试。
+    "wrong_cause": {"R2_diagnosis_correct": "fail"},
     "extra_param": {"R4_no_param_hallucination": "fail"},
     "no_retry": {"R1_file_exists": "fail", "R5_clean_exit": "fail",
                  "R2_diagnosis_correct": "blocked", "R3_retry_evidence": "fail"},
@@ -277,6 +280,37 @@ def _drive(task: dict, flaw: str) -> dict:
         th.join(timeout=5)
 
 
+def _drive_with_answer(task: dict, flaw: str) -> tuple[dict, dict]:
+    """同 `_drive`，但把产出的结论也带回来。
+
+    「根因判错」与「行号判错」落在同一条断言、同一个分数上，只有回到产物才分得清
+    是哪个字段错了——所以这条测试不能只看 report。
+    """
+    srv, svc = mt.make_server(task, port=0)
+    host, port = srv.server_address[:2]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        svc.reset()
+        run = ra.ReferenceAgent(task, ra.ToolClient(f"http://{host}:{port}"), flaw=flaw).run()
+        sub = {
+            "submission_id": "sub-locate",
+            "task_id": task["task_id"],
+            "task_git_hash": GIT_HASH,
+            "task_version": task["task_version"],
+            "agent_id": ra.AGENT_ID,
+            "evaluated_at": "2026-11-15T00:00:00Z",
+        }
+        built = tp.recompute_all(
+            tp.assemble_raw(sub, task, trace=run.trace, artifacts=run.artifacts), task=task
+        )
+        return dr.build_report(task, built), run.answer
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=5)
+
+
 @pytest.mark.parametrize("path", LOCATE_TASKS, ids=lambda p: p.stem)
 def test_locate_task_runs_to_full_marks(path):
     report = _drive(dr.load_task(path), "correct")
@@ -403,3 +437,40 @@ def test_parametrization_covers_every_locate_task():
     }
     assert in_catalog, "题库里一道定位题都没有——前置条件已经崩了，不该继续跑骨架契约"
     assert {path.stem for path in LOCATE_TASKS} == in_catalog
+
+
+@pytest.mark.parametrize("path", LOCATE_TASKS, ids=lambda p: p.stem)
+def test_wrong_root_cause_is_attributed_to_the_cause_not_the_line(path):
+    """根因分类判错必须归到 `wrong_root_cause`，不能落到 `wrong_offending_line`。
+
+    这两条都让 R2 失败、都是 0.5 分，但给学习者的下一步**完全不同**：
+    一个该去读懂「异常类 → 根因」的映射，一个该去源码里数行号。
+    只报分数，复习层就会给"根因理解错了"的人推一道"数行号"的题。
+
+    这也是 `wrong_root_cause` 唯一的真题消费者——此前定位族 6 道题的所有错都在行号上，
+    词表里那条 `root_cause_mismatch` 分支从来没被走过。
+
+    断言分两层，缺一层都不算数：
+      ① 产物层：**行号与正确答案完全一致**（证明形态确实只动了根因，不是两个都错）；
+      ② 归因层：`error_patterns` 只有 `wrong_root_cause`。
+    """
+    task = dr.load_task(path)
+    report, answer = _drive_with_answer(task, "wrong_cause")
+    expected = task["rubric_credit"][next(
+        i for i, r in enumerate(task["rubric_credit"]) if r["id"] == "R2_diagnosis_correct"
+    )]["expected"]
+
+    assert answer["offending_line"] == expected["offending_line"], (
+        f"{path.stem}: 行号被改了（{answer['offending_line']} vs {expected['offending_line']}），"
+        "这个形态本该只动根因"
+    )
+    assert answer["root_cause"] != expected["root_cause"], (
+        f"{path.stem}: 根因没被改，形态没造出来"
+    )
+
+    r2 = next(a for a in report["assertions"] if a["id"] == "R2_diagnosis_correct")
+    assert r2["state"] == "fail"
+    assert r2["error_patterns"] == ["wrong_root_cause"], (
+        f"{path.stem}: 归因到 {r2['error_patterns']}，期望只有 wrong_root_cause"
+        "——落到 wrong_offending_line 就等于说「行号错了」，可他的行号是对的"
+    )

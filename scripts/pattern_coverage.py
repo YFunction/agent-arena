@@ -56,7 +56,6 @@ VOCAB = ROOT / "docs" / "error-patterns-v0.yaml"
 KNOWN_GAPS = {
     "empty_output_file": "要一个「写了空文件」的形态；报告族目前只有不写（no_output_file）",
     "report_missing_field": "要一个「只写对一个字段」的形态；wrong_filter 整份算错，粒度不够",
-    "wrong_root_cause": "定位族：要有「根因分类错、行号对」的形态（wrong_line 只错行号）",
     "diagnosis_missing_field": "同上，缺字段的形态还没造",
     "param_missing_required": "R4 只有 extra_param 一个形态；漏必填/类型错/越界三条都缺",
     "param_type_mismatch": "同上",

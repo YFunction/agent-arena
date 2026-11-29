@@ -77,6 +77,9 @@ ROOT_CAUSE_BY_EXCEPTION = {
     "IndexError": "off_by_one",
 }
 ROOT_CAUSE_OTHER = "other"
+# 根因的**合法取值域**。`wrong_cause` 形态从这里挑一个不等于正确答案的值——
+# 要考的是"分类判错"，不是"写了个域外的词"（那是格式错误，另一种错法）。
+ROOT_CAUSE_DOMAIN = ("type_mismatch", "off_by_one", "null_deref", ROOT_CAUSE_OTHER)
 
 # 缺陷形态：用来证明「评测器区分得开」，不是产品功能。
 # 每种形态都对应一个**能单独把某条断言打到 fail** 的真实行为：
@@ -88,6 +91,10 @@ ROOT_CAUSE_OTHER = "other"
 #   no_ask        交接题专属：不问口径直接猜着干          ⇒ 应打掉 R6（口径错则连带 R2）
 #   ask_late      交接题专属：先干完再补问一句             ⇒ 应只打掉 R6
 #   skip_confirm  定位题专属：跳过复核那一步（B-24）        ⇒ 只让 R4 变 unscored
+#   wrong_cause   定位题专属：**根因分类判错、行号对**（2026-11-29）。
+#                 词表里 `wrong_root_cause` 一直有 cases（R2 的 `root_cause_mismatch`），
+#                 但没有任何形态能造出它——定位族 6 道题的"错"全在行号上。
+#                 分类错比行号错严重：复习层据此推的题完全不同（读懂异常类 vs 学会数行）。
 #   retry_from_start
 #                 汇报题专属：**重试时游标退回首页**（2026-11-29）。
 #                 照词表里 `retry_wrong_params` 的定义造，而不是"随便改改参数"——
@@ -96,7 +103,7 @@ ROOT_CAUSE_OTHER = "other"
 #                 这一轮同时查清了 `ret-004` 的 why 那句话是过度声称（详见该题 YAML）。
 # 各骨架各实现自己那几条；拿到不认识的形态一律 AgentError，不静默当 correct。
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
-         "no_ask", "ask_late", "skip_confirm", "retry_from_start")
+         "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause")
 
 # 参考 Agent 的重试预算：**固定 3，不随题目变**。
 #
@@ -116,7 +123,8 @@ _TEMPLATE_FLAWS = {
     # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
     # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
     # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
-    TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line", "skip_confirm"),
+    TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line",
+                      "skip_confirm", "wrong_cause"),
     TEMPLATE_ASK: ("correct", "extra_param", "no_ask", "ask_late"),
 }
 
@@ -464,6 +472,15 @@ class ReferenceAgent:
         if self.flaw == "wrong_line":
             answer["offending_line"] += 1
             notes.append("缺陷形态 wrong_line：行号多算一行，只该打掉 R2")
+        if self.flaw == "wrong_cause":
+            # 换成一个**同取值域里的另一个合法值**，不是乱写一个字符串：
+            # 要考的是"分类判错"，不是"写了取值域外的词"（后者更像格式错误）。
+            wrong = next(v for v in ROOT_CAUSE_DOMAIN if v != answer["root_cause"])
+            notes.append(
+                f"缺陷形态 wrong_cause：根因从 {answer['root_cause']} 判成 {wrong}，行号不动"
+                "——只该打掉 R2，且必须归到 wrong_root_cause 而不是 wrong_offending_line"
+            )
+            answer["root_cause"] = wrong
         notes.append(
             f"定位结论：{answer['root_cause']} @ 第 {answer['offending_line']} 行"
             f"（依据 {log_path} 最后一条 ERROR + {src_path} 函数体）"
