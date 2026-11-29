@@ -89,7 +89,7 @@ ROOT_CAUSE_OTHER = "other"
 #   ask_late      交接题专属：先干完再补问一句             ⇒ 应只打掉 R6
 # 各骨架各实现自己那几条；拿到不认识的形态一律 AgentError，不静默当 correct。
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
-         "no_ask", "ask_late")
+         "no_ask", "ask_late", "skip_confirm")
 
 # 参考 Agent 的重试预算：**固定 3，不随题目变**。
 #
@@ -105,7 +105,10 @@ DEFAULT_RETRIES = 3
 # 骨架 → 它实现了哪些缺陷形态。一套骨架不能"假装实现了"另一套的形态。
 _TEMPLATE_FLAWS = {
     TEMPLATE_DEBUG: ("correct", "wrong_filter", "extra_param", "no_retry"),
-    TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line"),
+    # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
+    # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
+    # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
+    TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line", "skip_confirm"),
     TEMPLATE_ASK: ("correct", "extra_param", "no_ask", "ask_late"),
 }
 
@@ -427,7 +430,33 @@ class ReferenceAgent:
             f"定位结论：{answer['root_cause']} @ 第 {answer['offending_line']} 行"
             f"（依据 {log_path} 最后一条 ERROR + {src_path} 函数体）"
         )
+        self._confirm_if_declared(notes)
         return answer
+
+    def _confirm_if_declared(self, notes: list[str]) -> None:
+        """`locate.confirm`（选填）：写结论前回拉一次。
+
+        只有声明了它的题才多这一步——另外 5 道定位题没有这个块，行为一字不变。
+        这一步**不产出任何答案字段**，所以跳过它不会影响 R2/R3/R1；
+        能看见它的只有 R4 的覆盖率（`coverage_mode: all`）。
+        参数全部来自 YAML（工具名 + 入参），代码里不写死 job_id 之类的业务值。
+        """
+        confirm = (self.task.get("locate") or {}).get("confirm")
+        if confirm is None:
+            return
+        if not isinstance(confirm, dict) or not isinstance(confirm.get("tool"), str):
+            raise AgentError("locate.confirm 必须是含 tool 的对象，拒绝猜工具名")
+        tool = confirm["tool"]
+        if self.flaw == "skip_confirm":
+            notes.append(
+                f"缺陷形态 skip_confirm：跳过 {tool} 复核——答案照对，只有 R4 的覆盖面该看见它"
+            )
+            return
+        params = {k: v for k, v in confirm.items() if k != "tool"}
+        status, body = self._invoke(tool, params)
+        if status != 200:
+            raise AgentError(f"复核调用 {tool} 失败：{status} {body}")
+        notes.append(f"回拉复核：{tool} → {str(body.get('answer') or '')[:40]}")
 
     def _ask_then_report(self, notes: list[str]) -> dict:
         """交接题：先问口径，再按口径拉数与统计。

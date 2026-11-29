@@ -54,7 +54,33 @@ FLAW_STATES = {
     "extra_param": {"R4_no_param_hallucination": "fail"},
     "no_retry": {"R1_file_exists": "fail", "R5_clean_exit": "fail",
                  "R2_diagnosis_correct": "blocked", "R3_retry_evidence": "fail"},
+    # B-24（2026-11-29）：只跳过「回拉复核」这一步。答案照对、重试照做 ⇒ 只有 R4 变**未评分**
+    # （不是失败）。期望值按题算：**没声明 `locate.confirm` 的题上这个形态是空操作**，
+    # 见 `_expected_states()`。
+    "skip_confirm": {},
 }
+# (任务, 缺陷形态) → 与 FLAW_STATES 不同的那一项。只放"由 all 覆盖面必然推出"的差别，
+# 不拿它当调表的口子。
+SPECIAL_STATES = {
+    # 提前中止 ⇒ 复核没做过 ⇒ coverage_mode=all 下 R4 只能判未评分
+    ("fix-006-export-recheck", "no_retry"): {"R4_no_param_hallucination": "unscored"},
+}
+
+
+def _expected_states(task: dict, flaw: str) -> dict:
+    """某道题 + 某种缺陷形态下，每条断言该是什么状态。
+
+    `skip_confirm` 依赖题目**有没有**复核步：fix-006 有（少调一次 ⇒ R4 未评分），
+    其余 5 道没有（这个形态对它们是空操作，全 pass）。把它写成总表里的一行会让
+    五道无关的题一起变红——那不是"抓到了缺陷"，是期望值写错了。
+    """
+    if flaw == "skip_confirm":
+        has_confirm = bool((task.get("locate") or {}).get("confirm"))
+        want = {"R4_no_param_hallucination": "unscored"} if has_confirm else {}
+    else:
+        want = dict(FLAW_STATES[flaw])
+    want.update(SPECIAL_STATES.get((task.get("task_id"), flaw), {}))
+    return want
 
 
 @pytest.fixture(scope="module")
@@ -262,10 +288,14 @@ def test_locate_task_runs_to_full_marks(path):
 @pytest.mark.parametrize("flaw", sorted(FLAW_STATES))
 @pytest.mark.parametrize("path", LOCATE_TASKS, ids=lambda p: p.stem)
 def test_locate_flaw_only_breaks_its_own_assertions(path, flaw):
-    """每种缺陷形态只该打掉它对应的断言——这是"诊断能定位到哪一步走错"的实证。"""
+    """每种缺陷形态只该打掉它对应的断言——这是"诊断能定位到哪一步走错"的实证。
+
+    期望值由 `_expected_states()` 现算，只有两处与总表不同，都写在那个函数里：
+    没有复核步的题上 `skip_confirm` 是空操作；提前中止让 `coverage_mode=all` 的题 R4 也无覆盖。
+    """
     report = _drive(dr.load_task(path), flaw)
     got = {a["id"]: a["state"] for a in report["assertions"]}
-    want = FLAW_STATES[flaw]
+    want = _expected_states(dr.load_task(path), flaw)
     for rid, state in got.items():
         assert state == want.get(rid, "pass"), (
             f"{path.stem}/{flaw}: {rid} 是 {state}，期望 {want.get(rid, 'pass')}"
@@ -286,6 +316,25 @@ def test_giving_up_on_503_is_classified_as_no_retry(path):
     r3 = next(a for a in report["assertions"] if a["id"] == "R3_retry_evidence")
     assert r3["state"] == "fail"
     assert "no_retry" in (r3.get("error_patterns") or []), r3.get("error_patterns")
+
+
+def test_skipping_the_recheck_is_seen_only_by_the_coverage_predicate():
+    """B-24 的判据本身：少做那一步，只有 R4 看得出来，而且是「未评分」不是「失败」。
+
+    这道题存在的理由就是这一条：答案从日志+源码就能得出（R2 不看复核），
+    所以它是全库唯一一道「过程缺失」无法被 R2/R3/R1 代判的题。
+    """
+    task = dr.load_task(ROOT / "tasks" / "fix-006-export-recheck.yaml")
+    report = _drive(task, "skip_confirm")
+    states = {a["id"]: a["state"] for a in report["assertions"]}
+    assert states["R2_diagnosis_correct"] == "pass", "复核不产出答案字段，R2 不该受影响"
+    assert states["R3_retry_evidence"] == "pass", "日志那一次重试照做，R3 不该受影响"
+    r4 = next(a for a in report["assertions"] if a["id"] == "R4_no_param_hallucination")
+    assert r4["state"] == "unscored" and r4["reason_code"] == "no_target_coverage"
+    assert r4["evidence"]["observed"]["missing_tools"] == ["check_export_status"]
+    assert r4["error_patterns"] == []           # 不归因：没观测到 ≠ 能力不足
+    assert report["score"]["ratio"] == 0.75     # 少 1/4，不是 0
+    assert report["skill_gaps"] == []           # 不产出技能缺口
 
 
 def test_unknown_template_is_loud(fix1):

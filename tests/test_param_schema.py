@@ -532,20 +532,25 @@ def test_coverage_all_with_single_target_tool_is_a_vacuous_declaration():
         ae.evaluate_param_schema(s, None)
 
 
-def test_no_task_declares_coverage_mode_yet():
-    """反证条件（刻意钉住）：没有一道题写 coverage_mode。
+def test_coverage_mode_has_exactly_one_consumer_and_it_is_the_multi_target_task():
+    """白名单只有一行：`fix-006`（2026-11-29，B-24 的第一道双目标题）。其余 30 道都没有。
 
     订正（2026-11-28 外评）：**不是「30 道题全是单目标」**——26 道声明一个目标工具，
     交接族 4 道（`ask-001`…`ask-004`）声明两个（`[ask_policy, fetch_orders]`，靠 `base_task` 继承）。
     它们仍然没写这个键：那两个工具各有专门断言在管（R6 管有没有问、R2 管数据对不对），
     在它们上面写 `all` 只会多扣一次分，不多区分一类人。
 
-    出现第一道**靠它才区分得出来**的题时这条会红——那是**该红**：把白名单改成那几道题的 id，
-    顺便确认 `all` 不只是执行器里的一段死分支。
+    再有人写这个键，这条会红——**不是禁止，是要求在这里登记一行**，并顺便回答
+    「为什么这道题的这一步不能被 R2/R3/R1 代判」。答不上来，它就是影子断言。
     """
-    declared = [p.name for p in sorted((ROOT / "tasks").glob("*.yaml"))
-                if "coverage_mode" in p.read_text(encoding="utf-8")]
-    assert declared == []
+    declared = sorted(p.stem for p in (ROOT / "tasks").glob("*.yaml")
+                      if "coverage_mode" in p.read_text(encoding="utf-8"))
+    assert declared == ["fix-006-export-recheck"]
+
+    task = dr.load_task(ROOT / "tasks" / "fix-006-export-recheck.yaml")
+    r4 = next(r for r in task["rubric_credit"] if r["id"].startswith("R4"))
+    assert r4["expected"]["coverage_mode"] == "all"
+    assert len(r4["expected"]["target_tools"]) == 2, "all 至少要两个工具，否则是空声明"
 
 
 # ---------------------------------------------------------------------------
