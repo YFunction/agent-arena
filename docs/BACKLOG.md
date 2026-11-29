@@ -2971,10 +2971,10 @@
 
 ---
 
-### [ ] B-59 错误模式：还有 8 条没有真题消费者（2026-11-29 起，已补 1 条）
+### [ ] B-59 错误模式：还有 7 条没有真题消费者（2026-11-29 起，已补 2 条）
 
-- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **8 条**从没被「参考 Agent 在真题上
-  真的犯这个错」触发过：`empty_output_file` / `report_missing_field` / `wrong_root_cause` /
+- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **7 条**从没被「参考 Agent 在真题上
+  真的犯这个错」触发过：`empty_output_file` / `report_missing_field` /
   `diagnosis_missing_field` / `param_missing_required` / `param_type_mismatch` /
   `param_out_of_range` / `task_timeout`。这些码在任务 YAML 里**都有 `cases`**，也有单元测试与
   手写夹具，缺的只是「真题路径」这一层证据。
@@ -2982,7 +2982,7 @@
   只有后者能让诊断报告真的写出这一条、让复习层推得动对应的题。词表里有一条死码，
   就等于有一类错法**永远诊断不出来**——而「能分开不同错法」正是这个项目的主张
   （同一个 0 分，`no_retry` 该劝「去重试」，`retry_wrong_params` 该劝「重试要落在失败那一步」）。
-- **已补（1 条）**：2026-11-29 给参考 Agent 加形态 `retry_from_start`（重试时游标退回首页），
+- **已补（2 条）**：见下面两段。（重试时游标退回首页），
   `retry_wrong_params` 第一次有真题消费者（扫描计 19 次）。
   - 形态照**词表定义**造（「偏移序列在故障页之后又出现 0」），不是自己发明一个"听起来像"的错法。
     第一版造的是「重试时把 limit 改小」，实测 R3 判 **pass**——数据补全了就算对，这符合设计；
@@ -2992,12 +2992,22 @@
   - 测试 `test_retrying_from_page_zero_is_wrong_params_not_absent`：全库参数化，19 道用上、
     13 道按理由跳过（不考重试 / 无分页工具 / 故障就在第一页时形态退化成正确行为）；
     变异 19/19 全红（形态退化成原参后 R3 变 pass）。
+- **已补（第 2 条，2026-11-29 晚）**：形态 `wrong_cause`——**根因分类判错、行号不动**。
+  `wrong_root_cause` 第一次有真题消费者（6 道定位题全跑通）。
+  - 为什么这条比行号错严重：两者都让 R2 失败、都是 0.5 分，但下一步动作完全相反——
+    一个该去读懂「异常类 → 根因」的映射，一个该去源码里数行号。只报分数，复习层就会给
+    「根因理解错了」的人推一道「数行号」的题。
+  - 形态从**同取值域**里挑另一个合法值（`ROOT_CAUSE_DOMAIN`），不是随便写个域外词——
+    后者是格式错误，另一种错法。
+  - 测试 `test_wrong_root_cause_is_attributed_to_the_cause_not_the_line`：断言分两层，
+    产物层（行号与正确答案完全一致，证明形态只动根因）+ 归因层（只有 `wrong_root_cause`）。
+    变异 2/2：形态失效 ⇒ 6 道全红在「根因没被改」；形态顺手也改行号 ⇒ 6 道全红在「行号被改了」。
 - **判据（可复核）**：`PYTHONPATH=src python scripts/pattern_coverage.py --gate`
   → 空转全部在脚本的 `KNOWN_GAPS` 白名单内、退出码 0。新增空转会非 0，不让它悄悄变多。
-- **下一步（按价值排序）**：① `wrong_root_cause`——定位族的核心能力，「根因分类错」比「行号错一位」
-  严重得多，而现在只有 `wrong_line` 一个形态；② `param_*` 三种——R4 的三种违规一次补齐
-  （漏必填 / 类型错 / 越界），现在只有 `extra_param`；③ `report_missing_field`——「只写对一个字段」
-  的粒度比 `wrong_filter`（整份算错）细。`task_timeout` 成本最高（要 mock 不响应 + 截止时间），放最后。
+- **下一步（按价值排序）**：① `param_*` 三种——R4 的三种违规一次补齐（漏必填 / 类型错 / 越界），
+  现在只有 `extra_param` 一个形态，而 R4 的四条 error_patterns 里有三条没被真题走过；
+  ② `report_missing_field` / `diagnosis_missing_field`——「只写对一个字段」的粒度比整份算错细，
+  两族可以共用一个形态实现，一次补两条；③ `task_timeout` 成本最高（要 mock 不响应 + 截止时间），放最后。
 
 ---
 
