@@ -1456,9 +1456,9 @@ def evaluate_param_schema(spec: dict, trace: dict | None,
                      "covered_tools": covered, "missing_tools": missing,
                      "target_call_count": target_calls, "checked_calls": checked_calls},
                     f"声明了 coverage_mode=all，但 {missing} 一次都没被调用："
-                    "被声明的检查面没走完，R4 只能对调过的那部分说话，判 unscored、不归因；"
-                    "「这一步没做」该由要求该工具的断言（R1/R2/R3/序列断言）判 fail，"
-                    "不由参数合规来代判",
+                    "被声明的检查面没走完，R4 只能对调过的那部分说话，判 unscored、不归因。"
+                    "没观测到这条调用，就无从判断它的入参；「这一步该不该做」由题面的其它断言"
+                    "（产物/结论/序列）去管，本题有没有那类断言与本条无关——本条只报告没看到",
                 )
         elif target_calls == 0:
             return unscored(

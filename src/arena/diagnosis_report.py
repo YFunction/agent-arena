@@ -73,14 +73,14 @@ class ReportError(ValueError):
 #
 # 合并规则只有三条，都能一眼说清（规则越"聪明"，越没人敢用）：
 #   1. 字典：递归合并。子文件写了的键覆盖，没写的继承。
-#   2. rubric_gate / rubric_credit（按 `id`）、tools（按 `name`）：**按 id 合并**——
+#   2. rubric_gate / rubric_credit（键是 `id`）、tools（键是 `name`）：**按键合并**——
 #      子文件只写要改的那一条断言/工具，其余从母本继承。出现母本没有的 id ⇒ 报错，
 #      不让一个拼错的 id 静默变成"新增了一条断言"。
 #   3. 其余列表（如 `test_inputs.orders_fixture`）：**整体替换**。测试数据不做元素级合并——
 #      两份数据按下标混起来，期望值就对不上了，而且没人能一眼看出结果是什么。
 #   4. `tools_append`：**只能新增工具**，不能改已有条目（2026-11-29 / B-24）。
-#      规则 2 的报错原文写着"要新增就整份替换这个列表"，但 `tools` 在 `_ID_MERGE_KEYS` 里、
-#      按 id 合并是无条件的——那句话根本做不到。变体想给骨架加一个工具（定位题加"回拉复核"
+#      规则 2 原来的报错写着"要新增就整份替换这个列表"，但 `tools` 在 `_ID_MERGE_KEYS` 里、
+#      按键合并是无条件的——那句话根本做不到（2026-11-29 已把文案改成指向 `tools_append`）。变体想给骨架加一个工具（定位题加"回拉复核"
 #      通道）时无路可走，只好去新建骨架。这里补一个显式的、只能加不能改的入口：
 #      名字与已有工具重复即报错（拼错名字仍会在 `tools` 里报错，不会静默变成新增）。
 _ID_MERGE_KEYS = {"rubric_gate": "id", "rubric_credit": "id", "tools": "name"}
@@ -112,9 +112,12 @@ def _merge_by_id(base_list: list, patch_list: list, id_key: str, trail: str) -> 
             raise ReportError(f"{trail} 的补丁项必须带 {id_key}，否则无法判断它在改哪一条：{item!r}")
         key = item[id_key]
         if key not in index:
+            hint = ("要新增工具请写 tools_append（只能加、不能改）"
+                    if id_key == "name"
+                    else "这条只能改、不能新增")
             raise ReportError(
-                f"{trail} 里没有 {id_key}={key}。补丁只改已有条目，不能新增"
-                "（要新增就整份替换这个列表）——先确认是不是拼错了"
+                f"{trail} 里没有 {id_key}={key}。补丁只改已有条目——{hint}；"
+                "也先确认一下是不是拼错了"
             )
         i = index[key]
         out[i] = _merge_dict(out[i], item, f"{trail}[{key}]")
