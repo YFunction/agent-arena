@@ -63,6 +63,11 @@ python scripts/new_task.py --check ret-009-xxx          # 只查这一道，实�
 **不需要在任何清单里登记任务**：任务库靠 `tasks/*.yaml` 通配发现（`TASK_FILES = sorted(TASKS_DIR.glob("*.yaml"))`），
 放进去就会被所有测试遍历到。唯一要手改的清单是 §3 那四张映射表/常量。
 
+**变体要给骨架加一个新工具，只能写 `tools_append`**（2026-11-29 / B-24）：`tools` 是**按 name 合并**的，
+补丁里出现母本没有的名字会直接报错（防拼错变成静默新增）；`tools_append` 是唯一的加工具入口，
+只能新增不能改，名字与已有工具重复同样报错。想改已有工具照旧写 `tools`。
+（第一道用到它的是 `fix-006-export-recheck`：给定位流程加了一个"回拉复核"通道。）
+
 **第 2 步：写头部。** 必须写全 `base_task` / `task_id`（不能与母本撞）/ `task_version` /
 `title` / `primary_skill_id` / `secondary_skill_ids` / `variant_template_id` / `variant_meta`（三键）。
 `task_version` 的规则是硬的：**改断言、改期望值、改工具 schema 必须抬版本号**，

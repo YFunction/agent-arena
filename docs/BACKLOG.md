@@ -1671,7 +1671,7 @@
   不是"等 B-22"，是"B-22 的结论正好确认它该一直 reserved"。
 - **裁判**：上面那条锁测试 + `pytest tests/test_trace_pipeline.py -q` 全绿。
 
-### [ ] B-24 TD-030 / TD-031：语义借码 + 多目标覆盖率谓词
+### [x] B-24 TD-030 / TD-031：语义借码 + 多目标覆盖率谓词 — 2026-11-29 关闭
 
 - **是什么**：TD-030「无目标覆盖」借用了 `trace_invalid` 这个码，语义不精确；TD-031 无 `coverage_mode: any|all`。
 - **为什么现在不做**：**26 道单工具 + 4 道交接族双工具**（`ask-001`…`ask-004` 的 R4 是
@@ -1710,7 +1710,29 @@
   `coverage_mode`。第一道多目标任务落地时这条会红——**那是该红**，届时把它改成白名单，
   顺便证明 `all` 不只是执行器里的一段死分支。
 
-#### 还差的一半（下一轮）
+#### 关闭（2026-11-29）：第一道双目标题落地，顺带撞出一条继承规则缺陷
+
+- **题**：`fix-006-export-recheck`（定位族第 6 道，`base_task: fix-001`）。定位流程加第三步
+  「回拉复核」——调一次 `check_export_status` 确认那次导出现在能不能跑完，**不产出任何报告字段**。
+  于是跳过它的轨迹上：R2 照对、R3 照判、R1 照有，只有 R4 从 pass 变 `unscored / no_target_coverage`
+  （ratio 0.75），且**不产错误模式、不进 skill_gaps**。这条由
+  `tests/test_locate_skeleton.py::test_skipping_the_recheck_is_seen_only_by_the_coverage_predicate` 钉死。
+- **判据达成**：`grep -rn coverage_mode tasks/ src/` → 任务侧 1 处（fix-006）、代码侧执行器 + 校验。
+  白名单测试改成「只有 fix-006 一行」，再有人加这个键会红并被迫登记。
+- **外评的路线对了一半，机制错了**：外部评审给的 Q3 方案是「fix 族变体把 `target_tools` 改成
+  `[read_file, fetch_orders]`」，理由是 `expected` 在骨架内允许不同（`SKELETON_FIELDS` 确实不含它）。
+  但**工具列表加不了**：`tools` 在 `_ID_MERGE_KEYS` 里、按 name 无条件合并，补丁里出现母本没有的名字
+  直接报 `tools 里没有 name=...`；而那句报错给的出路「要新增就整份替换这个列表」**根本做不到**。
+  另有两条硬约束把 `fetch_orders` 挡在定位族外：`tests/test_task_variants.py` 明写定位题不许有
+  `pagination`、不许出现 `fetch_orders`；以及「除母本外每道题都必须 `base_task` 指向本骨架母本」，
+  所以"另立第二母本"也不通。
+- **修法**：新增显式入口 `tools_append`（只能新增、不能改、撞名报错），`_merge_dict` 里 12 行 +
+  三条测试。理由：`tools` 的严格合并是为了防拼错变成静默新增，那个目的保住了；而"加一个工具"
+  是正当需求，原来被堵死，只能去新建骨架（C 类、要人拍、还要新断言 id 与错误模式）。
+  **做题顺带修了一条机制**——这次是修对了方向，不是绕过闸门。
+- **代价如实记**：变体的工具契约从此有两个入口（`tools` 改、`tools_append` 加），
+  读 YAML 的人要多看一眼；`fix-006` 的 `no_retry` 形态下 R4 也会是 unscored（提前中止 ⇒ 两个工具
+  都没覆盖），已在测试里用 `_expected_states()` 显式写明，不当成"缺陷串味"。
 
 - **一道真的需要两个目标工具的任务**，且覆盖失败**不能被别的断言代判**（否则这个开关只是
   别人的影子）。判据：在该题的"少调一个工具"变体上，只有 R4 从 pass 变 unscored，
