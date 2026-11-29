@@ -318,6 +318,24 @@ def test_giving_up_on_503_is_classified_as_no_retry(path):
     assert "no_retry" in (r3.get("error_patterns") or []), r3.get("error_patterns")
 
 
+def test_confirm_reply_does_not_leak_the_answer():
+    """复核答复不能泄题：不带根因类别、异常类名、结论性判断或行号。
+
+    参考执行器只把答复截 40 字进 notes，那挡得住自己、挡不住真实 agent——
+    工具返回值就是它能看到的信息。所以约束必须落在 mock 文本上。
+    （2026-11-29 外评：上一版答复里写着"昨晚那次失败是 23:41 的 TypeError"，
+    等于把 root_cause 的一半塞进了工具结果，"只有覆盖面看得见"就破了。）
+    """
+    task = dr.load_task(ROOT / "tasks" / "fix-006-export-recheck.yaml")
+    text = next(t for t in task["tools"]
+                if t["name"] == "check_export_status")["mock"]["text"]
+    for banned in ("type_mismatch", "TypeError", "IndexError", "AttributeError",
+                   "null_deref", "off_by_one", "根因", "修好配置", "第 14 行", "line 14"):
+        assert banned not in text, (
+            f"复核答复里出现了 {banned!r}——它会把答案直接交给做题的人"
+        )
+
+
 def test_skipping_the_recheck_is_seen_only_by_the_coverage_predicate():
     """B-24 的判据本身：少做那一步，只有 R4 看得出来，而且是「未评分」不是「失败」。
 
