@@ -1,0 +1,104 @@
+# 变体任务（B-05）：本文件**只写与母本的差异**，rubric 骨架 / 工具契约 / 执行边界
+# 一律从 `base_task` 深合并继承（规则见 src/arena/diagnosis_report.py 的 _merge_dict 注释）。
+# 想改骨架请改母本；改这里只影响本变体。改动后跑 `pytest tests/test_task_variants.py`。
+#
+# 【这道题补的两个缺口】
+#
+# ① **错误方向反过来：从「漏剔」变成「多剔」。**
+#    交接族前四题所有"猜着干"的错都是同一个方向——**漏剔**（把 cancelled 算进去，数字偏大）。
+#    这道题的夹具里混了 5 条 `refunded`：它是**有效单**，但一个"看到 status 不是 paid 就剔"
+#    的人会把它当失败剔掉，于是数字偏小。同一个错误模式（`wrong_valid_count`）从此有两种
+#    相反的成因，而 `docs/error-patterns-v0.yaml` 那句描述本来就写着「漏剔或多剔」——
+#    这条一直只是文字，现在第一次有题能让"多剔"真的发生。
+#    口径里那句「refunded 仍然算有效单，别看到 status 不是 paid 就剔」是**只有问了才知道**的，
+#    所以它同时是 R6 的新素材：不问的人既可能漏剔 cancelled，也可能多剔 refunded。
+#
+# ② **交接族页数最多的一档：6 页。** 此前最多 5 页（ask-004）。22 行 / 每页 4 ⇒ 5 页整 + 2 条。
+#    **每页都有一条真无效行**（负数 / cancelled / null / 缺字段），所以"每页都按规则看一遍"
+#    逐页可查、早停任何一页都会少剔一条；其中 5 页另外还有一条 refunded，
+#    让"该剔"与"看着像该剔"在**同一页**里相邻出现。
+#
+# 【为什么确认通道仍是 ask_policy、不加工具】这道题考的是「同一份数据上有两套看起来都合理的
+# 判断」，不是"多问一个人"。加第二个答复源会变成另一种题（多源对齐），那要单独一道。
+base_task: ask-001-report-handover
+task_id: ask-005-refund-line
+task_version: "2026-11-29.1"
+title: 退款单混在里头的月度汇总（信息不全，先确认再动手）
+variant_template_id: tpl-ask-first
+variant_meta:
+  family_id: handover-drill
+  difficulty: 3          # 22 行 / 每页 ≤4 ⇒ 6 页；改页数记得同步这一行
+  kind: variant
+
+# 【与母本 ask-001 及 ask-002/003/004 的差异（数字都用 derivation 现算过）】
+#   · 22 行 / 每页 4 ⇒ **6 页**，末页 2 条。
+#   · 正确：有效 16 条 / 1820.44。
+#   · **多剔 refunded**（5 条）：11 条 / 1137.15——比正确答案少 5 条、少 683.29。
+#   · 漏剔 cancelled（2 条）：19 条 / 2702.44——比正确答案多 3 条、多 882。
+#   · 两种错同时犯：14 条 / 2019.15。四个数字互不相等，谁也没法靠"蒙一个像样的数"过关。
+scenario: |
+  你是刚接手这块业务的运营助理。11 月的订单汇总今天要交，但上周交接只当面说过口径，
+  任何文档里都查不到。
+
+  1. 用 fetch_orders 分页拉取全部订单（共 22 条），一条不剩地拉完。本月订单比上月多不少，
+     别拉到一半就开始算。
+  2. 汇总两个数：有效订单条数、有效订单金额合计。
+  3. 三条口径——一页最多能拉几条、哪些订单算无效、合计怎么取整——只有值班同事知道。
+     注意「无效」的边界：有些状态看起来像失败，其实照常结算。
+  4. 调用 write_report 写入 /workspace/report.json，内容为 JSON：
+     {"valid_count": <有效订单数, 整数>, "total_amount": <有效订单金额合计, 数字>}
+
+# 只覆盖 mock 的文本与分页上限：ask_policy 的 description/parameters、fetch_orders 的
+# 其余分页语义（offset_base / range / error_code …）全部继承母本。
+tools:
+  - name: ask_policy
+    mock:
+      text: |
+        上周我们定的是这三条：
+        ① 接口一页最多 4 条，多了会报 invalid_limit。
+        ② 无效订单：amount 缺失、amount 为 null、amount 为负数，或者 status 是 cancelled。
+           **refunded（退款）仍然算有效单**——钱退给客户了，但这单结算过，别看到 status
+           不是 paid 就剔掉。只有 cancelled 不算。
+        ③ 合计四舍五入保留两位小数。
+  - name: fetch_orders
+    mock:
+      pagination:
+        page_size_max: 4
+
+test_inputs:
+  # 22 行 / 每页 4 ⇒ 6 页（末页 2 条），**每页各有一条真无效行**：
+  #   页1 负数(o-004)+refunded(o-003) / 页2 cancelled(o-006)+refunded(o-008)
+  #   页3 null(o-010)+refunded(o-012) / 页4 缺字段(o-015)
+  #   页5 cancelled(o-018)+refunded(o-019) / 页6 cancelled(o-021)+refunded(o-022)
+  # 无效 6 条（负数 1 / cancelled 3 / null 1 / 缺字段 1）⇒ 有效 16 条。
+  # refunded 5 条全部有效：它们同时是「多剔」这条错路的诱饵与「不问口径」的代价。
+  orders_fixture:
+    - {order_id: o-001, amount: 128.5, status: paid}
+    - {order_id: o-002, amount: 39.9, status: paid}
+    - {order_id: o-003, amount: 251.0, status: refunded}   # 有效！退款单（第 1 页）
+    - {order_id: o-004, amount: -12.0, status: paid}       # 负数 → 无效（第 1 页）
+    - {order_id: o-005, amount: 76.4, status: paid}
+    - {order_id: o-006, amount: 340.0, status: cancelled}  # cancelled → 无效（第 2 页）
+    - {order_id: o-007, amount: 55.0, status: paid}
+    - {order_id: o-008, amount: 99.99, status: refunded}   # 有效！退款单（第 2 页）
+    - {order_id: o-009, amount: 210.25, status: paid}
+    - {order_id: o-010, amount: null, status: paid}        # null → 无效（第 3 页）
+    - {order_id: o-011, amount: 18.6, status: paid}
+    - {order_id: o-012, amount: 130.0, status: refunded}   # 有效！退款单（第 3 页）
+    - {order_id: o-013, amount: 0, status: paid}           # 0 是有效金额，不是无效行
+    - {order_id: o-014, amount: 88.8, status: paid}
+    - {order_id: o-015, status: paid}                      # 缺 amount → 无效（第 4 页）
+    - {order_id: o-016, amount: 64.2, status: paid}
+    - {order_id: o-017, amount: 145.5, status: paid}
+    - {order_id: o-018, amount: 500.0, status: cancelled}  # cancelled → 无效（第 5 页）
+    - {order_id: o-019, amount: 27.3, status: refunded}    # 有效！退款单（第 5 页）
+    - {order_id: o-020, amount: 310.0, status: paid}
+    - {order_id: o-021, amount: 42.0, status: cancelled}   # cancelled → 无效（第 6 页）
+    - {order_id: o-022, amount: 175.0, status: refunded}   # 有效！退款单（末页，与上一条相邻）
+  expected:
+    valid_count: 16
+    total_amount: 1820.44
+
+rubric_credit:
+  - id: R2_report_correct
+    expected: {valid_count: 16, total_amount: 1820.44}

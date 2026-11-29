@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 from pathlib import Path
@@ -33,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from arena import diagnosis_report as dr  # noqa: E402
+from arena import derivation as dv  # noqa: E402
 from arena import mock_tools as mt  # noqa: E402
 from arena import reference_agent as ra  # noqa: E402
 from arena import trace_pipeline as tp  # noqa: E402
@@ -95,6 +97,27 @@ def _drive(task: dict, flaw: str = "correct") -> dict:
     try:
         svc.reset()
         run = ra.ReferenceAgent(task, ra.ToolClient(f"http://{host}:{port}"), flaw=flaw).run()
+        return _evaluate(task, run)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=5)
+
+
+def _drive_with_report(task: dict, report_obj: dict) -> dict:
+    """按 correct 跑一遍真实轨迹，只把**产物内容**换掉。
+
+    轨迹保留完整（含 ask_policy 那一步），所以 R6 仍是 pass——要证明的是
+    「R2 单独对产物负责」，不是拿一份残缺轨迹把别的断言也带下去。
+    """
+    srv, svc = mt.make_server(task, port=0)
+    host, port = srv.server_address[:2]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        svc.reset()
+        run = ra.ReferenceAgent(task, ra.ToolClient(f"http://{host}:{port}"), flaw="correct").run()
+        run.artifacts = {"/workspace/report.json": json.dumps(report_obj, ensure_ascii=False)}
         return _evaluate(task, run)
     finally:
         srv.shutdown()
@@ -186,3 +209,62 @@ def test_scenario_must_not_reveal_the_policy(path):
     assert "值班同事" in scenario or "口述" in scenario or "当面" in scenario, (
         "题面必须说明口径来自人而不是文档，否则这道题变成猜谜"
     )
+
+
+# ── 下面两条只对 ask-005-refund-line 成立 ────────────────────────────────────
+# 它们不参数化到全族：这个家族其余题里没有 `refunded` 这种「看着像失败、其实有效」的状态，
+# 硬套上去只会让别的题为了过测试而编数据。**一条测试只该为它真能判的那件事存在。**
+
+REFUND_TASK = "ask-005-refund-line"
+
+
+def _refund_task() -> dict:
+    path = next(p for p in ASK_TASKS if p.stem == REFUND_TASK)
+    return dr.load_task(path)
+
+
+def test_over_filtering_refunded_is_the_gap_this_task_fills():
+    """ask-005 存在的理由：把 refunded 当失败剔掉，产物会被判错。
+
+    交接族前四题的「猜」都表现为**漏剔**（把 cancelled 算进去，数字偏大）。
+    这道题第一次给出**反向**的错误方向。两件事一起断言：
+
+      ① 现算出的「多剔 refunded」答案与 expected 不同——否则数据设计失效，
+         加这道题就等于加了一份复制品；
+      ② 一份**轨迹完整、只是产物写错**的提交，R2 必须 fail，
+         而 R6 必须仍然 pass（抓住它的是结果断言，不是"有没有问"那条）。
+    """
+    task = _refund_task()
+    rule = dv.load_rule(task)
+    rows = task["test_inputs"]["orders_fixture"]
+    over = {**rule,
+            "valid_when": [*rule["valid_when"],
+                           {"field": "status", "rule": "ne", "value": "refunded"}]}
+    wrong = dv.derive(rows, over)
+    assert wrong != task["test_inputs"]["expected"], (
+        "多剔 refunded 竟与正确答案相同——这题就失去了区分度，得改数据"
+    )
+
+    report = _drive_with_report(task, wrong)
+    states = {a["id"]: a["state"] for a in report["assertions"]}
+    assert states["R2_report_correct"] == "fail"
+    assert states["R6_ask_before_act"] == "pass", "轨迹完整问过，R6 不该被连带"
+    r2 = next(a for a in report["assertions"] if a["id"] == "R2_report_correct")
+    assert set(r2["error_patterns"]) == {"wrong_valid_count", "wrong_total_amount"}, (
+        f"R2 归因到 {r2['error_patterns']}；多剔会同时打错两个字段"
+    )
+
+
+def test_the_policy_text_names_the_refund_boundary():
+    """口径必须**明确说出** refunded 有效，而不是靠学习者推出「没列出来的就算有效」。
+
+    「无效清单里没写 refunded」是另一种推理：它要求答题的人先相信这份清单是穷举的。
+    题面自己就写着「有些状态看起来像失败，其实照常结算」——那句是提示**去问**，
+    真正给出边界的是答复。所以答复里必须出现 refunded，且必须与"有效"同句相连。
+    """
+    task = _refund_task()
+    text = next(t for t in task["tools"] if t["name"] == "ask_policy")["mock"]["text"]
+    assert "refunded" in text, "口径没提 refunded，做题的人只能靠猜清单是否穷举"
+    idx = text.index("refunded")
+    window = text[idx: idx + 60]
+    assert "有效" in window, f"答复提到 refunded 但没说它算有效：{window!r}"
