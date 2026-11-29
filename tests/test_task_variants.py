@@ -143,6 +143,50 @@ task_id: orphan
         dr.load_task(path)
 
 
+# ── tools_append：变体给骨架加工具的**唯一**入口（2026-11-29 / B-24）──────────
+#
+# 背景：`tools` 按 name 合并，补丁里出现母本没有的名字会报错（防拼错静默变新增）。
+# 那句报错原本写着「要新增就整份替换这个列表」——但 `tools` 在 `_ID_MERGE_KEYS` 里，
+# 根本替换不了，于是「变体加一个工具」无路可走，只能去新建骨架。
+# `fix-006` 要加一个"回拉复核"通道时撞上了这面墙，才补了这个入口。
+
+_APPEND_BODY = """\
+base_task: dbg-001-order-report
+task_id: probe-append
+variant_template_id: tpl-tool-debug
+variant_meta: {family_id: order-report, difficulty: 1, kind: variant}
+tools_append:
+  - name: check_export_status
+    description: 查状态
+    parameters:
+      - {name: job_id, type: string, required: true}
+    additional_properties: false
+    mock: {source: static, text: 已恢复}
+"""
+
+
+def test_tools_append_adds_a_tool_and_keeps_the_mothers(tmp_path):
+    _base_copy(tmp_path)
+    task = dr.load_task(_write_variant(tmp_path, "probe-append", _APPEND_BODY))
+    names = [t["name"] for t in task["tools"]]
+    assert names == ["fetch_orders", "write_report", "check_export_status"]
+
+
+def test_tools_append_does_not_leak_the_key_into_the_task(tmp_path):
+    """`tools_append` 只是合并指令，不该出现在加载结果里——否则它会被当成一个字段往下传。"""
+    _base_copy(tmp_path)
+    task = dr.load_task(_write_variant(tmp_path, "probe-append", _APPEND_BODY))
+    assert "tools_append" not in task
+
+
+def test_tools_append_cannot_shadow_an_existing_tool(tmp_path):
+    """撞名必须报错：想改已有工具就写 `tools`，别用 append 绕过去（否则两个入口两套语义）。"""
+    _base_copy(tmp_path)
+    body = _APPEND_BODY.replace("name: check_export_status", "name: fetch_orders")
+    with pytest.raises(dr.ReportError, match="已经有它"):
+        dr.load_task(_write_variant(tmp_path, "probe-shadow", body))
+
+
 def test_inheritance_cycle_is_loud(tmp_path):
     _base_copy(tmp_path)
     _write_variant(tmp_path, "loop-a", """\

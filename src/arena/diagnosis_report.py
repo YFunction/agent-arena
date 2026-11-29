@@ -78,7 +78,13 @@ class ReportError(ValueError):
 #      不让一个拼错的 id 静默变成"新增了一条断言"。
 #   3. 其余列表（如 `test_inputs.orders_fixture`）：**整体替换**。测试数据不做元素级合并——
 #      两份数据按下标混起来，期望值就对不上了，而且没人能一眼看出结果是什么。
+#   4. `tools_append`：**只能新增工具**，不能改已有条目（2026-11-29 / B-24）。
+#      规则 2 的报错原文写着"要新增就整份替换这个列表"，但 `tools` 在 `_ID_MERGE_KEYS` 里、
+#      按 id 合并是无条件的——那句话根本做不到。变体想给骨架加一个工具（定位题加"回拉复核"
+#      通道）时无路可走，只好去新建骨架。这里补一个显式的、只能加不能改的入口：
+#      名字与已有工具重复即报错（拼错名字仍会在 `tools` 里报错，不会静默变成新增）。
 _ID_MERGE_KEYS = {"rubric_gate": "id", "rubric_credit": "id", "tools": "name"}
+_APPEND_KEYS = {"tools_append": "tools"}
 
 
 def _find_task_file(task_id: str, folder: Path) -> Path:
@@ -118,6 +124,8 @@ def _merge_by_id(base_list: list, patch_list: list, id_key: str, trail: str) -> 
 def _merge_dict(base: dict, patch: dict, trail: str) -> dict:
     out = dict(base)
     for key, val in patch.items():
+        if key in _APPEND_KEYS:
+            continue                      # 下一段单独处理：它只新增，不参与合并
         here = f"{trail}.{key}" if trail else str(key)
         if key in out and isinstance(out[key], dict) and isinstance(val, dict):
             out[key] = _merge_dict(out[key], val, here)
@@ -125,6 +133,25 @@ def _merge_dict(base: dict, patch: dict, trail: str) -> dict:
             out[key] = _merge_by_id(out[key], val, _ID_MERGE_KEYS[key], here)
         else:
             out[key] = copy.deepcopy(val)
+    for key, target in _APPEND_KEYS.items():
+        if key not in patch:
+            continue
+        items = patch[key]
+        if not isinstance(items, list):
+            raise ReportError(f"{trail}.{key} 必须是列表（只新增，不合并）")
+        id_key = _ID_MERGE_KEYS[target]
+        have = {t.get(id_key) for t in (out.get(target) or []) if isinstance(t, dict)}
+        for item in items:
+            name = item.get(id_key) if isinstance(item, dict) else None
+            if not isinstance(name, str) or not name:
+                raise ReportError(f"{trail}.{key} 的每一项都必须带 {id_key}：{item!r}")
+            if name in have:
+                raise ReportError(
+                    f"{trail}.{key} 想新增 {id_key}={name}，但 {target} 里已经有它——"
+                    f"改已有条目请写进 {target}（按 id 合并），别写进 {key}"
+                )
+            out.setdefault(target, []).append(copy.deepcopy(item))
+            have.add(name)
     return out
 
 
