@@ -126,7 +126,7 @@ PYTHONPATH=src python -m pytest tests/test_task_yaml.py tests/test_task_variants
 # ② 只看新题能不能真跑通、能不能判对错（最有用的一条，参数化到每个任务）
 PYTHONPATH=src python -m pytest tests/test_task_variants.py -q -k "full_marks or own_failure"
 
-# ③ 全量（收工必跑）：串行 26–35 分钟（2616 用例；2026-11-30 实测，
+# ③ 全量（收工必跑）：串行 24–35 分钟（2649 用例；2026-11-30 实测，
 #    并行未复测——别把"并行 4 分钟"当现状，那是 1912 用例时的数）
 PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile   # 日常（未复测）
 PYTHONPATH=src python -m pytest tests -q                        # 交付证据（更保守）

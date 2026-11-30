@@ -2971,17 +2971,16 @@
 
 ---
 
-### [ ] B-59 错误模式：还有 4 条没有真题消费者（2026-11-29 起，已补 5 条）
+### [ ] B-59 错误模式：还有 2 条没有真题消费者（2026-11-29 起，已补 7 条）
 
-- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **4 条**从没被「参考 Agent 在真题上
-  真的犯这个错」触发过：`empty_output_file` / `report_missing_field` /
-  `diagnosis_missing_field` / `task_timeout`。这些码在任务 YAML 里**都有 `cases`**，也有单元测试与
-  手写夹具，缺的只是「真题路径」这一层证据。
+- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **2 条**从没被「参考 Agent 在真题上
+  真的犯这个错」触发过：`empty_output_file` / `task_timeout`。这些码在任务 YAML 里**都有 `cases`**，
+  也有单元测试与手写夹具，缺的只是「真题路径」这一层证据。
 - **为什么要紧**：单元测试证明的是「执行器能判这个码」，不证明「题目能引出这种错」。
   只有后者能让诊断报告真的写出这一条、让复习层推得动对应的题。词表里有一条死码，
   就等于有一类错法**永远诊断不出来**——而「能分开不同错法」正是这个项目的主张
   （同一个 0 分，`no_retry` 该劝「去重试」，`retry_wrong_params` 该劝「重试要落在失败那一步」）。
-- **已补（5 条）**：见下面三段。（重试时游标退回首页），
+- **已补（第 1 条，2026-11-29）**：形态 `retry_from_start`——**重试时游标退回首页**，
   `retry_wrong_params` 第一次有真题消费者（扫描计 19 次）。
   - 形态照**词表定义**造（「偏移序列在故障页之后又出现 0」），不是自己发明一个"听起来像"的错法。
     第一版造的是「重试时把 limit 改小」，实测 R3 判 **pass**——数据补全了就算对，这符合设计；
@@ -3017,12 +3016,32 @@
     `offset_covers` 对畸形入参判「不覆盖」，于是故障**根本打不到**，R3 会落 `no_retry`。
     真相是「参数错导致故障没触发」，不是「他没重试」。报告必须同时给 R3 与 R4 两条，
     只读 R3 会冤枉人——这也是"同一个分数、不同错法"最典型的一例。
+- **已补（第 6–7 条，2026-11-30 晚）**：形态 `drop_field`——**产物只缺一个字段、其余照对**，
+  一次点亮两条码：汇报族与交接族 → `report_missing_field`（26 道），定位族 →
+  `diagnosis_missing_field`（6 道）。两族共用 `_write_report`，所以一个形态覆盖 32 道。
+  - 缺哪一个**从任务的 R2 声明里取**（`next(iter(expected))`），不硬编码字段名。写死的话
+    换个族就静默失效：形态没造出来、R2 照样 pass，测试全绿而这条码依旧没有消费者——
+    那种假绿比红更难发现。
+  - `evidence` 的形状也能验：`diffs` 里恰好一条 `{field: victim, actual: null, missing: true}`。
+    只断 `error_patterns` 不够，那只是归因；diffs 才是「形态真的只动了一个字段」的事实。
+  - 测试 `test_dropping_one_field_is_named_by_which_field_is_missing`（32 道全参数化），
+    断言三层：事实层（产物恰缺 victim、其余字段都在、diffs 只一条）+ 归因层（期望 pattern
+    **从任务自己的 `error_pattern_detection` 里读**，不在测试里写死映射）+ 独立性
+    （R1/R3/R4/R5/R6 全 pass——缺一半字段不是「没交」「崩了」「参数错」）。
+    变异 2/2：形态失效 ⇒ 33 道全红在「victim 还在」；改成全删 ⇒ 33 道全红（diffs 变两条）。
+  - **一个刻意的粗粒度，值得说清**：词表里这两条的 cases 是「`missing_fields` 包含 X」这种
+    **子集匹配**，所以「两个字段全缺」（例如产物是 `{}`）也落同一条码。这不是漏洞：
+    一条码管一类事，细分会让复习层多背一个词却不产生新动作。分辨能力落在**证据层**
+    （diffs 1 条 vs 2 条）。由
+    `test_missing_every_field_collapses_to_the_same_code_but_the_evidence_tells_them_apart` 钉住——
+    将来有人想把它们拆成两条码，会先撞到这条测试并被要求说明理由。
+    另外 `empty_output_file` **不在同一格**：那是空串 / 非 JSON，R1 的 `non_empty` 管，连 R2 都轮不到。
 - **判据（可复核）**：`PYTHONPATH=src python scripts/pattern_coverage.py --gate`
   → 空转全部在脚本的 `KNOWN_GAPS` 白名单内、退出码 0。新增空转会非 0，不让它悄悄变多。
-- **下一步（按价值排序）**：① `report_missing_field` + `diagnosis_missing_field`——两族共用
-  一个「只写对一个字段」的形态，一次补两条（现在只能整份算错，粒度太粗）；
-  ② `empty_output_file`——「写了但空」与「没写」是两类，前者 R1 的 `non_empty` 分支已有执行器；
-  ③ `task_timeout` 成本最高（要 mock 不响应 + 截止时间），放最后。
+- **下一步（按价值排序）**：① `empty_output_file`——「写了但空」与「没写」是两类，
+  前者 R1 的 `non_empty` 分支已有执行器，只差一个形态（把产物写成空串；
+  注意别和 `drop_field` 的 `{}` 混了：`{}` 是合法对象、走 R2，空串连 R2 都轮不到）；
+  ② `task_timeout` 成本最高（要 mock 不响应 + 截止时间），放最后。
 
 ---
 

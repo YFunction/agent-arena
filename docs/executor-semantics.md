@@ -99,6 +99,24 @@ calls:
 `json_field_equals` + `tolerance: {total_amount: 0.01}`：数值字段按 `abs(实际-期望) ≤ tolerance` 判定，
 非数值字段按 `compare: subset` 精确匹配。禁止对浮点做严格 `==`。
 
+### 3.1 缺字段的粒度：一个码管一类事，分辨靠证据（2026-11-30）
+
+`expected` 里缺任意一项都落**同一条码**（汇报族与交接族 → `report_missing_field`，
+定位族 → `diagnosis_missing_field`），因为 YAML 的 cases 是「`missing_fields` **包含**某字段」
+这种子集匹配——所以「缺一个」与「两个全缺」同码。
+
+这是刻意的，不是漏拆：
+
+- 一条码管一类事（「结论没写全」）。拆成两条会让复习层多背一个词，却不产生新的处置动作。
+- 两类人下一步确实不同（一个去补漏写的字段，一个该回去看「我到底算出结论没有」），
+  但这件事在 `evidence.extra.diffs` 上分得开：**1 条 vs 2 条**，且每条带 `missing: true`。
+  分辨能力落在证据层，不在码层。
+- 由 `test_missing_every_field_collapses_to_the_same_code_but_the_evidence_tells_them_apart`
+  钉住：将来谁想把它们拆成两条码，会先撞到这条测试并被要求说明理由。
+
+**`empty_output_file` 不在这一格**：那是空串 / 非 JSON，由 R1 的 `non_empty` 判 `fail`，
+连 R2 都轮不到。「写了 `{}`」与「写了空串」在系统里是两件不同的事。
+
 ---
 
 ## 4. 结构校验与语义 `trace_invalid` 的分界（round-24 / F1）
