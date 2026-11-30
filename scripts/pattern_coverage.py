@@ -57,9 +57,6 @@ KNOWN_GAPS = {
     "empty_output_file": "要一个「写了空文件」的形态；报告族目前只有不写（no_output_file）",
     "report_missing_field": "要一个「只写对一个字段」的形态；wrong_filter 整份算错，粒度不够",
     "diagnosis_missing_field": "同上，缺字段的形态还没造",
-    "param_missing_required": "R4 只有 extra_param 一个形态；漏必填/类型错/越界三条都缺",
-    "param_type_mismatch": "同上",
-    "param_out_of_range": "同上",
     "task_timeout": "要 mock 不响应 + 截止时间到；成本高于收益，暂缓",
 }
 

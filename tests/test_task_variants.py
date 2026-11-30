@@ -782,3 +782,63 @@ def test_retrying_from_page_zero_is_wrong_params_not_absent(path):
         "注意**不能**要求两个字段都错：ret-004 上重复的 5 条恰好补上了缺的 5 条，"
         "条数相同、只有金额错——这正是「条数与金额不能互相替代」的实证"
     )
+
+
+# 参数违规三档 → (该归到哪个码, 会不会崩)。
+# 「会不会崩」不是我们定的，是服务端定的：mock 对缺必填与越界都返 400（`missing_param` /
+# `invalid_limit`），对"类型错但能转"的入参则照常服务——所以第三档数据全对、只有 R4 看得见。
+PARAM_FLAWS = {
+    "param_missing": ("param_missing_required", True),
+    "param_type": ("param_type_mismatch", False),
+    "param_range": ("param_out_of_range", True),
+}
+
+
+@pytest.mark.parametrize("path", TASK_FILES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("flaw", sorted(PARAM_FLAWS), ids=str)
+def test_param_violation_is_named_precisely(path, flaw):
+    """R4 的三种违规各自可复现，且**归因到具体哪一种**。
+
+    这是 `param_missing_required` / `param_type_mismatch` / `param_out_of_range` 三条
+    唯一的真题消费者——此前只有 `extra_param`（多余参数）一个形态，另外三条在词表里
+    有 cases、有单元测试，但没有一道题能让它们真的发生。
+
+    三档的后果不同，断言就不能一刀切：
+      param_missing  少一个必填 → 服务端 400 → 崩（R1/R5 fail、R2 blocked）
+      param_range    limit=0（声明 minimum: 1）→ 服务端 400 → 崩（同上）
+      param_type     类型错，但**用的是服务端能转的值**（"10" 不是 "ten"）→ 数据全对、
+                     只有 R4 看得见。
+
+    崩溃那两档不是"测试设计不好"，是真实后果：传错参数就是拿不到数据。有价值的地方
+    在于**归因分工**——R1 只说「没产物」、R5 只说「崩了」，是 R4 指出「崩在哪条参数上」。
+    只读 R1 会把「传错参数」写成「他忘了写文件」，那是冤枉。
+    """
+    task = dr.load_task(path)
+    implemented = ra._TEMPLATE_FLAWS[task["variant_template_id"]]
+    if flaw not in implemented:
+        pytest.skip(f"{path.stem}: 该骨架没有这个形态（{task['variant_template_id']}）")
+
+    pattern, crashes = PARAM_FLAWS[flaw]
+    report = _drive(task, flaw=flaw)
+    states = {a["id"]: a["state"] for a in report["assertions"]}
+    r4 = next(a for a in report["assertions"] if a["id"].startswith("R4_no_param"))
+
+    assert r4["state"] == "fail", f"{path.stem}/{flaw}: R4 没挂，形态没造出来"
+    assert r4["error_patterns"] == [pattern], (
+        f"{path.stem}/{flaw}: 归因到 {r4['error_patterns']}，期望只有 {pattern}"
+        "——三条违规的下一步动作不同：补参数 / 改类型 / 看取值范围"
+    )
+
+    if crashes:
+        assert states["R1_file_exists"] == "fail", "缺数据必然没有产物"
+        assert states["R5_clean_exit"] == "fail", "服务端 400 之后 Agent 该崩"
+        assert states["R2_report_correct"] == "blocked", "没有产物，结果断言不该给判断"
+    else:
+        # 这一档才是重点：**结果全对、过程违规**。如果哪天 R2 也挂了，
+        # 说明"能转的类型错"变成了"服务端拒绝"，那这个形态就不再证明"侥幸跑通"。
+        assert states["R1_file_exists"] == "pass"
+        assert states["R5_clean_exit"] == "pass"
+        assert states["R2_report_correct"] == "pass", (
+            f"{path.stem}: 类型错的入参本该被服务端 int() 转掉、数据一点不差；"
+            "R2 挂了说明 mock 开始拒绝它了，这个形态的意义就变了"
+        )

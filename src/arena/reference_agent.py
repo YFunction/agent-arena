@@ -103,7 +103,8 @@ ROOT_CAUSE_DOMAIN = ("type_mismatch", "off_by_one", "null_deref", ROOT_CAUSE_OTH
 #                 这一轮同时查清了 `ret-004` 的 why 那句话是过度声称（详见该题 YAML）。
 # 各骨架各实现自己那几条；拿到不认识的形态一律 AgentError，不静默当 correct。
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
-         "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause")
+         "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause",
+         "param_missing", "param_type", "param_range")
 
 # 参考 Agent 的重试预算：**固定 3，不随题目变**。
 #
@@ -119,13 +120,14 @@ DEFAULT_RETRIES = 3
 # 骨架 → 它实现了哪些缺陷形态。一套骨架不能"假装实现了"另一套的形态。
 _TEMPLATE_FLAWS = {
     TEMPLATE_DEBUG: ("correct", "wrong_filter", "extra_param", "no_retry",
-                     "retry_from_start"),
+                     "retry_from_start", "param_missing", "param_type", "param_range"),
     # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
     # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
     # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
     TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line",
                       "skip_confirm", "wrong_cause"),
-    TEMPLATE_ASK: ("correct", "extra_param", "no_ask", "ask_late"),
+    TEMPLATE_ASK: ("correct", "extra_param", "no_ask", "ask_late",
+                   "param_missing", "param_type", "param_range"),
 }
 
 
@@ -423,6 +425,23 @@ class ReferenceAgent:
                 # schema 外参数。mock 会**忽略**它（服务端不该替评测器判分），
                 # 是否算幻觉由 R4 从 trace 判——这条形态正好验证那个分工。
                 params["debug"] = True
+            elif self.flaw == "param_missing":
+                # 少传一个**必填**参数。mock 用默认值兜住（`params.get("offset", base)`），
+                # 所以数据照样拉全、R2 照样对——只有 R4 看得出来。这是最干净的一档：
+                # 结果对了不等于过程合规，两条断言各管一件事。
+                params.pop("limit", None)
+            elif self.flaw == "param_type":
+                # 类型错，但**故意用服务端能转的值**（"10" 而不是 "ten"）：
+                # mock 里是 `int(params.get(...))`，字符串数字能过，数据一点不差。
+                # 若用 "ten" 会让 mock 返 400 → Agent 崩 → R1/R5 也挂，
+                # 那测的就成了"崩了会怎样"，不是"类型错了但侥幸跑通"。
+                params["offset"] = str(params["offset"])
+            elif self.flaw == "param_range":
+                # 越界（limit=0，声明是 minimum: 1）。这一档**必然会连带**：
+                # mock 返 400 invalid_limit，Agent 拿不到数据、写不了产物。
+                # 这不是缺陷——真实世界里越界就是这个后果；有归因价值的地方在于
+                # R1 说"没有产物"、R4 说"参数越界"，两条一起读才不冤枉人。
+                params["limit"] = 0
             status, body = self._invoke(tool, params, shift=self._retry_reset())
             if status != 200:
                 raise AgentError(
