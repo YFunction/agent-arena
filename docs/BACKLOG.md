@@ -2971,6 +2971,25 @@
 
 ---
 
+### [ ] B-60 `test_trial_pack` 在长跑环境偶发占用（Windows）
+
+- **现象**：2026-11-30 19:02 的归档那次全量里，`tests/test_trial_pack.py::test_pack_runs_after_unzip`
+  报 `PermissionError [WinError 32] 另一个程序正在使用此文件`，指向
+  `%TEMP%/tmpXXXX/arena-trial/requirements.txt`。栈底在 pytest 的临时目录清理
+  （`tempfile.py` 的 `onexc` → `_os.unlink`），**不是测试逻辑里抛的**。
+- **频率**：同日三次全量里 1 次（另两次 2582 / 2581 全绿），**单独复跑该文件 9/9 通过**。
+  所以与本轮改动无关，是 Windows 上「子进程句柄还没释放、pytest 就要删 tmp」的时序问题。
+- **为什么不在当时修**：`test_pack_runs_after_unzip` 是「发给同学的包能不能双击跑通」的**唯一**
+  验收点，动它的验收路径不该放在一轮的末尾草率做。先如实记录，下一轮单独处理。
+- **处置方向（按代价排）**：① 让 `pack.verify` 在 pytest 的 `tmp_path` **之外**解压
+  （`tempfile.mkdtemp` + 自己 `shutil.rmtree(ignore_errors=True)`），把清理责任从 pytest 拿回来；
+  ② 子进程 `subprocess.run` 之后显式 `gc.collect()` 并重试删除；③ 若两版都不稳，
+  再考虑给该用例加一次重试（最不想走的一条：会掩盖真实占用）。
+- **判据**：连续 3 次全量归档，INDEX 里 `test_trial_pack` 0 失败；且把 `verify` 的清理路径
+  用一条测试钉住（删掉重试逻辑必须红）。
+
+---
+
 ### [ ] B-59 错误模式：还有 2 条没有真题消费者（2026-11-29 起，已补 7 条）
 
 - **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **2 条**从没被「参考 Agent 在真题上
