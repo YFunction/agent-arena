@@ -1,4 +1,4 @@
-<!-- packet-sha256=3b12dcc63c0c0186 snapshot-sha=d7d1fa8 generated=2026-11-30T19:00:55+08:00 -->
+<!-- packet-sha256=b0e3e64c16cdd93f snapshot-sha=a5c8e70 generated=2026-11-30T20:57:31+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`d7d1fa8`（本节提交列表固定在该提交，不随后续提交变化）
-- 单元测试：**2649 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **2582 passed, 67 skipped / 2649 total**（`pytest tests/ -q`；本地 HEAD `d7d1fa8`，生成锚点 `d7d1fa8`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）
+- 生成锚点：`a5c8e70`（本节提交列表固定在该提交，不随后续提交变化）
+- 单元测试：**2682 个用例被收集**（`pytest tests/ --collect-only` 计数）
+- 单元测试实测：当前工作区本地实测 **2615 passed, 67 skipped / 2682 total**（`pytest tests/ -q`；本地 HEAD `a5c8e70`，生成锚点 `a5c8e70`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）
 
 **锚点处最近 8 条提交**
 
+- `a5c8e70` docs(evidence): 补一次全量归档（2581 / 2649，含 1 条 Windows 环境失败）+ B-60 立账（2026-11-30）
+- `3ce6097` docs(packet): B-59 已补 7 条（剩 2）+ 重生成评审包（2582 / 2649）（2026-11-30）
+- `1c7561a` feat(agent): 加形态 drop_field，一次点亮 report/diagnosis_missing_field（B-59 第 6–7 条）（2026-11-30）
 - `d7d1fa8` docs(packet): B-59 已补 5 条（剩 4）+ 重生成评审包（2549 / 2616）（2026-11-30）
 - `ad4669e` feat(agent): 三个参数违规形态，补齐 R4 的四条 error_patterns（B-59 第 3–5 条）（2026-11-30）
 - `5cc4b6d` docs(packet): B-59 已补 2 条（剩 7）+ 重生成评审包（2471 / 2520）（2026-11-29）
 - `a4347f9` feat(agent): 加形态 wrong_cause，让 wrong_root_cause 第一次有真题消费者（B-59 第 2 条）（2026-11-29）
 - `5d815b7` docs(packet): B-59 立账 + 订正 ret-004 的过度声称 + 重生成评审包（2459 / 2508）（2026-11-29）
-- `280deda` feat(agent): 加形态 retry_from_start，让 retry_wrong_params 第一次有真题消费者（B-59）（2026-11-29）
-- `335543b` docs(evidence): 补一次全量归档（2440 / 2476，INDEX 断在 11-24 之后恢复）（2026-11-29）
-- `7c4763b` docs(packet): 32 题 + 重生成评审包（2440 passed / 2476 total）（2026-11-29）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 

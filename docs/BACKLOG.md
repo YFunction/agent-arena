@@ -2990,11 +2990,11 @@
 
 ---
 
-### [ ] B-59 错误模式：还有 2 条没有真题消费者（2026-11-29 起，已补 7 条）
+### [ ] B-59 错误模式：只剩 1 条没有真题消费者（2026-11-29 起，已补 8 条）
 
-- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **2 条**从没被「参考 Agent 在真题上
-  真的犯这个错」触发过：`empty_output_file` / `task_timeout`。这些码在任务 YAML 里**都有 `cases`**，
-  也有单元测试与手写夹具，缺的只是「真题路径」这一层证据。
+- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **1 条**从没被「参考 Agent 在真题上
+  真的犯这个错」触发过：`task_timeout`。它在任务 YAML 里**有 `cases`**，也有单元测试与手写夹具，
+  缺的只是「真题路径」这一层证据。
 - **为什么要紧**：单元测试证明的是「执行器能判这个码」，不证明「题目能引出这种错」。
   只有后者能让诊断报告真的写出这一条、让复习层推得动对应的题。词表里有一条死码，
   就等于有一类错法**永远诊断不出来**——而「能分开不同错法」正是这个项目的主张
@@ -3055,12 +3055,26 @@
     `test_missing_every_field_collapses_to_the_same_code_but_the_evidence_tells_them_apart` 钉住——
     将来有人想把它们拆成两条码，会先撞到这条测试并被要求说明理由。
     另外 `empty_output_file` **不在同一格**：那是空串 / 非 JSON，R1 的 `non_empty` 管，连 R2 都轮不到。
-- **判据（可复核）**：`PYTHONPATH=src python scripts/pattern_coverage.py --gate`
+- **已补（第 8 条，2026-11-30）**：形态 `empty_output`——**调了 `write_report`、文件也建了，
+  但一个字节都没写进去**，`empty_output_file` 第一次有真题消费者（32 道全跑通）。
+  - 与 `no_output_file` 的分界全在 R1 的两个维度上，不需要新增码：
+    | | `exists` | `non_empty` | 归因 |
+    |---|---|---|---|
+    | 根本没写 | False | False | `no_output_file` |
+    | 写了、但 0 字节 | True | False | `empty_output_file` |
+    为什么值得分：前者是「没走到那一步」，后者是「以为写成功了」。对学习者要查的东西不同。
+  - **R5 仍然 pass 是这条最要紧的一句**：进程正常退出、自认为干完了。它跟 `param_missing`
+    （服务端 400 直接崩）在分数上都是 0，但一个该说「你写了个空文件」、一个该说「你参数传错了」。
+  - 测试 `test_writing_an_empty_file_is_not_the_same_as_not_writing`（32 道参数化）+
+    对照 `test_empty_file_and_absent_file_are_distinguished_by_r1_evidence`（同一道题，
+    一个写空串、一个把 artifacts 清空，比 R1 evidence 的 `exists`）。
+    变异 1/1：形态失效 ⇒ 33 道全红。
+- **判据（可复核）**：`PYTHONPATH=src python scripts/pattern_coverage.py --gate`- **判据（可复核）**：`PYTHONPATH=src python scripts/pattern_coverage.py --gate`
   → 空转全部在脚本的 `KNOWN_GAPS` 白名单内、退出码 0。新增空转会非 0，不让它悄悄变多。
-- **下一步（按价值排序）**：① `empty_output_file`——「写了但空」与「没写」是两类，
-  前者 R1 的 `non_empty` 分支已有执行器，只差一个形态（把产物写成空串；
-  注意别和 `drop_field` 的 `{}` 混了：`{}` 是合法对象、走 R2，空串连 R2 都轮不到）；
-  ② `task_timeout` 成本最高（要 mock 不响应 + 截止时间），放最后。
+- **下一步**：只剩 `task_timeout`。它要 mock 不响应 + 截止时间到，成本明显高于前 8 条，
+  而且触发它需要「服务端故意不回」——现有 mock 没有这个能力（`lookup` 查不到会 404，不会挂住）。
+  做之前要先决定：是给 mock 加一个 `delay` 语义，还是用手写的 `final_status: timeout` 轨迹
+  （后者成本低但**回到手写夹具**，正是这一整条 B-59 要摆脱的东西）。这个取舍需要人拍。
 
 ---
 
