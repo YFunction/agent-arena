@@ -966,3 +966,77 @@ def test_missing_every_field_collapses_to_the_same_code_but_the_evidence_tells_t
     assert len(all_diffs) == 2, f"全缺该有两条 diff，实际 {all_diffs}"
     assert len(one_diffs) == 1, f"缺一个该有一条 diff，实际 {one_diffs}"
     assert {d["field"] for d in all_diffs} == set(r2_spec["expected"])
+
+
+@pytest.mark.parametrize("path", TASK_FILES, ids=lambda p: p.stem)
+def test_writing_an_empty_file_is_not_the_same_as_not_writing(path):
+    """写了空文件：R1 失败、归 `empty_output_file`，而且 **R5 仍然 pass**。
+
+    这是 `empty_output_file` 唯一的真题消费者。它和 `no_output_file` 在 trace 上长得像
+    （都没产出可用内容），区别只在 R1 的两个维度：
+
+      | | exists | non_empty | 归因 |
+      |---|---|---|---|
+      | 根本没写 | False | False | `no_output_file` |
+      | 写了、但 0 字节 | True | False | `empty_output_file` |
+
+    为什么要分：前者是「没走到那一步」，后者是「以为写成功了」。对学习者的意思完全不同
+    ——一个该查流程有没有走到写文件，一个该查写进去的内容为什么是空的。
+
+    **R5 pass 是这条测试最要紧的一句**：进程正常退出，说明它自认为干完了。
+    这跟 `param_missing`（服务端 400 直接崩）在分数上都是 0，但一个该说「你写了个空文件」，
+    一个该说「你参数传错了」。
+    """
+    task = dr.load_task(path)
+    if "empty_output" not in ra._TEMPLATE_FLAWS[task["variant_template_id"]]:
+        pytest.skip(f"{path.stem}: 该骨架没有这个形态（{task['variant_template_id']}）")
+
+    report = _drive(task, flaw="empty_output")
+    states = {a["id"]: a["state"] for a in report["assertions"]}
+    r1 = next(a for a in report["assertions"] if a["id"].startswith("R1"))
+
+    assert r1["state"] == "fail"
+    assert r1["error_patterns"] == ["empty_output_file"]
+    assert r1["evidence"]["observed"] == {
+        "exists": True, "non_empty": False, "size_bytes": 0,
+    }, f"{path.stem}: 产物该是「在但 0 字节」，实际 {r1['evidence']['observed']}"
+
+    assert states["R5_clean_exit"] == "pass", (
+        f"{path.stem}: 写了空文件不等于跑挂——R5 挂了说明形态把进程也弄崩了"
+    )
+    r2 = next(a for a in report["assertions"] if a["id"].startswith("R2"))
+    assert r2["state"] == "blocked", "没有可读的产物，结果断言不该给判断"
+
+
+def test_empty_file_and_absent_file_are_distinguished_by_r1_evidence():
+    """同一个缺陷的两种程度：`exists` 一维就把它们分开，不需要新增码。
+
+    这条是上一条的对照面。两件事在分数上都是 0、都让 R2 blocked，
+    差别全在 R1 的 evidence 上——所以「能分开」这件事有据可查，不靠嘴说。
+    """
+    task = dr.load_task(TASKS_DIR / "ret-001-refund-503.yaml")
+
+    empty = _drive(task, flaw="empty_output")
+    r1_empty = next(a for a in empty["assertions"] if a["id"].startswith("R1"))
+    assert r1_empty["error_patterns"] == ["empty_output_file"]
+
+    # 同一道题，把产物整个去掉：跑一遍正确流程，然后清空 artifacts。
+    srv, svc = mt.make_server(task, port=0)
+    host, port = srv.server_address[:2]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        svc.reset()
+        run = ra.ReferenceAgent(task, ra.ToolClient(f"http://{host}:{port}")).run()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=5)
+    run.artifacts = {}
+    absent = _evaluate(task, run)
+    r1_absent = next(a for a in absent["assertions"] if a["id"].startswith("R1"))
+
+    assert r1_absent["error_patterns"] == ["no_output_file"]
+    assert r1_absent["evidence"]["observed"]["exists"] is False
+    assert r1_empty["evidence"]["observed"]["exists"] is True
+    assert r1_empty["evidence"]["observed"]["size_bytes"] == 0

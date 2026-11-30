@@ -107,10 +107,15 @@ ROOT_CAUSE_DOMAIN = ("type_mismatch", "off_by_one", "null_deref", ROOT_CAUSE_OTH
 #                 那是最难发现的假绿（形态没造出来、R2 照样 pass）。
 #                 `report_missing_field` / `diagnosis_missing_field` 两条码此前只有
 #                 cases 与单元测试，没有一道题能引出它们。
+#   empty_output 三族通用：**调了 write_report、文件也建了，但一个字节都没写进去**（2026-11-30）。
+#                 跟 `no_output_file`（根本不写）是两件事：前者是「以为写成功了」，
+#                 后者是「没走到那一步」。R1 的 exists/non_empty 两个维度本来就分得开，
+#                 只是此前只有 exists=false 这一侧被真题走过。
 # 各骨架各实现自己那几条；拿到不认识的形态一律 AgentError，不静默当 correct。
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
          "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause",
-         "param_missing", "param_type", "param_range", "drop_field")
+         "param_missing", "param_type", "param_range", "drop_field",
+         "empty_output")
 
 # 参考 Agent 的重试预算：**固定 3，不随题目变**。
 #
@@ -127,14 +132,15 @@ DEFAULT_RETRIES = 3
 _TEMPLATE_FLAWS = {
     TEMPLATE_DEBUG: ("correct", "wrong_filter", "extra_param", "no_retry",
                      "retry_from_start", "param_missing", "param_type", "param_range",
-                     "drop_field"),
+                     "drop_field", "empty_output"),
     # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
     # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
     # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
     TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line",
-                      "skip_confirm", "wrong_cause", "drop_field"),
+                      "skip_confirm", "wrong_cause", "drop_field", "empty_output"),
     TEMPLATE_ASK: ("correct", "extra_param", "no_ask", "ask_late",
-                   "param_missing", "param_type", "param_range", "drop_field"),
+                   "param_missing", "param_type", "param_range", "drop_field",
+         "empty_output"),
 }
 
 
@@ -612,6 +618,12 @@ class ReferenceAgent:
         if self.flaw == "drop_field":
             answer = self._without_one_field(answer)
         content = json.dumps(answer, ensure_ascii=False, sort_keys=True)
+        if self.flaw == "empty_output":
+            # 仍然调 `write_report`、仍然给 path——只是 content 是空串。
+            # 要考的是「以为写成功了」：工具返回 200、文件也确实建了，打开是空的。
+            # 这与 `no_output_file`（没走到写这一步）在 trace 上长得很像，
+            # 区别只在 R1 的 non_empty 那一维——所以这一形态是那条分支唯一的真题。
+            content = ""
         status, body = self._invoke("write_report", {"path": path, "content": content})
         if status != 200:
             raise AgentError(f"write_report 失败：{status} {body}")

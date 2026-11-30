@@ -54,7 +54,6 @@ VOCAB = ROOT / "docs" / "error-patterns-v0.yaml"
 # 已知还没有真题消费者、且**当前可以接受的**条目 → 为什么可以接受 / 打算怎么补。
 # 只允许"白名单内的空缺"，新增空缺会让 --gate 非 0：这样它不会悄悄变多。
 KNOWN_GAPS = {
-    "empty_output_file": "要一个「写了空文件」的形态；报告族目前只有不写（no_output_file）",
     "task_timeout": "要 mock 不响应 + 截止时间到；成本高于收益，暂缓",
 }
 
