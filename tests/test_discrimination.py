@@ -59,8 +59,11 @@ WRONG_ANSWER_FLAW = {
 }
 
 # 骨架 → 只打掉一条的「单点缺陷」，用来证明维度之间互相独立。
+# 2026-11-30 起汇报族也有单点了（`drop_field`：只缺一个结论字段）。
+# 在此之前这里是 None，注释写着「靠 wrong_filter 覆盖」——那句话不成立：
+# wrong_filter 一次打错两个字段，是"整份算错"，证明不了"只错一处能定位到那一处"。
 SINGLE_POINT_FLAW = {
-    "tpl-tool-debug": None,       # 汇报族没有「只错一处」的形态，靠 wrong_filter 覆盖
+    "tpl-tool-debug": "drop_field",
     "tpl-bug-locate": "wrong_line",
     "tpl-ask-first": "ask_late",
 }

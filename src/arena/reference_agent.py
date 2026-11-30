@@ -101,10 +101,16 @@ ROOT_CAUSE_DOMAIN = ("type_mismatch", "off_by_one", "null_deref", ROOT_CAUSE_OTH
 #                 第一版写成「重试时把 limit 减 2」，实测 R3 判 **pass**（数据补全了就算对，
 #                 这符合设计），证明"改 limit"不是这个错法。只有**游标跑偏**才让 R3 失败。
 #                 这一轮同时查清了 `ret-004` 的 why 那句话是过度声称（详见该题 YAML）。
+#   drop_field   三族通用：**产物只缺一个字段、其余照对**（2026-11-30）。
+#                 缺哪个从任务的 R2 声明里取（汇报/交接 → valid_count，
+#                 定位 → root_cause），不硬编码——写死字段名换个族就静默失效，
+#                 那是最难发现的假绿（形态没造出来、R2 照样 pass）。
+#                 `report_missing_field` / `diagnosis_missing_field` 两条码此前只有
+#                 cases 与单元测试，没有一道题能引出它们。
 # 各骨架各实现自己那几条；拿到不认识的形态一律 AgentError，不静默当 correct。
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
          "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause",
-         "param_missing", "param_type", "param_range")
+         "param_missing", "param_type", "param_range", "drop_field")
 
 # 参考 Agent 的重试预算：**固定 3，不随题目变**。
 #
@@ -120,14 +126,15 @@ DEFAULT_RETRIES = 3
 # 骨架 → 它实现了哪些缺陷形态。一套骨架不能"假装实现了"另一套的形态。
 _TEMPLATE_FLAWS = {
     TEMPLATE_DEBUG: ("correct", "wrong_filter", "extra_param", "no_retry",
-                     "retry_from_start", "param_missing", "param_type", "param_range"),
+                     "retry_from_start", "param_missing", "param_type", "param_range",
+                     "drop_field"),
     # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
     # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
     # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
     TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line",
-                      "skip_confirm", "wrong_cause"),
+                      "skip_confirm", "wrong_cause", "drop_field"),
     TEMPLATE_ASK: ("correct", "extra_param", "no_ask", "ask_late",
-                   "param_missing", "param_type", "param_range"),
+                   "param_missing", "param_type", "param_range", "drop_field"),
 }
 
 
@@ -578,7 +585,32 @@ class ReferenceAgent:
         return _summarize_orders(rows, drop_cancelled=drop_cancelled,
                                  distinct_by=_distinct_by(self.task))
 
+    def _without_one_field(self, answer: dict) -> dict:
+        """`drop_field` 形态：结论只缺一个字段，其余照对。
+
+        缺哪一个**从任务的 R2 声明里取**，不硬编码：汇报族与交接族的 R2 expected 是
+        {valid_count, total_amount}，定位族是 {root_cause, offending_line}。
+        写死字段名是最省事的写法，但它换个族就静默失效——形态没造出来、R2 照样 pass，
+        测试全绿而这条码依旧没有消费者。那种假绿比红更难发现。
+
+        **只删一个**是刻意的：`report_missing_field` 的 cases 是「missing_fields 包含
+        valid_count」这种子集匹配，所以「两个都缺」（例如产物是空串）也会落到同一个码。
+        删一个才能把「缺一半」与「什么都没有」在 evidence 的 diffs 长度上分开——
+        前者是"写漏了一个字段"，后者是"根本没写对内容"，给学习者的下一步不一样。
+        """
+        expected = next(
+            (r["expected"] for r in self.task["rubric_credit"] if r["id"].startswith("R2")),
+            {},
+        )
+        victim = next(iter(expected), None)  # YAML 里写在第一个的那个字段
+        if victim is None or victim not in answer:
+            # 形态造不出来就不动产物，让断言如实反映（测试会红，而不是被悄悄放过）。
+            return answer
+        return {k: v for k, v in answer.items() if k != victim}
+
     def _write_report(self, answer: dict, path: str) -> None:
+        if self.flaw == "drop_field":
+            answer = self._without_one_field(answer)
         content = json.dumps(answer, ensure_ascii=False, sort_keys=True)
         status, body = self._invoke("write_report", {"path": path, "content": content})
         if status != 200:

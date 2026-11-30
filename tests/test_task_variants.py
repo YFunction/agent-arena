@@ -842,3 +842,127 @@ def test_param_violation_is_named_precisely(path, flaw):
             f"{path.stem}: 类型错的入参本该被服务端 int() 转掉、数据一点不差；"
             "R2 挂了说明 mock 开始拒绝它了，这个形态的意义就变了"
         )
+
+
+def _missing_field_pattern(task: dict, victim: str) -> str:
+    """「缺这个字段」该归到哪个 pattern —— 从任务自己的 R2 声明里读，不在这写死。
+
+    测试里硬编码一张 id→pattern 的映射也能过，但那样任务声明改了测试不会跟着动，
+    等于用测试替任务背书。这里反过来：声明缺失就直接报错，让它成为一个真判据。
+    """
+    rules = next(r for r in task["rubric_credit"] if r["id"].startswith("R2"))
+    for case in rules["error_pattern_detection"]["cases"]:
+        matched = (case.get("match") or {}).get("missing_fields")
+        if matched and victim in matched:
+            return case["pattern"]
+    raise AssertionError(
+        f"{task['task_id']}: R2 没声明「缺 {victim}」该归到哪个 pattern"
+        "——形态能造出来、归因却没有出口"
+    )
+
+
+@pytest.mark.parametrize("path", TASK_FILES, ids=lambda p: p.stem)
+def test_dropping_one_field_is_named_by_which_field_is_missing(path):
+    """产物只缺一个字段：归到对应的那条码，且**只有 R2 挂**。
+
+    这是 `report_missing_field` / `diagnosis_missing_field` 两条唯一的真题消费者。
+    它们此前只有 cases 与手写夹具——单元测试能证明「执行器判得出缺字段」，
+    不能证明「题目引得出这种人」。而这两种人很常见：交出只写了一半的结论，
+    看起来"有产物、没崩、数字还对一个"，比整份算错更难被发现。
+
+    断言分三层，缺一层都不算数：
+      ① 事实层：产物里**恰好缺 victim、其余 expected 字段都在**（证明形态只动了一个字段）；
+      ② 归因层：`error_patterns` 只有那条码，且**期望值来自任务自己的声明**；
+      ③ 独立性：R1/R3/R4/R5/R6 全 pass —— 缺一半字段不是「没交」「崩了」「参数错」。
+    """
+    task = dr.load_task(path)
+    if "drop_field" not in ra._TEMPLATE_FLAWS[task["variant_template_id"]]:
+        pytest.skip(f"{path.stem}: 该骨架没有这个形态（{task['variant_template_id']}）")
+
+    r2_spec = next(r for r in task["rubric_credit"] if r["id"].startswith("R2"))
+    expected: dict = r2_spec["expected"]
+    victim = next(iter(expected))
+    pattern = _missing_field_pattern(task, victim)
+
+    report = _drive(task, flaw="drop_field")
+    states = {a["id"]: a["state"] for a in report["assertions"]}
+    r2 = next(a for a in report["assertions"] if a["id"].startswith("R2"))
+
+    observed = (r2.get("evidence") or {}).get("observed")
+    assert isinstance(observed, dict), f"{path.stem}: 产物该是可解析的对象，实际 {observed!r}"
+    assert victim not in observed, f"{path.stem}: {victim} 还在——形态没造出来"
+    assert set(expected) - {victim} <= set(observed), (
+        f"{path.stem}: 除 {victim} 外的字段本该原样保留，实际 {sorted(observed)}"
+    )
+
+    diffs = ((r2.get("evidence") or {}).get("extra") or {}).get("diffs") or []
+    assert [d["field"] for d in diffs] == [victim], (
+        f"{path.stem}: diffs 是 {diffs}，期望只有 {victim} 一条且标 missing"
+        "——多一条就说明形态顺带把别的字段也改坏了"
+    )
+    assert diffs[0].get("missing") is True
+
+    assert r2["state"] == "fail"
+    assert r2["error_patterns"] == [pattern], (
+        f"{path.stem}: 归因到 {r2['error_patterns']}，期望只有 {pattern}"
+    )
+
+    others = {k: v for k, v in states.items() if k != r2["id"]}
+    assert set(others.values()) == {"pass"}, (
+        f"{path.stem}: 只有 R2 该挂，实际 {others}"
+        "——缺一个字段不等于没交（R1）、崩了（R5）、参数错（R4）"
+    )
+
+
+def test_missing_every_field_collapses_to_the_same_code_but_the_evidence_tells_them_apart():
+    """「缺一个」与「全缺」归**同一条码**，靠 evidence 的 diffs 长度区分。
+
+    词表里 `report_missing_field` 的 cases 是「`missing_fields` 包含 valid_count」这种
+    子集匹配，所以把产物写成 `{}` 也会落到它头上。这不是漏洞，是刻意的粗粒度：
+    一条码管一类事（「结论没写全」），细分成两条会让复习层多背一个词却没有新动作。
+
+    但两类人下一步做的完全不同：一个去补漏写的字段，一个该回去看「我到底算出结论没有」。
+    所以分辨能力落在**证据层**而非码层——这条测试把这件事说清楚，免得将来有人
+    发现"两个不同的问题给同一个码"就当成 bug 去拆。
+
+    （`empty_output_file` 不在同一格：那是**空串 / 非 JSON**，R1 的 `non_empty` 管它，
+    连 R2 都轮不到。这里构造的 `{}` 是合法空对象，产物确实存在、也能解析。）
+    """
+    task = dr.load_task(TASKS_DIR / "ret-001-refund-503.yaml")
+    r2_spec = next(r for r in task["rubric_credit"] if r["id"].startswith("R2"))
+    assert len(r2_spec["expected"]) == 2, "这条测试的前提是那道题有两个结论字段"
+
+    one = _drive(task, flaw="drop_field")
+    one_diffs = next(
+        (a["evidence"]["extra"]["diffs"] for a in one["assertions"] if a["id"].startswith("R2")),
+        None,
+    )
+
+    # 全缺：跑一遍正确流程，然后把产物换成合法的空对象。
+    # 用真服务跑而不是手搓 trace，是为了让 R1/R5 也照常判——只有产物变，「没交」「崩了」都不变。
+    srv, svc = mt.make_server(task, port=0)
+    host, port = srv.server_address[:2]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        svc.reset()
+        run = ra.ReferenceAgent(task, ra.ToolClient(f"http://{host}:{port}")).run()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=5)
+    run.artifacts = {"/workspace/report.json": "{}"}
+    allgone = _evaluate(task, run)
+
+    r2_all = next(a for a in allgone["assertions"] if a["id"].startswith("R2"))
+    states = {a["id"]: a["state"] for a in allgone["assertions"]}
+
+    assert states["R1_file_exists"] == "pass", "产物是合法空对象，不是「没交」"
+    assert states["R5_clean_exit"] == "pass"
+    assert r2_all["error_patterns"] == ["report_missing_field"], (
+        "全缺与缺一个同码是刻意的；若要拆成两条码，先来改这条测试并说清理由"
+    )
+    all_diffs = r2_all["evidence"]["extra"]["diffs"]
+    assert len(all_diffs) == 2, f"全缺该有两条 diff，实际 {all_diffs}"
+    assert len(one_diffs) == 1, f"缺一个该有一条 diff，实际 {one_diffs}"
+    assert {d["field"] for d in all_diffs} == set(r2_spec["expected"])

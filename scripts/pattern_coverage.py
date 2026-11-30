@@ -55,8 +55,6 @@ VOCAB = ROOT / "docs" / "error-patterns-v0.yaml"
 # 只允许"白名单内的空缺"，新增空缺会让 --gate 非 0：这样它不会悄悄变多。
 KNOWN_GAPS = {
     "empty_output_file": "要一个「写了空文件」的形态；报告族目前只有不写（no_output_file）",
-    "report_missing_field": "要一个「只写对一个字段」的形态；wrong_filter 整份算错，粒度不够",
-    "diagnosis_missing_field": "同上，缺字段的形态还没造",
     "task_timeout": "要 mock 不响应 + 截止时间到；成本高于收益，暂缓",
 }
 
