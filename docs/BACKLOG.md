@@ -2971,18 +2971,17 @@
 
 ---
 
-### [ ] B-59 错误模式：还有 7 条没有真题消费者（2026-11-29 起，已补 2 条）
+### [ ] B-59 错误模式：还有 4 条没有真题消费者（2026-11-29 起，已补 5 条）
 
-- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **7 条**从没被「参考 Agent 在真题上
+- **是什么**：`docs/error-patterns-v0.yaml` 共 19 条，其中 **4 条**从没被「参考 Agent 在真题上
   真的犯这个错」触发过：`empty_output_file` / `report_missing_field` /
-  `diagnosis_missing_field` / `param_missing_required` / `param_type_mismatch` /
-  `param_out_of_range` / `task_timeout`。这些码在任务 YAML 里**都有 `cases`**，也有单元测试与
+  `diagnosis_missing_field` / `task_timeout`。这些码在任务 YAML 里**都有 `cases`**，也有单元测试与
   手写夹具，缺的只是「真题路径」这一层证据。
 - **为什么要紧**：单元测试证明的是「执行器能判这个码」，不证明「题目能引出这种错」。
   只有后者能让诊断报告真的写出这一条、让复习层推得动对应的题。词表里有一条死码，
   就等于有一类错法**永远诊断不出来**——而「能分开不同错法」正是这个项目的主张
   （同一个 0 分，`no_retry` 该劝「去重试」，`retry_wrong_params` 该劝「重试要落在失败那一步」）。
-- **已补（2 条）**：见下面两段。（重试时游标退回首页），
+- **已补（5 条）**：见下面三段。（重试时游标退回首页），
   `retry_wrong_params` 第一次有真题消费者（扫描计 19 次）。
   - 形态照**词表定义**造（「偏移序列在故障页之后又出现 0」），不是自己发明一个"听起来像"的错法。
     第一版造的是「重试时把 limit 改小」，实测 R3 判 **pass**——数据补全了就算对，这符合设计；
@@ -3002,12 +3001,28 @@
   - 测试 `test_wrong_root_cause_is_attributed_to_the_cause_not_the_line`：断言分两层，
     产物层（行号与正确答案完全一致，证明形态只动根因）+ 归因层（只有 `wrong_root_cause`）。
     变异 2/2：形态失效 ⇒ 6 道全红在「根因没被改」；形态顺手也改行号 ⇒ 6 道全红在「行号被改了」。
+- **已补（第 3–5 条，2026-11-30）**：`param_missing` / `param_type` / `param_range` 三个形态，
+  一次补齐 R4 的三种违规（`param_missing_required` / `param_type_mismatch` / `param_out_of_range`，
+  各 52 次）。挂到汇报族与交接族两套骨架（都用分页工具，定位族没有这些参数）。
+  - 三档的**后果不一样，断言就不能一刀切**：
+    · `param_missing`（少一个必填）→ 服务端 400 → 崩：R1/R5 fail、R2 blocked；
+    · `param_range`（limit=0，声明 minimum: 1）→ 同样崩；
+    · `param_type`（把 offset 变成字符串）→ **服务端 `int()` 能转**，数据一点不差：
+      R1/R2/R5 全 pass，只有 R4 看得见。这是"结果对、过程违规"最干净的一档。
+  - 崩溃那两档不是设计缺陷，是真实后果。价值在**归因分工**：R1 只说「没产物」、R5 只说
+    「崩了」，是 R4 指出「崩在哪条参数上」——只读 R1 会把「传错参数」写成「他忘了写文件」。
+  - 测试 `test_param_violation_is_named_precisely`（26 道 × 3 形态，定位族 18 条按骨架跳过）。
+    变异 3/3：三个分支各自失效 ⇒ 各 26 道全红。
+  - **一个顺带发现的归因风险**（不是缺陷，报告层要知道）：`param_type` 下 mock 的
+    `offset_covers` 对畸形入参判「不覆盖」，于是故障**根本打不到**，R3 会落 `no_retry`。
+    真相是「参数错导致故障没触发」，不是「他没重试」。报告必须同时给 R3 与 R4 两条，
+    只读 R3 会冤枉人——这也是"同一个分数、不同错法"最典型的一例。
 - **判据（可复核）**：`PYTHONPATH=src python scripts/pattern_coverage.py --gate`
   → 空转全部在脚本的 `KNOWN_GAPS` 白名单内、退出码 0。新增空转会非 0，不让它悄悄变多。
-- **下一步（按价值排序）**：① `param_*` 三种——R4 的三种违规一次补齐（漏必填 / 类型错 / 越界），
-  现在只有 `extra_param` 一个形态，而 R4 的四条 error_patterns 里有三条没被真题走过；
-  ② `report_missing_field` / `diagnosis_missing_field`——「只写对一个字段」的粒度比整份算错细，
-  两族可以共用一个形态实现，一次补两条；③ `task_timeout` 成本最高（要 mock 不响应 + 截止时间），放最后。
+- **下一步（按价值排序）**：① `report_missing_field` + `diagnosis_missing_field`——两族共用
+  一个「只写对一个字段」的形态，一次补两条（现在只能整份算错，粒度太粗）；
+  ② `empty_output_file`——「写了但空」与「没写」是两类，前者 R1 的 `non_empty` 分支已有执行器；
+  ③ `task_timeout` 成本最高（要 mock 不响应 + 截止时间），放最后。
 
 ---
 
