@@ -39,6 +39,8 @@ tasks:
     why: 34 行 4 页、故障在第 28 条：故障落在第三页中段，且该页还有无效行——重拉该页才算对。
   - id: dbg-007-first-fault
     why: 25 行 3 页、故障在第 1 条：全库故障位都在第 5 条之后，这是唯一开局即失败的题；无效行密度 1/3 也是全库最高（每页都有 3 条要剔）
+  - id: dbg-008-tight-deadline
+    why: 探针题，不是练习题——时限从母本的 60 秒压到 2 秒，让 `task_timeout` 第一次有真题消费者（此前只有 cases、单元测试与手写夹具，`pattern_coverage` 的 KNOWN_GAPS 为它挂了整整两天）。引出方式是 Agent 侧收尾磨蹭（形态 `slow_repeat`：写完报告后重拉两遍第 1 页、每次前睡 1.5 秒，总耗时 ≈3.1s），mock 一行未改——慢是 Agent 的属性，放进共享工具会让 correct 也变慢、失去区分度。与母本同题面同夹具（20 行 2 页），所以难度仍是 1；**别发给学生**：正确做法在这道题上也拿 0 分（门禁只看终态），它的用途是让那条码有出处
   # ── 定位族 locate-drill（骨架 tpl-bug-locate，主技能 multi_step_planning）──
   - id: fix-001-token-expiry
     why: 定位族母本。日志里 20 条 ERROR、真因是第 20 行的类型不匹配，其余定位题从它继承骨架。

@@ -131,13 +131,17 @@ PYTHONPATH=src python -m pytest tests/test_task_variants.py -q -k "full_marks or
 PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile   # 日常（未复测）
 PYTHONPATH=src python -m pytest tests -q                        # 交付证据（更保守）
 
-# ④ 错法覆盖（2026-11-29 新增，3.5 分钟）：新题有没有让更多"错法"第一次可复现
+# ④ 错法覆盖（2026-11-29 新增；2026-12-01 实测 7 分 07 秒 / 33 道题）
 PYTHONPATH=src python scripts/pattern_coverage.py --gate
 ```
 
 第 ④ 档解释：词表 19 条错误模式里，有一部分只有单元测试、没有真题消费者（即「执行器能判」
 但「题目引不出」）。加题如果带来一种新错法，这个脚本的数字会动；`--gate` 只要求「空转不超出
-已登记的白名单」，新增空转会非 0。判据与已知缺口见 `docs/BACKLOG.md` B-59。
+已登记的白名单」，新增空转会非 0。**2026-12-01 起白名单是空的**（最后一条 `task_timeout`
+由 `dbg-008-tight-deadline` 补上），所以任何空转都会非 0。判据与来龙去脉见 `docs/BACKLOG.md` B-59。
+`slow_repeat` 形态在时限 ≥4 秒的题上会被跳过（判据可算：睡眠总时长 + 1 秒余量仍小于时限 ⇒
+不可能超时），否则 22 道 debug 题各跑 3 秒。跳过之后这条闸从 9 分 49 秒回到 7 分——**老的
+"3.5 分钟"是 2026-11-29 建闸当天的数，题数与机器都变了，别照抄**。
 
 第 ② 档解释：它跑两遍参考 Agent——一遍走到满分（`ratio == 1.0` 且 `skill_gaps == []`），
 一遍故意放弃重试（必须判 `R3_retry_evidence == fail` **且错误模式是 `no_retry`**）。

@@ -55,6 +55,12 @@ MOTHER_OF = {f["template"]: TASKS_DIR / f"{f['mother']}.yaml" for f in FAMILIES}
 # 否则 tasks 表里的 primary_skill_id 只是装饰。
 FAMILY_PRIMARY = {f["id"]: f["primary_skill"] for f in FAMILIES}
 FAMILY_TEMPLATE = {f["id"]: f["template"] for f in FAMILIES}
+
+# 允许改写 `execution.invoke_timeout_seconds` 的题（2026-12-01，B-59 方案 E）。
+# 名单是刻意写死的：加一道新题改时限必须来这里登记并写清为什么，
+# 否则「时限」会变成某道题偷偷放宽验收的后门。当前只有那道探针题。
+TIMEOUT_EXCEPTIONS = {"dbg-008-tight-deadline": 2.0}
+
 # 骨架字段：同一骨架内必须逐项相同，只有这里没列的（expected / error_pattern_detection）才允许不同
 SKELETON_FIELDS = ("type", "target", "weight", "skill_id", "depends_on",
                    "on_fail", "error_patterns", "detects")
@@ -296,14 +302,37 @@ def _scoring_shape(task: dict) -> dict:
 def test_scoring_and_execution_blocks_agree(all_tasks):
     """计分与执行契约**全库**统一：换题型不该换"分数怎么算"和"平台怎么跑"。
 
-    唯一允许逐骨架不同的是 `credit.total_weight`，见 `_scoring_shape`；
-    它必须等于本骨架各条 credit 断言的权重之和（下面逐题验）。
+    两处允许不同，且都必须是**声明过的**例外：
+
+    - `credit.total_weight`：见 `_scoring_shape`，它必须等于本骨架各条 credit 权重之和
+      （下面逐题验）。
+    - `execution.invoke_timeout_seconds`（2026-12-01，B-59 方案 E）：它不是平台契约的一部分，
+      是**题目自己的时限**——字段本来就逐题声明（母本 60 秒），此前全库恰好都填 60，
+      于是这条断言把"碰巧都一样"当成了"必须都一样"。现在 `dbg-008-tight-deadline` 填 2.0，
+      用来让 `task_timeout` 有真题消费者。
+      摘出来而不是整块删掉，是为了保住另一半：`platform_retry` / `on_timeout` 仍必须逐字相同——
+      **平台代不代重试、超时写什么终态**是契约，不许某道题偷偷改。
     """
     base = all_tasks[MOTHER_OF[DEFAULT_TEMPLATE].stem]
     for stem, task in all_tasks.items():
         assert _scoring_shape(task) == _scoring_shape(base), f"{stem} 的 scoring 与全库口径不一致"
-        for key in ("execution", "submission_requirements"):
-            assert task[key] == base[key], f"{stem} 的 {key} 与全库口径不一致"
+
+        def _contract(execution: dict) -> dict:
+            return {k: v for k, v in execution.items() if k != "invoke_timeout_seconds"}
+
+        assert _contract(task["execution"]) == _contract(base["execution"]), (
+            f"{stem} 的 execution 与全库口径不一致（时限除外）"
+        )
+        assert task["execution"]["invoke_timeout_seconds"] == TIMEOUT_EXCEPTIONS.get(
+            stem, base["execution"]["invoke_timeout_seconds"]
+        ), (
+            f"{stem} 的时限是 {task['execution']['invoke_timeout_seconds']}，"
+            f"不在例外名单里——要改时限请连 `TIMEOUT_EXCEPTIONS` 一起改并写清为什么"
+        )
+
+        assert task["submission_requirements"] == base["submission_requirements"], (
+            f"{stem} 的 submission_requirements 与全库口径不一致"
+        )
         declared = task["scoring"]["score"]["credit"]["total_weight"]
         actual = sum(r["weight"] for r in task["rubric_credit"])
         assert declared == actual, (

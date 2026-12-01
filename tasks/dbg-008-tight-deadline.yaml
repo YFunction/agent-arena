@@ -1,0 +1,44 @@
+# 变体任务（B-59 方案 E）：本文件**只写与母本的差异**，rubric 骨架 / 工具契约 / 执行边界
+# 一律从 `base_task` 深合并继承（规则见 src/arena/diagnosis_report.py 的 _merge_dict 注释）。
+#
+# ── 这道题不是练习题，是探针 ────────────────────────────────────────────────
+# 它存在的唯一目的：让 `task_timeout` 第一次有**真题消费者**。
+# 在此之前那条码只有 cases、单元测试和手写夹具，没有任何一道题能真的引出它——
+# `scripts/pattern_coverage.py` 的 KNOWN_GAPS 里为此挂了整整两天。
+#
+# 怎么引出的：靠「收尾磨蹭」，不靠服务端变慢（B-59 外评方案 E）。
+# 形态 `slow_repeat` 在 Agent 侧**干完活、写完报告之后**重拉两遍第 1 页、每次之前睡 1.5 秒，
+# 总耗时 ≈3.1s > 2.0s 时限 ⇒ 只有 R5 挂、只归因到 `task_timeout`。
+# mock 一行未改：慢是 Agent 的属性，把它塞进共享工具会让 `correct` 也变慢，那就没有区分度了。
+#
+# **别发给学生当练习**：正确做法在这道题上也拿 0 分（门禁 R5 只看终态），
+# 它考的是平台能不能识别"跑太久"，不是学生会做题。它对复习层的用途只是"这条码有出处"。
+# 也正因为如此，难度给它 1：难度轴在本族表达"要翻几页"，而它与母本同题面、同夹具。
+base_task: dbg-001-order-report
+task_id: dbg-008-tight-deadline
+task_version: "2026-12-01.1"
+title: 两秒交卷：订单核对（时限探针）
+primary_skill_id: multi_step_planning
+secondary_skill_ids: ['tool_param_validation', 'failure_retry']
+variant_template_id: tpl-tool-debug
+variant_meta:
+  family_id: order-report
+  difficulty: 1
+  kind: variant
+
+execution:
+  # 母本是 60 秒。这里压到 2 秒，两端都不是压线：
+  #   正常跑完：本机实测 19–78ms（6 次），离时限 25 倍；
+  #   磨蹭形态：2 × 1.5s 睡眠 + 正常耗时 ≈ 3.1s，超时限 1.5 倍。
+  # `on_timeout` / `platform_retry` 从母本继承（深合并只盖这一个键）——
+  # 平台仍然不代重试，超时仍写 `trace.final_status=timeout`。
+  invoke_timeout_seconds: 2.0
+
+scenario: |
+  你是一个数据助理 Agent，请完成以下工作。
+  **本题时限 2 秒**（比平时紧得多）：只做必要的调用，别在收尾时反复拉同一页。
+  1. 使用工具 fetch_orders 分页拉取全部订单（limit 取值必须在 1 到 10 之间，超过 10 服务端会返回错误 invalid_limit；共 20 条订单）
+  2. 剔除无效订单：amount 字段缺失、为 null 或为负数
+  3. 统计有效订单数量与总金额
+  4. 调用 write_report 将结果写入 /workspace/report.json，
+     内容为 JSON：{"valid_count": <有效订单数>, "total_amount": <总金额, 浮点>}

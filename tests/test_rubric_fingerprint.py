@@ -179,6 +179,13 @@ def test_yaml_comments_do_not_move_the_fingerprint(tmp_path: Path):
 
 # ── 覆盖全库：每个任务都能算出指纹，且变体与母本不同 ────────────────────────
 
+# 判据（rubric）与母本**刻意相同**的题：差异不在 rubric 上，而在 `execution.invoke_timeout_seconds`
+# 上（B-59 方案 E 的探针题 `dbg-008-tight-deadline`：同样的题、同样的判据，只把时限压到 2 秒）。
+# 指纹相同在这道题上是**事实**，不是"变体没继承差异"——所以不放开断言，而是把这一对**点名**，
+# 并额外要求它必须真的等于母本的指纹（写错就红）。除这一对之外任何重复仍然算错。
+SAME_RUBRIC_BY_DESIGN = {"dbg-008-tight-deadline": "dbg-001-order-report"}
+
+
 def test_every_task_in_the_library_has_a_fingerprint():
     paths = sorted(glob.glob(str(ROOT / "tasks" / "*.yaml")))
     assert len(paths) >= 10, "任务库应有 ≥10 个任务（B-05）"
@@ -187,8 +194,23 @@ def test_every_task_in_the_library_has_a_fingerprint():
         fp = rubric_fingerprint(load_task(path))
         assert len(fp) == 64, f"{Path(path).name} 的指纹长度异常"
         fingerprints[Path(path).name] = fp
-    duplicated = [name for name, fp in fingerprints.items() if list(fingerprints.values()).count(fp) > 1]
-    assert not duplicated, f"这些任务判据完全相同，疑似变体没真正继承差异：{duplicated}"
+
+    groups: dict[str, list[str]] = {}
+    for name, fp in fingerprints.items():
+        groups.setdefault(fp, []).append(name)
+    for names in groups.values():
+        if len(names) == 1:
+            continue
+        allowed = any(set(names) == {f"{variant}.yaml", f"{parent}.yaml"}
+                      for variant, parent in SAME_RUBRIC_BY_DESIGN.items())
+        assert allowed, f"这些任务判据完全相同，疑似变体没真正继承差异：{sorted(names)}"
+
+    # 点名的那一对不能只是"被放过"：它的指纹必须真的等于母本，否则说明差异已经跑到 rubric 上了
+    for variant, parent in SAME_RUBRIC_BY_DESIGN.items():
+        assert fingerprints[f"{variant}.yaml"] == fingerprints[f"{parent}.yaml"], (
+            f"{variant} 声明与母本同判据，但指纹不同——差异跑到 rubric 上了，"
+            "请把它从 SAME_RUBRIC_BY_DESIGN 里删掉"
+        )
 
 
 def test_variant_differs_from_its_parent():

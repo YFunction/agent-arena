@@ -51,17 +51,18 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 一次提交：取任务定义（**必须合并 base_task**，见 §7）→ 逐项判（确定性断言 + 语义双判，分歧进仲裁）
 → 先 gate 后 credit → 归因错误模式并绑技能 → 折熟练度、排复习 → 推荐下一题 → 渲染四页。
 
-任务库结构（**数字是 2026-11-30 的取样，随扩题变化；要现值用 §9 命令数，别信这里的数**）：
-32 题 = 3 个基座 + 29 个变体，五族 7/9/5/6/5（`order-report` / `retry-drill` / `param-surface` / `locate-drill` / `handover-drill`），
+任务库结构（**数字是 2026-12-01 的取样，随扩题变化；要现值用 §9 命令数，别信这里的数**）：
+33 题 = 3 个基座 + 30 个变体，五族 8/9/5/6/5（`order-report` / `retry-drill` / `param-surface` / `locate-drill` / `handover-drill`），
 难度 1/2/3 全档覆盖；每题合并后都是 5 个判分项——
-27 道是「2 前提 + R2/R3/R4」，交接族 5 道是「2 前提 + R2/R4/R6」（**少 R3、多 R6**，不是 6 项）。
-（取样时点 2026-11-30；加题后要同步这行，判据是 `ls tasks/*.yaml | wc -l` 或 `python scripts/new_task.py --list` 末行。）
+28 道是「2 前提 + R2/R3/R4」，交接族 5 道是「2 前提 + R2/R4/R6」（**少 R3、多 R6**，不是 6 项）。
+（取样时点 2026-12-01；加题后要同步这行，判据是 `ls tasks/*.yaml | wc -l` 或 `python scripts/new_task.py --list` 末行。）
 技能 3 个；错误类型 19 条，其中 4 条不映射技能（`no_output_file` / `empty_output_file` /
 `task_crashed` / `task_timeout`，属交付纪律类，语义上刻意如此）。
 **「19 条」这个数字的口径**：说的是**判定规则条数**（判得出、且能与其他错法分开），
-不是「19 条都能在题库上端到端复现」。当前 18 条可端到端复现，`task_timeout` 只有合成路径
-（要可控的 Agent 侧延迟，见 `docs/BACKLOG.md` B-59 方案 E）。
-对外一并说明时用这两个数，别说成「19 条全部可复现」。
+现在**两个数终于相等**：19 条判定规则、19 条都能在题库上端到端复现
+（最后一条 `task_timeout` 于 2026-12-01 由 `dbg-008-tight-deadline` + 形态 `slow_repeat` 补上，
+见 `docs/BACKLOG.md` B-59）。这条口径仍然保留，因为下一个新码进来时它会再次分叉：
+「判得出」与「题目引得出」是两件事，`scripts/pattern_coverage.py --gate` 盯的是后者。
 **不会随扩题变的是结构**：每个变体合并后都必须是 5 项、未映射的那几条必须是前提失败类。
 
 ## 3. 硬口径（违反任何一条 = 退回，没有例外）

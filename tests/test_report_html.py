@@ -256,8 +256,11 @@ def test_delivery_failure_page_says_it_costs_no_mastery_and_what_to_do():
     """超时这类失败归不到技能，页面必须把「不计入掌握度」和「下一步」都说明白。
 
     B-61 之前：报告 JSON 的 `unattributed_patterns` 里有这一条，页面一个字不渲染——
-    学习者只看到 0 分和一张「超时被掐断」的卡片，既不知道这算不算自己不会，
+    学习者只看到 0 分和一张「超时」的卡片，既不知道这算不算自己不会，
     也看不出复习层其实不会因此给他推题。
+
+    **那句事实从报告里取，不在这里写死**：2026-12-01 改 `task_timeout` 的词表措辞时，
+    这条断言原来钉的是「超时被掐断」四个字，直接红了一次——测试不该跟着文案走。
     """
     report = _timeout_report()
     assert [row["patterns"] for row in report["unattributed_patterns"]] == [["task_timeout"]], \
@@ -265,7 +268,12 @@ def test_delivery_failure_page_says_it_costs_no_mastery_and_what_to_do():
     body = report_html.render_html(report).split("</style>", 1)[-1]
     assert "这几项不算能力问题" in body
     block = body.split("这几项不算能力问题", 1)[1].split("你实际发出去的过程", 1)[0]
-    assert "超时被掐断" in block, "这一块自带那句事实，不靠上面滚回去看"
+    # 这一块自带那条断言的标题与事实句（两者都来自报告），不靠上面滚回去看
+    failed = [a for a in report["assertions"] if a["id"] == "R5_clean_exit"]
+    assert failed and failed[0]["pattern_notes"], "夹具该带一条人话"
+    assert report_html.html.escape(failed[0]["title"], quote=True) in block
+    for note in failed[0]["pattern_notes"]:
+        assert report_html.html.escape(note["text"], quote=True) in block, "块里漏了那句事实"
     assert "不计入掌握度" in block
     assert "把这一步重做一遍" in block, "只有结论没有动作，等于把话说了半句"
     # 反面：不能反过来写成「已经给他记了一笔」，那是假证据

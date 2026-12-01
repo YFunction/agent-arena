@@ -111,11 +111,28 @@ ROOT_CAUSE_DOMAIN = ("type_mismatch", "off_by_one", "null_deref", ROOT_CAUSE_OTH
 #                 跟 `no_output_file`（根本不写）是两件事：前者是「以为写成功了」，
 #                 后者是「没走到那一步」。R1 的 exists/non_empty 两个维度本来就分得开，
 #                 只是此前只有 exists=false 这一侧被真题走过。
+#   slow_repeat   汇报题专属：**活干完了，又在收尾时把第 1 页重拉两遍、中间各睡 1.5 秒**（2026-12-01）。
+#                 照词表 `task_timeout` 的提示语造：「同样的动作重复了太多遍」。
+#                 **慢在真实世界里是 Agent 的属性**（卡住、重复劳动），所以延迟放这一侧、
+#                 服务端与 mock 一行不改（B-59 外评方案 E）。把延迟放进共享工具会让
+#                 `correct` 形态也变慢，那就没有区分度了。
+#                 它存在的唯一目的：让 `task_timeout` 第一次有真题消费者——
+#                 此前这条码只有 cases、单元测试与手写夹具，没有任何一道题能真的引出它。
 # 各骨架各实现自己那几条；拿到不认识的形态一律 AgentError，不静默当 correct。
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
          "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause",
          "param_missing", "param_type", "param_range", "drop_field",
-         "empty_output")
+         "empty_output", "slow_repeat")
+
+# `slow_repeat` 的两个参数：重拉几次、每次之前睡多久。
+# **1.5 秒不是随手取的**：验收要求两端都稳，而稳不稳全看余量——
+#   慢这一侧 = 2 × 1.5 + 正常耗时，实测 3017–3107ms（20 次），超 2.0s 时限 1.5 倍；
+#   快这一侧 = 实测 8–51ms（20 次，中位 22ms），离 2.0s 有 40 倍余量。
+# 若按"每次之间 sleep 1.0 ⇒ 总睡 2.0"写，慢侧只比时限高 0.1–0.2s（`time.sleep` 只保证不短于
+# 请求值，机器抖一下就贴着线走）；而把时限往下压又会挤掉快侧的余量。
+# 两侧同时留够，参数就只能往「睡久一点」这一侧调——代价是这条验收要多花 60 秒。
+SLOW_REPEAT_FETCHES = 2
+SLOW_REPEAT_SLEEP_S = 1.5
 
 # 参考 Agent 的重试预算：**固定 3，不随题目变**。
 #
@@ -132,7 +149,7 @@ DEFAULT_RETRIES = 3
 _TEMPLATE_FLAWS = {
     TEMPLATE_DEBUG: ("correct", "wrong_filter", "extra_param", "no_retry",
                      "retry_from_start", "param_missing", "param_type", "param_range",
-                     "drop_field", "empty_output"),
+                     "drop_field", "empty_output", "slow_repeat"),
     # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
     # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
     # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
@@ -345,6 +362,28 @@ class ReferenceAgent:
 
         return shift
 
+    def _slow_repeat(self, notes: list[str]) -> None:
+        """`slow_repeat` 形态：**活已经干完了**，又在收尾时把第 1 页重拉两遍、每次之前睡 1.5 秒。
+
+        位置刻意放在 `run()` 里「产物已写、elapsed 判定之前」：这样产出的是一份
+        **完整而正确的**提交（R1/R2/R3/R4 全过），只有总耗时越界 ⇒ 只有 R5 挂、
+        归因只在 `task_timeout` 上。换个位置（比如拉数中途睡）会同时打掉 R2，
+        那就分不清"慢"和"少拉了"——而这条形态要证明的正是这两件事能分开。
+
+        重复拉第 1 页这件事本身**不是错误**（幂等、数据也对），它只是"同样的动作做了太多遍"
+        的字面实现。所以不额外造错、不改参数，波形上只多两次成功调用。
+        """
+        if self.flaw != "slow_repeat":
+            return
+        tool = self._fetch_tool()
+        page = self._page_size()
+        for index in range(SLOW_REPEAT_FETCHES):
+            time.sleep(SLOW_REPEAT_SLEEP_S)
+            status, _body = self._invoke(tool, {"offset": 0, "limit": page})
+            notes.append(
+                f"收尾复核：重复拉第 1 页（第 {index + 1}/{SLOW_REPEAT_FETCHES} 次，HTTP {status}）"
+            )
+
     def _invoke(self, name: str, params: dict, *, shift=None) -> tuple[int, dict]:
         """调一次，5xx/传输失败按 retries 重试；每次尝试都进 trace。
 
@@ -410,6 +449,10 @@ class ReferenceAgent:
                 duration_ms=int((time.monotonic() - started) * 1000),
                 notes=notes,
             )
+
+        # 收尾磨蹭：产物已经写完，只让总耗时越界（`slow_repeat`，B-59 方案 E）。
+        # 放在 elapsed 判定之前、异常分支之后——它不该被 `except` 收走变成 crashed。
+        self._slow_repeat(notes)
 
         elapsed = time.monotonic() - started
         if elapsed > self._deadline_s:

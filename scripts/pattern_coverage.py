@@ -53,12 +53,11 @@ VOCAB = ROOT / "docs" / "error-patterns-v0.yaml"
 
 # 已知还没有真题消费者、且**当前可以接受的**条目 → 为什么可以接受 / 打算怎么补。
 # 只允许"白名单内的空缺"，新增空缺会让 --gate 非 0：这样它不会悄悄变多。
-KNOWN_GAPS = {
-    # 2026-11-30 外评按实现核出旧措辞是错的：mock 不响应会走传输失败分支 → crashed，
-    # 不是 timeout。真要害是「怎么让总耗时可控地超过阈值」，见 B-59 的方案 E。
-    "task_timeout": "判定规则已在 R5 上；要端到端引出需要可控的 Agent 侧延迟（B-59 方案 E），"
-                     "目前只有合成路径",
-}
+# 2026-12-01：最后一条 `task_timeout` 由 B-59 方案 E 补上（`dbg-008-tight-deadline`
+# + 形态 `slow_repeat`：Agent 侧收尾重拉两次第 1 页，2 秒时限下必然越界）。
+# 白名单因此回到空。**机制留着不删**：下一条新码进来时空转必须显式登记理由，
+# 这个空 dict 就是"当前一条都不许空转"的那句声明。
+KNOWN_GAPS: dict[str, str] = {}
 
 
 def _vocab_ids() -> list[str]:
@@ -82,12 +81,28 @@ def _run(task: dict, flaw: str, retries: int | None):
         th.join(timeout=5)
 
 
+# `slow_repeat` 的耗时由**形态自己**决定（`2 × 1.5s` 睡眠 + 正常耗时），与题目无关。
+# 于是对「时限远大于它」的题跑这一形态，得到的必然是一份和 `correct` 一模一样的结果——
+# 21 道 debug 题 × 2 个预算 × 3 秒纯属白花：2026-12-01 实测把这条闸从 3.5 分钟拉到 9 分 49 秒。
+# 跳过判据是**算得出来的**，不是"我觉得没意义"：睡眠总时长 + 1 秒余量仍小于时限 ⇒ 不可能超时。
+# 反过来，题目的时限一旦被压到 4 秒以内，它会自动重新进扫描——不需要人记得来改这里。
+SLOW_FORM_COST_S = ra.SLOW_REPEAT_FETCHES * ra.SLOW_REPEAT_SLEEP_S
+SLOW_FORM_SLACK_S = 1.0
+
+
+def _slow_form_cannot_time_out(task: dict) -> bool:
+    limit = (task.get("execution") or {}).get("invoke_timeout_seconds")
+    return isinstance(limit, (int, float)) and limit > SLOW_FORM_COST_S + SLOW_FORM_SLACK_S
+
+
 def scan() -> dict[str, list[str]]:
     seen: dict[str, list[str]] = defaultdict(list)
     for path in sorted(TASKS.glob("*.yaml")):
         task = dr.load_task(path)
         flaws = ra._TEMPLATE_FLAWS[task["variant_template_id"]]
         for flaw in flaws:
+            if flaw == "slow_repeat" and _slow_form_cannot_time_out(task):
+                continue
             # 有连续故障的题再用预算 1 跑一遍：`retry_exhausted` 只在这条路上可达
             budgets = {None, 1} if flaw != "no_retry" else {None}
             for budget in budgets:

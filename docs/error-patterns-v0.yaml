@@ -241,9 +241,13 @@ patterns:
   - pattern_id: task_timeout
     label: 任务超时
     description: final_status=timeout，超出调用时限
-    plain: 没在时限内跑完，被强制结束。
+    # 2026-12-01（B-59 方案 E 落地时改）：原文「被强制结束」只说得清**截断轨迹**这一种成因，
+    # 而 E 造出来的恰恰是另一种——活干完了、自己在收尾磨蹭到越界。两种成因下学习者的动作
+    # 是同一个（把多余的调用去掉、别卡在同一步），但"被掐断"会让磨蹭的人以为不是自己的问题。
+    # 所以改成覆盖两种成因的上位表述；`description` 不动，它是 judge 判据清单的口径。
+    plain: 没在时限内跑完——可能是被平台掐断，也可能是自己在同一步上磨蹭了太久。
     detection_rule: {assertion_id: R5_clean_exit, when: {final_status: timeout}}
     mapped_skill_ids: []
     human:
-      - text: 跑到一半超时被掐断了，没走到正常结束。
-        hint: 查一下是不是有调用卡住了，或同样的动作重复了太多遍。
+      - text: 这次没在时限内跑完：前面的步骤就算做对了，终态也不算完成。
+        hint: 看最后几次调用是不是在重复同一件事，或卡在某一步上；把多余的调用去掉再跑一次。

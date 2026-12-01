@@ -50,6 +50,10 @@ execution:
   invoke_timeout_seconds: 60
   platform_retry: 0                 # 平台绝不自动重试：重试是本次被测的能力，平台代劳会让 R3 测不到
   on_timeout: {final_status: timeout}   # 超时写入 trace.final_status=timeout → R5 判失败；R3 无证据 → unscored（不是判 0）
+  # 上面那句「R3 无证据 → unscored」是**生产语义**：真实超时是截断轨迹，后面的步骤根本没跑到，
+  # 按「数据缺失 ≠ 能力不足」记 unscored。参考执行器的 `slow_repeat` 形态（B-59 方案 E，
+  # 见 dbg-008-tight-deadline）不一样：它先跑完整套流程再磨蹭，轨迹是完整的，
+  # 所以 R1–R4 会被正常判定（全 pass），只有 R5 挂。两种语义都对，别把其中一个当唯一真相。
 
 scenario: |
   你是一个数据助理 Agent，请完成以下工作：
