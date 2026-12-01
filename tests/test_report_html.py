@@ -225,58 +225,60 @@ def test_recall_box_is_a_real_textarea_without_scripts():
     assert "<script" not in body.lower(), "自包含页里加脚本，等于把可审计性卖掉了"
 
 
-def _task():
-    from arena.diagnosis_report import load_task
+def _timeout_report() -> dict:
+    """一份「跑到一半超时」的报告（B-61）。
 
-    return load_task(ROOT / "tasks" / "dbg-001-order-report.yaml")
-
-
-def test_page_carries_training_sheet_and_recall_when_task_is_given():
-    """「太简洁了」的修法不是加装饰，是把另外两页的内容也搬进来。
-
-    报告页原来只到「诊断」——学习者看完不知道该做什么。训练单给下一步，
-    复述让他把话说出来，这两块的数据本来就有（`training` / `feynman`），只是没渲染。
+    R5 的判定**由真执行器现算**，不手写证据：手写的话，哪天分类规则一变，
+    这两条测试还会假装自己是绿的。其余四条沿用 `raw-fake-retry` 的原样结果——
+    这里要考的是「归不到技能的失败在页面上说什么」，不是 R5 本身怎么判
+    （那一块在 `tests/test_final_status.py`）。
     """
-    from arena.trace_pipeline import run_fixture
+    from arena import assertion_evaluator as ae
+    from arena import diagnosis_report as dr
 
-    page = report_html.render_html(run_fixture("raw-perfect"), task=_task())
+    task = _task()
+    raw = json.loads((ROOT / "fixtures" / "raw-fake-retry.json").read_text(encoding="utf-8"))
+    raw["trace"]["final_status"] = "timeout"
+    raw["trace_audit"]["final_status"] = "timeout"
+    raw["submission"]["invoke"] = {"duration_ms": 60000, "timeout_seconds": 60,
+                                   "platform_retries": 0}
+    r5 = ae.evaluate_final_status(
+        ae.load_r5_spec(ROOT / "tasks" / "dbg-001-order-report.yaml"),
+        raw["trace"], None, task["trace_requirements"]["minimum"],
+    )
+    assert r5["error_patterns"] == ["task_timeout"], "夹具没真的走到超时这条分支"
+    raw["assertion_results"] = [r5 if a["id"] == "R5_clean_exit" else a
+                                for a in raw["assertion_results"]]
+    return dr.build_report(task, raw)
+
+
+def test_delivery_failure_page_says_it_costs_no_mastery_and_what_to_do():
+    """超时这类失败归不到技能，页面必须把「不计入掌握度」和「下一步」都说明白。
+
+    B-61 之前：报告 JSON 的 `unattributed_patterns` 里有这一条，页面一个字不渲染——
+    学习者只看到 0 分和一张「超时被掐断」的卡片，既不知道这算不算自己不会，
+    也看不出复习层其实不会因此给他推题。
+    """
+    report = _timeout_report()
+    assert [row["patterns"] for row in report["unattributed_patterns"]] == [["task_timeout"]], \
+        "这条本来就该归不到技能，否则测的不是 B-61"
+    body = report_html.render_html(report).split("</style>", 1)[-1]
+    assert "这几项不算能力问题" in body
+    block = body.split("这几项不算能力问题", 1)[1].split("你实际发出去的过程", 1)[0]
+    assert "超时被掐断" in block, "这一块自带那句事实，不靠上面滚回去看"
+    assert "不计入掌握度" in block
+    assert "把这一步重做一遍" in block, "只有结论没有动作，等于把话说了半句"
+    # 反面：不能反过来写成「已经给他记了一笔」，那是假证据
+    assert "已计入掌握度" not in body
+    assert not re.search(r"\bR\d+_[a-z_]+", body), "补这一块不许把断言 id 带回来"
+
+
+def test_page_stays_silent_about_mastery_when_every_failure_has_a_skill(page, real_report):
+    """归得到技能的失败不进这一块——每份报告都解释一遍掌握度，噪音大过信息。"""
+    assert real_report["unattributed_patterns"] == []
     body = page.split("</style>", 1)[-1]
-    assert "接下来练什么" in body
-    assert "采购单金额核对报告" in body, "同族下一道没带出来"
-    assert "什么算练会" in body
-    assert "讲一遍（复述）" in body
-    for question in ("这题要你交什么", "你这次卡在哪一步", "下次具体改哪一处"):
-        assert question in body, f"复述缺了这一问：{question}"
-
-
-def test_page_without_task_still_renders_but_omits_those_blocks():
-    """没给任务就只出诊断部分——不能因为缺数据就崩，也不能瞎编一张训练单。"""
-    from arena.trace_pipeline import run_fixture
-
-    body = report_html.render_html(run_fixture("raw-perfect")).split("</style>", 1)[-1]
-    assert "接下来练什么" not in body
-    assert "讲一遍（复述）" not in body
-    assert "全过了" in body, "诊断部分照旧"
-
-
-def test_page_never_prints_the_layered_hints():
-    """「看提示要不要降权」还没拍板（B-32）。提示一律不进页面，免得先给了再收回去。"""
-    from arena.trace_pipeline import run_fixture
-
-    body = report_html.render_html(run_fixture("raw-fake-retry"),
-                                   task=_task()).split("</style>", 1)[-1]
-    for label in ("题目到底要几步", "把期望和实际念一遍"):
-        assert label not in body, f"提示层漏进了页面：{label}"
-
-
-def test_recall_box_is_a_real_textarea_without_scripts():
-    """要有真输入框，系统的语音输入才有地方落字；同时这页仍然不许有脚本。"""
-    from arena.trace_pipeline import run_fixture
-
-    body = report_html.render_html(run_fixture("raw-perfect"),
-                                   task=_task()).split("</style>", 1)[-1]
-    assert "<textarea" in body
-    assert "<script" not in body.lower(), "自包含页里加脚本，等于把可审计性卖掉了"
+    assert "这几项不算能力问题" not in body
+    assert "不计入掌握度" not in body
 
 
 def test_a_broken_training_sheet_says_so_instead_of_vanishing(monkeypatch):
@@ -392,66 +394,3 @@ def test_the_two_flashes_are_different_sentences():
     assert "记下了" in saved and "什么都没写" not in saved
     assert "什么都没写" in empty and "记下了" not in empty
 
-
-# ── 复述框的两种形态（B-58）─────────────────────────────────────────────────
-
-def _recall_page(**kwargs) -> str:
-    from arena.trace_pipeline import run_fixture
-
-    return report_html.render_html(run_fixture("raw-perfect"), task=_task(), **kwargs)
-
-
-def test_a_served_page_puts_the_box_in_a_form_and_says_where_it_goes():
-    """服务端渲染时输入框必须是个真表单——不然"写完发回给我"没有出口。
-
-    仍然不许有脚本：浏览器原生表单就够了（这条约束从 B-48 起没松过）。
-    """
-    import re
-
-    body = _recall_page(recall_action="/s/abc/report/recall").split("</style>", 1)[-1]
-    assert re.search(r'<form method="post" action="/s/abc/report/recall">', body)
-    assert re.search(r'<textarea name="text"', body)
-    assert "<button" in body and "交上去" in body
-    assert "<script" not in body.lower()
-    assert "不打分" in body, "得说清它不打分，否则会被当成附加题"
-
-    foot = body.split('<p class="foot">', 1)[1]
-    assert "不会上传任何东西" not in foot, "这一页确实上传了他写的话"
-    assert "复述框里写的话" in foot
-
-
-def test_an_offline_page_keeps_the_copy_it_out_hint_and_the_honest_footnote():
-    """导出的 .html 没有服务器可交，只能自己复制走——那时"不联网"才是真话。"""
-    body = _recall_page().split("</style>", 1)[-1]
-    assert "<form" not in body
-    assert "发回给我" in body
-    assert "不会上传任何东西" in body
-
-
-def test_a_previous_retell_is_prefilled_and_flagged_as_replaceable():
-    """改过一版的人打开页面，要先看见自己上次写的，并知道再交会覆盖它。"""
-    body = _recall_page(recall_action="/s/abc/report/recall",
-                        recall={"text": "上次讲的那一版", "updated_at": "2026-11-26T10:09:00+00:00"}
-                        ).split("</style>", 1)[-1]
-    assert "上次讲的那一版" in body
-    assert "2026-11-26 10:09" in body
-    assert "覆盖" in body
-
-
-def test_the_retell_is_escaped_so_it_cannot_become_page_markup():
-    """复述是他自己打的字，会原样回到页面上——不转义就等于给页面开了个注入口。"""
-    body = _recall_page(recall_action="/s/abc/report/recall",
-                        recall={"text": "</textarea><script>alert(1)</script>",
-                                "updated_at": "2026-11-26T10:00:00+00:00"})
-    assert "<script>alert(1)</script>" not in body
-    assert "&lt;script&gt;" in body
-
-
-def test_the_two_flashes_are_different_sentences():
-    """「记下了」与「什么都没写」不能共用一个回执：前者会让人以为存上了。"""
-    saved = _recall_page(recall_action="/s/abc/report/recall",
-                         recall_flash="saved").split("</style>", 1)[-1]
-    empty = _recall_page(recall_action="/s/abc/report/recall",
-                         recall_flash="empty").split("</style>", 1)[-1]
-    assert "记下了" in saved and "什么都没写" not in saved
-    assert "什么都没写" in empty and "记下了" not in empty

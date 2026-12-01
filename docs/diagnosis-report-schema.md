@@ -293,6 +293,10 @@ schema 只校验"是对象且含 observed/expected"，语义要求写在 YAML �
 
 P5 的最终处置是**不加第 4 技能**，走 gate 通道：`score.disqualifying_assertions` 告诉状态层"这次是没交产物"，`unattributed_patterns` 给出具体错误码。若后续数据表明"交付纪律"确实是可训练目标，再加技能节点，届时只需在 `skill-taxonomy-v0.yaml` 增节点并给 R1/R5 填 `skill_id`，报告结构不用改。
 
+> **这一格现在会被页面渲染（B-61，2026-12-01）。** 在此之前它只有状态层读：报告页把 `skill_gaps` 排成「这次暴露的薄弱点」，`unattributed_patterns` 里的条目**一个字都不显示**——学习者看到 0 分和一张「超时被掐断」的卡片，既不知道这算不算自己不会，也看不出复习层其实不会因此给他推题（`mastery.skill_evidence()` 只按断言自带的 `skill_id` 分组，R1/R5 是 `null`，所以"不计入掌握度"是事实而不是安慰话）。
+>
+> 现在 `report_html._no_skill_block()` 把它们单列成一格「这几项不算能力问题」：一句判定（这几类说的是流程有没有跑完，不是这个技能会不会）+ 一句动作（把这一步重做一遍再交一次）。标题与事实句都从断言上取，页面不写第二份解释；也不出现「已计入掌握度」这类反向措辞（判据见 `tests/test_report_html.py` 的两条）。
+
 ---
 
 ## 6. `reason_code` 枚举（状态层按它分支，不解析中文）

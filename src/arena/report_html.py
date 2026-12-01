@@ -158,6 +158,47 @@ def _skill_block(report: dict) -> str:
     return '<h2>这次暴露的薄弱点</h2><div class="card"><ul>' + "".join(rows) + "</ul></div>"
 
 
+# 交付纪律类失败：一句话说清「这不扣掌握度」和「下一步只做一件事」。
+_NO_MASTERY_HINT = "下一步：把这一步重做一遍再交一次就行。"
+
+
+def _no_skill_block(report: dict) -> str:
+    """归不到技能的失败（B-61）。
+
+    没交产物 / 交了个空文件 / 中途崩了 / 超时——这四条错误模式在词表里
+    `mapped_skill_ids` 是空的，所以它们进不了 `skill_gaps`，状态层不会给任何技能记分。
+    报告 JSON 一直把它们收在 `unattributed_patterns` 里留痕，但**页面从来没渲染过它**：
+    学习者看到「0 分」，往下翻只有一张「超时被掐断」的卡片，既不知道这算不算自己不会，
+    也不知道该做什么——这次诊断对他没有一个可做的动作。
+
+    所以这里只补两句话：为什么不计入掌握度，以及下一步唯一该做的事。
+    **不新增技能、不改判据**：给噪声建技能节点等于造假证据（2026-11-30 外评三条判据全不过）。
+    """
+    rows = report.get("unattributed_patterns") or []
+    if not rows:
+        return ""
+    # 标题与那句事实都从断言上取（`pattern_notes` 已由 `error_notes` 拼好），
+    # 这一块不自己写第二份解释——否则同一件事在页面上有两种说法。
+    says: dict[str, list[str]] = {}
+    for a in report.get("assertions") or []:
+        if a.get("id") is None:
+            continue
+        title = str(a.get("title") or "") or "这一步"
+        facts = [str(n["text"]) for n in (a.get("pattern_notes") or []) if n.get("text")]
+        says[str(a["id"])] = [title] + facts
+    items = []
+    for row in rows:
+        title, *facts = says.get(str(row.get("assertion_id"))) or ["这一步"]
+        item = f"<b>{_esc(title)}</b>" + (f"：{_esc(' '.join(facts))}" if facts else "")
+        if item not in items:
+            items.append(item)
+    return ('<h2>这几项不算能力问题</h2><div class="card">'
+            '<div class="note">没交产物、交了个空文件、中途崩了、超时——这几类说的是'
+            "「流程有没有跑完」，不是「这个技能会不会」。所以它们不计入掌握度，也不进薄弱点。</div>"
+            "<ul>" + "".join(f"<li>{item}</li>" for item in items) + "</ul>"
+            f'<div class="hint">{_esc(_NO_MASTERY_HINT)}</div></div>')
+
+
 def _short(value: object, limit: int = 48) -> str:
     """参数值太长就截断——`write_report` 的 content 是整份产物，塞进表格会把页面撑坏。"""
     text = "" if value is None else str(value)
@@ -367,6 +408,7 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
     for assertion in report.get("assertions") or []:
         parts.append(_assertion_card(assertion))
     parts.append(_skill_block(report))
+    parts.append(_no_skill_block(report))
     parts.append(_trace_block(report))
     if task is not None:
         parts.append(_training_block(report, task, catalog_path))
