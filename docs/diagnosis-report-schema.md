@@ -305,6 +305,7 @@ P5 的最终处置是**不加第 4 技能**，走 gate 通道：`score.disqualif
 |---|---|---|
 | `trace_not_reported` | `unscored` | Agent 完全没上报 trace |
 | `trace_invalid` | `unscored` | 报了但没通过前置校验（call_index 不连续、时间戳倒退等） |
+| `trace_truncated` | `unscored` | **运行被时限截断**：`final_status=timeout`，后面该出现的步骤没跑到。没观测到 ≠ 观察到违规，所以不判 fail、不归因；「没跑完」由 R5 说，「没重试」这句话轮不到 R3 替它说。只在 R3/R6（`trace_sequence`）判不出 pass 时生效，轨迹完整时一个字不改。B-63（2026-12-01，B-59 方案 E 落地后暴露）。**不扩到 `crashed`**：崩溃通常出自学习者自己的流程，且 `param_missing`/`param_type` 那两档正是"400 → 崩"，把 R3 一起抹成 unscored 会把「参数传错」消音 |
 | `no_target_coverage` | `unscored` | **声明的检查面没被覆盖到**：目标工具一条都没调，或 `coverage_mode: all` 下少调了其中几个。没观测到 ≠ 观察到违规，所以判 unscored 而不判 fail、不归因；「漏做这一步」由要求该工具的断言判 fail。B-24（TD-030）按 TD-008 惯例扩入，取代此前借用 `trace_invalid` 的写法 |
 | `dependency_blocked` | `blocked` | 前置断言未通过，本断言无从判定 |
 | `tool_no_response` | `unscored`（原写 `blocked`，见下方订正） | 工具无响应，产物不可得 |

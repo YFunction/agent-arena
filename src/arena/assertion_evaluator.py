@@ -39,6 +39,19 @@
 校验放在**接触任何 trace 之前**：配置错直接抛，不返回 unscored，
 也不混在「某条特定轨迹」里才暴露。
 
+## S3-3-6：截断轨迹（B-63，2026-12-01）
+
+R3/R6（`trace_sequence`）在超时运行上会判 fail 并归因 `no_retry`——但超时是**运行被截断**，
+后面那几步"没跑到"，不是"跑到了却没做对"。没观测到 ≠ 观察到违规，所以：
+
+- `trace.final_status == "timeout"` 且这条断言判不出 pass ⇒ `unscored / trace_truncated`，
+  不产出错误模式、不计掌握度（决策 7 的同一个形状）；
+- **只在"判不出 pass"时生效**：轨迹完整（`completed`）时一个字都不改；超时但步骤真的走到了
+  （参考执行器的 `slow_repeat` 形态就是这种）照样判 pass，不会因为"它超时了"就被洗白；
+- **不扩到 `crashed`**：崩溃通常出自学习者自己的流程（异常没处理），而且 `param_missing` /
+  `param_type` 那两档正是"服务端 400 → 崩"，此时 R4 已经指出崩在哪条参数上，
+  把 R3 也抹成 unscored 会把「参数传错」整条消音。这条边界留在文档里，不靠记性。
+
 ## S3-3-2：R5 trace_final_status
 
 `evaluate_assertion()` 是唯一分发入口：按 `spec["type"]` 分派到 R3 / R5 两个执行器，
@@ -153,6 +166,10 @@ VOCAB_PATH = ROOT / "docs" / "error-patterns-v0.yaml"
 
 SUPPORTED_TYPES = ("trace_sequence", "trace_final_status", "file_exists",
                    "json_field_equals", "trace_param_schema_valid")
+
+# 运行没走完的终态：轨迹在这里被截断，后面该出现的步骤"没跑到"。
+# 只有 `timeout` 进这个集合，理由见模块文档 §S3-3-6（`crashed` 刻意不收）。
+TRUNCATED_FINAL_STATUS = frozenset({"timeout"})
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -1504,6 +1521,16 @@ def load_r4_spec(task_path: str | Path = TASK_PATH) -> dict:
 # --------------------------------------------------------------------------
 
 
+def _truncated_run(trace: dict) -> bool:
+    """这次运行是不是被时限截断的（B-63）。
+
+    只看 `final_status`，`isinstance(str)` 那半句是防脏数据：值不是字符串时用 `in`
+    查 frozenset 会抛 `TypeError: unhashable`，把一个"数据不可信"变成"执行器崩了"。
+    """
+    status = trace.get("final_status")
+    return isinstance(status, str) and status in TRUNCATED_FINAL_STATUS
+
+
 def evaluate(spec: dict, trace: dict | None, vocab: set[str] | None = None,
              requirements: dict | None = None) -> dict:
     """算一条断言，输出可直接放进 raw.assertion_results 的字典。
@@ -1590,6 +1617,18 @@ def evaluate(spec: dict, trace: dict | None, vocab: set[str] | None = None,
         },
     }
     if passed:
+        return result
+
+    # B-63：超时是**运行被截断**，后面该出现的步骤"没跑到"——没观测到 ≠ 观察到违规。
+    # 放在歧义检查之前：截断已经解释了"为什么这步没匹配上"，不用再去看匹配字段缺没缺。
+    if _truncated_run(trace):
+        result["state"] = "unscored"
+        result["reason_code"] = "trace_truncated"
+        result["evidence"]["extra"]["truncated"] = True
+        result["note"] = (
+            "运行在时限内被截断（终态 timeout）：剩下的步骤没跑到，判 unscored 不判 fail，"
+            "不归因——「没跑完」由终态那条判，这里不替它写成「没重试」"
+        )
         return result
 
     # 失败步所需的匹配字段（params_match 键 / 该步声明的 http_status）缺失时，

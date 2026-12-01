@@ -85,6 +85,31 @@ calls:
 `no_tool_calls`（首步工具调用次数为 0 ⇒ `no_clarification`）与 `default`（`clarified_too_late`）。
 
 
+### 1.2 截断轨迹：没跑到 ≠ 没做对（B-63，2026-12-01）
+
+`trace.final_status == "timeout"` 时，`trace_sequence` 若判不出 pass，一律
+`unscored / trace_truncated`，不产出错误模式、不计掌握度。
+
+**为什么需要这条**：生产里的超时是**跑一半被掐断**，后面那几步根本没发生。旧行为会把它
+按"子序列没匹配上"判 fail 并归因 `no_retry`——等于把「没跑到」写成「没做对」。
+复习层据此推一道重试题，而他真正该做的是把流程缩短。
+
+三条边界，每一条都有测试钉住：
+
+1. **只在"判不出 pass"时生效**：轨迹完整（`completed`）时一个字不改——同一条轨迹换个终态
+   仍然是 `fail / no_retry`，否则所有 `no_retry` 都会被洗白（它是全库出现最多的一条码）。
+2. **超时但步骤真的走到了，照判 pass**：参考执行器的 `slow_repeat` 形态就是这种
+   （先干完活、再磨蹭），`test_a_timeout_that_still_walked_the_steps_passes` 钉住——
+   否则"超时"会变成全科免死金牌。
+3. **不扩到 `crashed`**：崩溃通常出自学习者自己的流程；更要紧的是 `param_missing` /
+   `param_type` 那两档正是"服务端 400 → 崩"，此时 R4 已经指出崩在哪条参数上，
+   把 R3 也抹成 unscored 会把「参数传错」整条消音。这条边界刻意留着，
+   改它要连 `TRUNCATED_FINAL_STATUS`、模块文档 §S3-3-6 与测试一起改。
+
+对应页面：这一格不再与 fail 共用「没有更细的说明」那句兜底文案（`unscored` 说「缺的是证据」，
+`blocked` 说「它前面那项没过」），也不许把 `final_status` / `trace_truncated` 漏回页面。
+
+
 ## 2. trace_param_schema_valid 的校验范围（R4）
 
 `check_schema: true` 的语义**同时覆盖四项**，缺一即该次调用违规（叠加 `mode: all_calls_must_be_valid`）：
