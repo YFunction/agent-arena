@@ -13,8 +13,11 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -25,7 +28,6 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import make_trial_pack as pack  # noqa: E402
-from arena import lab  # noqa: E402
 from arena import lab  # noqa: E402
 import yaml  # noqa: E402
 
@@ -110,6 +112,104 @@ def test_pack_runs_after_unzip(built):
     """
     message = pack.verify(built)
     assert message.startswith("OK"), message
+
+
+# ── 临时目录的清理（B-60）─────────────────────────────────────────────────
+#
+# 现场：2026-11-30 那次全量里这一条报 `PermissionError [WinError 32]`，
+# 路径是 `%TEMP%/tmpXXXX/arena-trial/requirements.txt` —— 那是 `verify` 自己用
+# `tempfile.TemporaryDirectory()` 建的目录，删除发生在它的 `__exit__` 里。
+# 也就是说：**判分全过了，最后删临时目录时被占用，整条验收被判失败**。
+# 修法是把清理的责任拿回来：重试、删不掉就留着并说出来，但绝不因此改验收结论。
+
+
+def _make_locked_dir(root: Path) -> Path:
+    victim = root / "arena-trial"
+    (victim / "tasks").mkdir(parents=True)
+    (victim / "requirements.txt").write_text("pyyaml\n", encoding="utf-8")
+    return victim
+
+
+def _winerror_32(path: Path) -> PermissionError:
+    return PermissionError(32, "另一个程序正在使用此文件，进程无法访问。", str(path))
+
+
+def test_cleanup_retries_a_transient_lock(tmp_path, monkeypatch):
+    """占用是瞬时的：前两次删不掉、第三次删掉——这正是现场那个形状。"""
+    victim = _make_locked_dir(tmp_path)
+    real, calls = pack._remove_tree, []
+
+    def flaky(path):
+        calls.append(path)
+        if len(calls) <= 2:
+            raise _winerror_32(path)
+        real(path)
+
+    monkeypatch.setattr(pack, "_remove_tree", flaky)
+    assert pack._cleanup_dir(victim, delay=0) is True
+    assert not victim.exists()
+    assert len(calls) == 3, f"重试次数不是 3 次而是 {len(calls)} 次"
+
+
+def test_cleanup_gives_up_without_raising(tmp_path, monkeypatch):
+    """一直删不掉：留着、返回 False、**不许抛**。抛出去就又变成一次验收失败。"""
+    victim = _make_locked_dir(tmp_path)
+    calls = []
+
+    def always(path):
+        calls.append(path)
+        raise _winerror_32(path)
+
+    monkeypatch.setattr(pack, "_remove_tree", always)
+    assert pack._cleanup_dir(victim, attempts=3, delay=0) is False
+    assert len(calls) == 3
+    assert victim.exists(), "删不掉就该原样留着，别假装成功了"
+    shutil.rmtree(victim, ignore_errors=True)
+
+
+def test_cleanup_is_a_noop_when_the_dir_is_already_gone(tmp_path):
+    """别人先删掉了不算失败：`rmtree` 会抛 `FileNotFoundError`，那是 OSError 的一种。"""
+    assert pack._cleanup_dir(tmp_path / "never-existed") is True
+
+
+def test_verify_passes_and_says_so_when_the_temp_dir_stays_locked(built, monkeypatch):
+    """删不掉临时目录时，`verify` 的结论一个字不改，但**必须说出来**。
+
+    静默留下一个目录，等于把「这台机器上有东西一直在占着文件」变成无人知道的事。
+    """
+    monkeypatch.setattr(pack, "CLEANUP_BASE_DELAY_S", 0)  # 别为此睡 2 秒
+
+    def always(path):
+        raise _winerror_32(path)
+
+    monkeypatch.setattr(pack, "_remove_tree", always)
+
+    message = pack.verify(built)
+    assert message.startswith("OK："), "清理失败不许改验收结论"
+    found = re.search(r"没删干净：(.+?)）", message)
+    assert found, message
+    leftover = Path(found.group(1))
+    assert leftover.exists(), "消息说留下了，那就得真的留下"
+    shutil.rmtree(leftover, ignore_errors=True)
+
+
+def test_verify_cleans_up_after_itself(built):
+    """正常一次验收：临时目录必须自己删干净，且不许谎报「没删干净」。"""
+    temp_root = Path(tempfile.gettempdir())
+    pattern = pack.TEMP_PREFIX + "*"
+    before = set(temp_root.glob(pattern))
+
+    message = pack.verify(built)
+
+    leaked = set(temp_root.glob(pattern)) - before
+    if leaked:
+        # 这台机器真有东西一直占着（就是 B-60 的现场）。清理动作本身没问题，
+        # 但结论仍须如实：**说了没删干净**。
+        assert "没删干净" in message, f"泄漏了却不说：{sorted(leaked)}"
+        for path in leaked:
+            shutil.rmtree(path, ignore_errors=True)
+        pytest.skip(f"这台机器占住了临时目录：{sorted(p.name for p in leaked)}")
+    assert message == "OK：解压后起服务 → 3 次调用 → 转提交 → 出报告", message
 
 
 def _run_try(root: Path, base: str, mode: str | None, work: Path) -> None:

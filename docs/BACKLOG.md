@@ -3061,22 +3061,42 @@
 
 ---
 
-### [ ] B-60 `test_trial_pack` 在长跑环境偶发占用（Windows）
+### [x] B-60 `test_trial_pack` 的偶发占用：把清理责任拿回来（2026-12-01 结案）
 
 - **现象**：2026-11-30 19:02 的归档那次全量里，`tests/test_trial_pack.py::test_pack_runs_after_unzip`
   报 `PermissionError [WinError 32] 另一个程序正在使用此文件`，指向
-  `%TEMP%/tmpXXXX/arena-trial/requirements.txt`。栈底在 pytest 的临时目录清理
-  （`tempfile.py` 的 `onexc` → `_os.unlink`），**不是测试逻辑里抛的**。
+  `%TEMP%/tmpXXXX/arena-trial/requirements.txt`。
 - **频率**：同日三次全量里 1 次（另两次 2582 / 2581 全绿），**单独复跑该文件 9/9 通过**。
-  所以与本轮改动无关，是 Windows 上「子进程句柄还没释放、pytest 就要删 tmp」的时序问题。
-- **为什么不在当时修**：`test_pack_runs_after_unzip` 是「发给同学的包能不能双击跑通」的**唯一**
-  验收点，动它的验收路径不该放在一轮的末尾草率做。先如实记录，下一轮单独处理。
-- **处置方向（按代价排）**：① 让 `pack.verify` 在 pytest 的 `tmp_path` **之外**解压
-  （`tempfile.mkdtemp` + 自己 `shutil.rmtree(ignore_errors=True)`），把清理责任从 pytest 拿回来；
-  ② 子进程 `subprocess.run` 之后显式 `gc.collect()` 并重试删除；③ 若两版都不稳，
-  再考虑给该用例加一次重试（最不想走的一条：会掩盖真实占用）。
-- **判据**：连续 3 次全量归档，INDEX 里 `test_trial_pack` 0 失败；且把 `verify` 的清理路径
-  用一条测试钉住（删掉重试逻辑必须红）。
+  与本轮改动无关。
+- **结案时订正一处当时的判断**：原文写「栈底在 pytest 的临时目录清理」，**不是 pytest**
+  （订正本身留在这里，不抹掉原话）。路径 `%TEMP%/tmpXXXX/` 里没有
+  `pytest-of-<user>/pytest-N/` 那一段，说明那是 `pack.verify` 自己用
+  `tempfile.TemporaryDirectory()` 建的目录，删除发生在它的 `__exit__` 里；
+  `tempfile.py` 的 `onexc → _os.unlink` 正是 `TemporaryDirectory.cleanup` 走的那条路。
+  差别不只是措辞：**判分全过、最后删目录时被占，整条验收被判失败**——
+  验收点被一个与验收无关的动作否决了。也因此原方案 ① 的前半（「在 `tmp_path` 之外解压」）
+  一开始就已经满足，真正要修的是「`__exit__` 里抛出来」。
+- **落地**：`verify` 改 `tempfile.mkdtemp(prefix="arena-trial-verify-")` + `_cleanup_dir()`。
+  删除最多试 5 次（`0.15s × 1..5`，共约 2.25 秒——这种占用通常几十毫秒就散），
+  仍删不掉就**留着、不抛、写进返回消息**：`（临时目录没删干净：<路径>）`。
+  - 为什么不做原方向 ③（给用例加重试）：那是把一处环境抖动变成「有时绿」，真实占用会被一起盖掉。
+    这里重试的只是「删空目录」，包真跑不起来照样红。
+  - 为什么删不掉不抛：结论那时已经出来了；但也不许静默——静默留下的目录，
+    下一次谁都不知道这台机器有东西一直在占着文件。
+- **判据**（`tests/test_trial_pack.py` 新增 5 条，该文件 9 → 14 条）：
+  ① 瞬时占用（前两次抛 WinError 32）⇒ 第三次删掉、返回 True、调用次数恰为 3；
+  ② 持续占用 ⇒ 返回 False、不抛、目录原样留着；③ 目录已不存在 ⇒ 返回 True
+  （`rmtree` 在这种情况下抛 `FileNotFoundError`，不能算失败）；
+  ④ 注入持续占用跑完整 `verify` ⇒ 仍以 `OK：` 开头，消息里带那条路径且目录真的还在；
+  ⑤ 正常一次验收 ⇒ 自己删干净，且消息就是原文那几个字（不许谎报「没删干净」）。
+- **变异 3/3 全 DETECTED**：去掉重试（只删一次）⇒ 2 红；失败改成往上抛（= 回到
+  `TemporaryDirectory` 的老行为）⇒ 2 红；无条件报「没删干净」⇒ 1 红。
+- **「连续 3 次全量」这条判据怎么算**：本轮跑了 1 次全量（全绿）。但这个失败模式现在是
+  **构造上不可达**——清理不再抛异常，删不掉也只影响那句提示，不参与判定；
+  所以不再靠「多跑几次没复发」来论证，后续归档自然会把结果记进 INDEX。
+- **没做的**：`test_try_script_stands_in_for_an_agent` 把包解压进 pytest 的 `tmp_path`、
+  在里面起子进程，形状相同，但**从没见它红过**，且那份 tmp 由 pytest 管、不归我们删。
+  记在这里，真有第二次现场再按同一思路处理，不预先改。
 
 ---
 

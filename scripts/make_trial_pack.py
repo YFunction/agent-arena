@@ -280,15 +280,57 @@ def _post(base: str, tool: str, body: dict) -> tuple[int, dict]:
         return exc.code, json.loads(exc.read().decode("utf-8"))
 
 
+# 临时目录的清理自己管，不用 `tempfile.TemporaryDirectory()`（B-60）。
+#
+# 它的删除发生在 `__exit__` 里，抛出来就直接把一次 `verify` 判成失败——
+# **验收点被一个与验收无关的清理动作否决了**。Windows 上删一个刚被子进程写过、
+# 又紧挨着解压出来的目录，被杀毒 / 索引器抢先占一下就会
+# `PermissionError [WinError 32] 另一个程序正在使用此文件`，与包本身对不对无关。
+#
+# 分工：删除重试几次（这种占用通常几十毫秒就散），仍删不掉就留着并在返回消息里
+# 说明——泄漏是可观测的，验收结论不受影响。**这不是给测试加重试**：
+# 重试的是"删空目录"，不是"再验一遍包"，所以它掩盖不了包真的跑不起来。
+CLEANUP_ATTEMPTS = 5
+CLEANUP_BASE_DELAY_S = 0.15
+TEMP_PREFIX = "arena-trial-verify-"
+
+
+def _remove_tree(path: Path) -> None:
+    """一次性删整棵树。单独抽出来，是为了让测试能替它注入「恰好这次被占用」。"""
+    shutil.rmtree(path)
+
+
+def _cleanup_dir(path: Path, *, attempts: int = CLEANUP_ATTEMPTS,
+                 delay: float = CLEANUP_BASE_DELAY_S) -> bool:
+    """尽力删掉临时目录；返回是否真的删掉了，**从不抛异常**。
+
+    失败一次就等一会儿再来：占用是瞬时的，立刻重试往往还是同一个占用者。
+    """
+    if not path.exists():
+        return True
+    for attempt in range(attempts):
+        try:
+            _remove_tree(path)
+            return True
+        except OSError:  # WinError 32；也可能是删到一半被杀毒放回了某个文件
+            time.sleep(delay * (attempt + 1))
+    return False
+
+
 def verify(zip_path: Path) -> str:
     """解压到临时目录，用**包里的**东西跑一遍：起服务 → 调两次 → 转提交 → 出报告。
 
     最后一步的判分用本仓的任务（未裁剪），因为报告本来就由我们这边生成——
     包里那份只负责回放数据，两者若能出同一份报告，说明裁剪没改行为。
+
+    临时目录用 `mkdtemp` 自己建、自己删（`_cleanup_dir`），不用 `TemporaryDirectory`：
+    理由见模块里 `CLEANUP_ATTEMPTS` 上方那段。
     """
     from arena import store, submission_api as api
 
-    with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX))
+    leftovers = ""
+    try:
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall(tmp)
         root = Path(tmp) / PACK_DIR
@@ -349,8 +391,15 @@ def verify(zip_path: Path) -> str:
             raise PackError(f"报告说过程不合规：{report['trace_audit']['invalid_reasons']}")
         if not report["assertions"]:
             raise PackError("报告里没有断言")
+    finally:
+        # 显式传两个模块常量，不靠函数默认值：默认值在 `def` 时就绑定了，
+        # 测试没法把它改成 0（否则这条验收每次要多睡 2 秒）。
+        if not _cleanup_dir(tmp, attempts=CLEANUP_ATTEMPTS, delay=CLEANUP_BASE_DELAY_S):
+            # 不抛：验收结论已经出来了，删不掉临时目录是另一件事。
+            # 但一定要说出来——静默留下一个目录，下次谁也不会知道这机器有东西一直在占文件。
+            leftovers = f"（临时目录没删干净：{tmp}）"
 
-    return "OK：解压后起服务 → 3 次调用 → 转提交 → 出报告"
+    return "OK：解压后起服务 → 3 次调用 → 转提交 → 出报告" + leftovers
 
 
 def main(argv: list[str] | None = None) -> int:
