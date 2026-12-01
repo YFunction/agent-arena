@@ -138,15 +138,21 @@ def _assertion_card(assertion: dict) -> str:
             out.append(f'<div class="fact">{_esc(note["text"])}</div>')
             if note.get("hint"):
                 out.append(f'<div class="hint">下一步：{_esc(note["hint"])}</div>')
-    elif state == "unscored":
-        # 未评分不等于没话说：这类是「缺证据」，不是「他做错了」。
-        # 以前这里与 fail 共用一句「这一项没有更细的说明——把过程发回给我，我来补」，
-        # 而 B-63 之后超时截断的断言会落到这一格：那件事的原因是知道的。
-        out.append('<div class="hint">这一项这次没判——缺的是证据，不是你会不会。</div>')
-    elif state == "blocked":
-        # `blocked` 的唯一依据是「前置没过」（builder 会拒掉无依据的 blocked），
-        # 所以这句可以直说；「我来补」在这里是无中生有——没有东西等着我补。
-        out.append('<div class="hint">这一项没轮到判：它前面那项没过。</div>')
+    elif state in ("unscored", "blocked"):
+        # B-66（外评 2026-12-01 Q3）：判不出来的格子也必须给动作，否则一次失败同时被
+        # 多条豁免规则免责时，整页会「一个下一步都没有」。理由码表只给人话、不归因。
+        from . import unscored_notes
+
+        note = unscored_notes.note_for(assertion.get("reason_code"))
+        if note:
+            out.append(f'<div class="fact">{_esc(note["plain"])}</div>')
+            out.append(f'<div class="hint">下一步：{_esc(note["action"])}</div>')
+        elif state == "unscored":
+            out.append('<div class="hint">这一项这次没判——缺的是证据，不是你会不会。</div>')
+        else:
+            # `blocked` 的唯一依据是「前置没过」（builder 会拒掉无依据的 blocked），
+            # 所以这句可以直说；「我来补」在这里是无中生有——没有东西等着我补。
+            out.append('<div class="hint">这一项没轮到判：它前面那项没过。</div>')
     elif state != "pass":
         out.append('<div class="hint">这一项没有更细的说明——把过程发回给我，我来补。</div>')
     out.append("</div>")

@@ -509,6 +509,27 @@ def _ambiguous_step(calls: list[dict], spec: dict, matched: int, after: int) -> 
     return None
 
 
+def _fault_answered_before_cut(trace: dict, spec: dict, projected: list) -> bool:
+    """故障点之后还有**任何**调用 ⇒「失败后怎么处置」这件事已经答完了。
+
+    B-65（外评 2026-12-01 核出）：截断豁免的理由只有一条——截断让后续步骤没发生，
+    所以「没重试」无法判定。但若故障点在轨迹前部、其后还有调用（换页走了、原地重试到耗尽、
+    或拿缺数据的报告直接收尾），R3 要问的那件事已经全部被观测，截断只发生在无关的收尾工作上。
+    此时再豁免，就是把「证据已完整的失败」洗成「没证据」：同一条行为，
+    `completed` 判 `retry_wrong_params`、`timeout` 判没有证据，两个结论互相打架。
+
+    判据刻意不看「是不是同一工具」：连「打到故障页 → 直接去写报告 → 超时」也算答完了
+    ——他确实没再回来重试。只有「故障点就是最后一条调用」才是真的没跑到。
+    """
+    if not projected:
+        return False
+    last = projected[-1].get("i") or 0
+    for item in trace.get("tool_calls") or []:
+        if isinstance(item, dict) and (item.get("call_index") or 0) > last:
+            return True
+    return False
+
+
 def _fault_trigger_blocked(calls: list[dict], spec: dict, projected: list) -> list[str] | None:
     """故障点一次都没被触达时，问「这次运行的请求有没有可能触发它」。
 
@@ -1688,7 +1709,14 @@ def evaluate(spec: dict, trace: dict | None, vocab: set[str] | None = None,
 
     # B-63：超时是**运行被截断**，后面该出现的步骤"没跑到"——没观测到 ≠ 观察到违规。
     # 放在歧义检查之前：截断已经解释了"为什么这步没匹配上"，不用再去看匹配字段缺没缺。
-    if _truncated_run(trace):
+    #
+    # B-65（外评 2026-12-01 核出）：这段豁免的**外延曾经大于它的理由**。
+    # 理由只护得住「故障点贴着截断边缘、后续动作没发生」；可它当时无条件生效，
+    # 于是「打到过故障页 → 换页走了 → 又干了两步才超时」也被洗成 unscored，
+    # 而那条轨迹上「失败后有没有对故障点重试」**已经全部被观测**（completed 判
+    # retry_wrong_params、timeout 却判没证据，同一份行为两个结论）。
+    # 现在加前提：故障点之后还有对同一工具的调用 ⇒ 按已观测证据判。
+    if _truncated_run(trace) and not _fault_answered_before_cut(trace, spec, projected):
         result["state"] = "unscored"
         result["reason_code"] = "trace_truncated"
         result["evidence"]["extra"]["truncated"] = True

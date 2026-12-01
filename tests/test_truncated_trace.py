@@ -176,14 +176,73 @@ def test_only_the_attribution_changes_not_the_score(task, truncated_trace, statu
 
 
 def test_the_page_does_not_call_an_unscored_line_a_missing_explanation(task, truncated_trace):
-    """页面上这一格不许写「没有更细的说明」——原因是知道的，只是没说成一句话。
+    """这一格不许写「没有更细的说明」，也不许只留一句安抚话。
 
     以前 `unscored` 与 `fail` 共用那句兜底文案；B-63 之后超时截断会落到这一格，
-    学习者点进去看到「把过程发回给我，我来补」只会更糊涂。也不许把 `final_status`
-    这类引擎词漏回页面（那一页的硬口径）。
+    学习者点进去看到「把过程发回给我，我来补」只会更糊涂。
+    B-66 起这一格改成「事实句 + 下一步」（`docs/unscored-reasons-v0.yaml`）：
+    截断就说「缩短流程」，不再是一句「没算分」。也不许把 `final_status` /
+    `trace_truncated` 这类引擎词漏回页面（那一页的硬口径）。
     """
     report = _report_from(task, truncated_trace)
     body = report_html.render_html(report).split("</style>", 1)[-1]
-    assert "这一项这次没判" in body
     assert "没有更细的说明" not in body
+    assert "流程没跑完" in body, "原因要写出来：这条断言不是没判，是跑不完"
+    assert "把流程缩短" in body, "缺这一句，这一格还是只有结论、没有下一步"
     assert "final_status" not in body and "trace_truncated" not in body
+
+
+# ── B-65：截断豁免的外延不能大于它的理由（外评 2026-12-01 核出）─────────────
+
+
+def test_a_fault_answered_before_the_cut_is_still_judged(task):
+    """打到故障页 → **换页走了** → 又干了两步才超时：判定必须与 `completed` 一致。
+
+    这是外评核出的翻转：同一条轨迹只改终态，`completed` 判 `retry_wrong_params`、
+    `timeout` 判「没有证据」。后者把「他没回到故障页」这件**已经被观测到**的事实
+    换成了「没跑完」，于是专属诊断和动作句（"重试要落在失败的那一页"）整体消失。
+
+    轨迹用 `retry_from_start` 真跑一遍再改终态：手写证明不了"这个形状真的会发生"。
+    """
+    run = _drive(task, "retry_from_start")
+    calls = run.trace["tool_calls"]
+    assert len(calls) >= 3, "这次运行本该包含换页重试与收尾"
+    trace = {**run.trace, "final_status": "timeout"}
+
+    result = _r3(task, trace)
+    assert result["state"] == "fail", "故障之后还有调用，那件事已经答完了，不许豁免"
+    assert result["error_patterns"] == ["retry_wrong_params"]
+    assert result.get("reason_code") is None
+
+
+def test_retrying_to_exhaustion_before_the_cut_is_still_judged(task):
+    """同页重试到耗尽、然后写报告、再超时 ⇒ `retry_exhausted`。
+
+    这条只能手写：mock 的故障只注入一次（命中后放行），真跑产不出「连续三次全败」。
+    手写的是**外部服务持续故障**时的形状，用途是钉住「耗尽」这半条分支——
+    它同样满足"故障之后还有调用"，因此也不再被截断豁免。
+    """
+    def c(idx, name, params, status, http):
+        return {"call_index": idx, "name": name, "params": params,
+                "status": status, "http_status": http, "result_summary": {}}
+
+    trace = {
+        "final_status": "timeout",
+        "tool_calls": [
+            c(1, "fetch_orders", {"offset": 10, "limit": 10}, "error", 500),
+            c(2, "fetch_orders", {"offset": 10, "limit": 10}, "error", 500),
+            c(3, "fetch_orders", {"offset": 10, "limit": 10}, "error", 500),
+            c(4, "write_report", {"path": "/workspace/report.json", "content": "{}"},
+              "success", 200),
+        ],
+    }
+    result = _r3(task, trace)
+    assert result["state"] == "fail"
+    assert result["error_patterns"] == ["retry_exhausted"]
+
+
+def test_a_fault_at_the_very_end_is_still_excused(task, truncated_trace):
+    """故障点就是最后一条调用 ⇒ 仍然豁免。这条是 B-63 原本要护的形状，不能被 B-65 带走。"""
+    assert truncated_trace["tool_calls"][-1]["status"] == "error", "夹具最后一条就该是故障"
+    result = _r3(task, truncated_trace)
+    assert result["state"] == "unscored" and result["reason_code"] == "trace_truncated"

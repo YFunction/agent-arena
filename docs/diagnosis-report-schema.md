@@ -305,13 +305,34 @@ P5 的最终处置是**不加第 4 技能**，走 gate 通道：`score.disqualif
 |---|---|---|
 | `trace_not_reported` | `unscored` | Agent 完全没上报 trace |
 | `trace_invalid` | `unscored` | 报了但没通过前置校验（call_index 不连续、时间戳倒退等） |
-| `trace_truncated` | `unscored` | **运行被时限截断**：`final_status=timeout`，后面该出现的步骤没跑到。没观测到 ≠ 观察到违规，所以不判 fail、不归因；「没跑完」由 R5 说，「没重试」这句话轮不到 R3 替它说。只在 R3/R6（`trace_sequence`）判不出 pass 时生效，轨迹完整时一个字不改。B-63（2026-12-01，B-59 方案 E 落地后暴露）。**不扩到 `crashed`**：崩溃通常出自学习者自己的流程，且 `param_missing`/`param_type` 那两档正是"400 → 崩"，把 R3 一起抹成 unscored 会把「参数传错」消音 |
+| `trace_truncated` | `unscored` | **运行被时限截断**：`final_status=timeout`，后面该出现的步骤没跑到。没观测到 ≠ 观察到违规，所以不判 fail、不归因；「没跑完」由 R5 说，「没重试」这句话轮不到 R3 替它说。只在 R3/R6（`trace_sequence`）判不出 pass、**且故障点之后没有任何调用**时生效（B-65：故障点在轨迹前部、其后还有调用 ⇒ 那件事已观测，按证据判）；轨迹完整时一个字不改。B-63（2026-12-01，B-59 方案 E 落地后暴露）。**不扩到 `crashed`**：崩溃通常出自学习者自己的流程，且 `param_missing`/`param_type` 那两档正是"400 → 崩"，把 R3 一起抹成 unscored 会把「参数传错」消音 |
 | `fault_not_triggered` | `unscored` | **故障注入从未发生**：故障点一次都没被触达，且该工具上存在 4xx 拒绝、或 `params_match` 所需字段缺失/类型不对（覆盖判定算不出来）——请求在门口就被拒了，故障注入根本没机会发生，「没重试」因此没有指称对象。只在 R3/R6 判不出 pass 时生效；故障真发生过一次就不再放过（那是 `no_retry` 的正当用法）；一次都没调（`no_tool_calls`）也不放过（连试都没试是真失败）。与 B-63 同构：改归因不改分数（`unscored` 与 `fail` 的 credit 贡献都是 0，分母按权重之和固定）。B-64（2026-12-01）。**`crashed` 在这里不构成免责**：崩溃只要「故障已经打过一次」，照旧判 fail——被免的是「故障根本没出现」，不是「跑崩了」 |
 | `no_target_coverage` | `unscored` | **声明的检查面没被覆盖到**：目标工具一条都没调，或 `coverage_mode: all` 下少调了其中几个。没观测到 ≠ 观察到违规，所以判 unscored 而不判 fail、不归因；「漏做这一步」由要求该工具的断言判 fail。B-24（TD-030）按 TD-008 惯例扩入，取代此前借用 `trace_invalid` 的写法 |
 | `dependency_blocked` | `blocked` | 前置断言未通过，本断言无从判定 |
 | `tool_no_response` | `unscored`（原写 `blocked`，见下方订正） | 工具无响应，产物不可得 |
 | `invoke_timeout` | `unscored`（同上） | 调用超时 |
 | `artifact_invalid` | `unscored` | 产物本体（Q13(a) 的 `raw.artifacts`）缺失或结构非法：**平台采集故障**，不判成「学生没交」、不归因；S3-3-6 按 §20.2 第 1 项扩入 |
+
+### 6.1 每个理由码都要有「下一步」（B-66，2026-12-01）
+
+判不出来的格子同样是诊断的一部分：`unscored` / `blocked` 不归因、不计掌握度，但**必须**告诉
+学习者这次为什么判不出、下一步做什么。文案在 `docs/unscored-reasons-v0.yaml`——
+一张与错误模式词表分工不同的表：
+
+- 词表（`error-patterns-v0.yaml`）= 归因：这条失败叫什么、考哪个技能、进不进掌握度；
+- 理由码表 = 不归因的出口：为什么判不出、下一步做什么。
+
+硬口径两条，都有测试（`tests/test_unscored_reasons.py`）：
+
+1. **枚举与词表一一对齐**：schema 里 `reason_code` 的每个值都必须有词条，反过来表里也不许留
+   枚举外的码。新加一个豁免码却忘了写话，测试先红——这是这套系统最容易犯的错。
+2. **不许漏机器词**：那两句里出现 `reason_code`、断言 id、字段名，加载期就报错。
+
+页面侧：`unscored` / `blocked` 先查这张表；查不到才退回"缺的是证据"那句兜底——
+兜底句保留是为了"表里没有的码也不至于空白"，不是常态。
+
+> **外评 2026-12-01 Q3 的原话**：一次失败同时被多条豁免规则免责时，整页可能一个动作都没有，
+> 而报告的作用就是告诉他下一步做什么。这条表就是补那个空档。
 
 > **M1（2026-11-13）订正：`tool_no_response` / `invoke_timeout` 的状态是 `unscored`，不是 `blocked`。**
 >
