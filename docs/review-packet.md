@@ -1,4 +1,4 @@
-<!-- packet-sha256=e1bd3c8bcf0f25cb snapshot-sha=79c1e75 generated=2026-11-30T23:53:54+08:00 -->
+<!-- packet-sha256=a56354e0af94feac snapshot-sha=2eaa005 generated=2026-12-01T11:06:36+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`79c1e75`（本节提交列表固定在该提交，不随后续提交变化）
-- 单元测试：**2682 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **2615 passed, 67 skipped / 2682 total**（`pytest tests/ -q`；本地 HEAD `79c1e75`，生成锚点 `79c1e75`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）
+- 生成锚点：`2eaa005`（本节提交列表固定在该提交，不随后续提交变化）
+- 单元测试：**2686 个用例被收集**（`pytest tests/ --collect-only` 计数）
+- 单元测试实测：当前工作区本地实测 **2619 passed, 67 skipped / 2686 total**（`pytest tests/ -q`；本地 HEAD `2eaa005`，生成锚点 `2eaa005`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）
 
 **锚点处最近 8 条提交**
 
+- `2eaa005` feat(report): 归不到技能的失败也有一句动作（B-61）+ 去重 12 个重名定义（B-62）（2026-12-01）
+- `ab37d6c` docs: 回件处置（方案 E 入账）+ 订正 agent-guide 三处规模与一条口径（2026-11-30）
+- `965c337` fix(tooling): 白名单措辞与实现对齐——mock 不响应是 crashed，不是 timeout（2026-11-30）
 - `79c1e75` docs(packet): B-59 已补 8 条（只剩 task_timeout）+ 重生成评审包（2615 / 2682）（2026-11-30）
 - `5648532` feat(agent): 加形态 empty_output，点亮 empty_output_file（B-59 第 8 条）（2026-11-30）
 - `a5c8e70` docs(evidence): 补一次全量归档（2581 / 2649，含 1 条 Windows 环境失败）+ B-60 立账（2026-11-30）
 - `3ce6097` docs(packet): B-59 已补 7 条（剩 2）+ 重生成评审包（2582 / 2649）（2026-11-30）
 - `1c7561a` feat(agent): 加形态 drop_field，一次点亮 report/diagnosis_missing_field（B-59 第 6–7 条）（2026-11-30）
-- `d7d1fa8` docs(packet): B-59 已补 5 条（剩 4）+ 重生成评审包（2549 / 2616）（2026-11-30）
-- `ad4669e` feat(agent): 三个参数违规形态，补齐 R4 的四条 error_patterns（B-59 第 3–5 条）（2026-11-30）
-- `5cc4b6d` docs(packet): B-59 已补 2 条（剩 7）+ 重生成评审包（2471 / 2520）（2026-11-29）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
