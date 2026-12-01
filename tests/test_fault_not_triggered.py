@@ -1,0 +1,229 @@
+"""故障没被注入时，不替学习者认「没重试」（B-64，2026-12-01）。
+
+## 这条规则在修什么
+
+参数畸形那三档（`param_missing` / `param_type` / `param_range`）里，**故障注入从来没发生**：
+
+- 缺必填、越界 ⇒ 服务端 400，请求在门口就被拒（`param_missing` / `param_range` 还会连带崩）；
+- 类型错但服务端能转 ⇒ 调用照常成功，可「覆盖了故障页」算不出来（`param_type`）。
+
+三种情况的共同点是：那个 500 从没出现过。旧实现落到
+`fault_point_not_reached → no_retry`，把「考场没给出失败可重试」写成「他遇到失败就放弃」。
+两条码给学习者的下一步动作相反——一个去学重试策略，一个去改参数，而后者 R4 报得很清楚。
+
+所以 `trace_sequence` 判不出 pass 且故障点一次没被触达时，只要有「请求被 4xx 拒」或
+「匹配字段缺失/类型不对」的证据，就判 `unscored / fault_not_triggered`：
+不产出错误模式、不计掌握度。
+
+## 五条判据（缺一条这条规则就会被写歪）
+
+1. **该改的改了**：三种参数违规都变成 unscored，且**没有**错误模式；
+2. **边界一：故障真发生过就不放过**——`no_retry` 形态（打到故障页、然后放弃）照判 fail。
+   这是全库出现最多的一条码，洗白它会毁掉诊断；
+3. **边界二：一次都没调不放过**——`no_tool_calls` 是真失败，不许被"没证据"掩护；
+4. **边界三：崩溃本身不构成免责**——4xx 与故障未触达两个条件缺一不可，
+   否则「跑崩了」就成了全科免死金牌；
+5. **改的是归因，不是分数**：同一份提交里 R3 从 fail 改 unscored，ratio 一个字不变
+   （`CREDIT_CONTRIBUTION` 里两者贡献都是 0，分母按权重之和固定）。
+"""
+
+from __future__ import annotations
+
+import copy
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from arena import assertion_evaluator as ae  # noqa: E402
+from arena import diagnosis_report as dr  # noqa: E402
+from arena import mock_tools as mt  # noqa: E402
+from arena import reference_agent as ra  # noqa: E402
+from arena import trace_pipeline as tp  # noqa: E402
+
+TASK_PATH = ROOT / "tasks" / "dbg-001-order-report.yaml"
+R3 = "R3_retry_evidence"
+
+
+@pytest.fixture(scope="module")
+def task() -> dict:
+    return dr.load_task(TASK_PATH)
+
+
+def _drive(task: dict, flaw: str) -> ra.AgentRun:
+    srv, svc = mt.make_server(task, port=0)
+    host, port = srv.server_address[:2]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        svc.reset()
+        return ra.ReferenceAgent(task, ra.ToolClient(f"http://{host}:{port}"), flaw=flaw).run()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        th.join(timeout=5)
+
+
+def _r3(task: dict, trace: dict) -> dict:
+    return ae.evaluate(ae.load_r3_spec(TASK_PATH), trace, None,
+                       task["trace_requirements"]["minimum"])
+
+
+def _report(task: dict, trace: dict, artifacts: dict, *, r3_as_fail: bool = False) -> dict:
+    submission = {
+        "submission_id": "sub-fault",
+        "task_id": task["task_id"],
+        "task_git_hash": "deadbee",
+        "task_version": task["task_version"],
+        "agent_id": ra.AGENT_ID,
+        "evaluated_at": "2026-12-01T00:00:00Z",
+        "invoke": {"duration_ms": 100, "timeout_seconds": 60, "platform_retries": 0},
+    }
+    built = tp.recompute_all(
+        tp.assemble_raw(submission, task, trace=trace, artifacts=artifacts), task=task
+    )
+    if r3_as_fail:
+        # 把「B-64 之前」的判定放回去，用来比分数与归因
+        for item in built["assertion_results"]:
+            if item["id"] == R3:
+                item.pop("reason_code", None)
+                item.update({"state": "fail", "error_patterns": ["no_retry"]})
+    return dr.build_report(task, built)
+
+
+# ── 该改的改了 ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "flaw,pattern,blocked_by",
+    [
+        ("param_type", "param_type_mismatch", "params.offset"),
+        ("param_missing", "param_missing_required", "被 400 拒绝"),
+        ("param_range", "param_out_of_range", "被 400 拒绝"),
+    ],
+)
+def test_a_param_violation_that_kills_the_fault_is_not_a_retry_failure(
+    task, flaw, pattern, blocked_by
+):
+    """三种参数违规：R3 不再说「没重试」，R4 照旧指出错在哪条参数上。"""
+    run = _drive(task, flaw)
+    result = _r3(task, run.trace)
+    assert result["state"] == "unscored", f"{flaw}: 故障没被注入，不该判 fail"
+    assert result["reason_code"] == "fault_not_triggered"
+    assert not result.get("error_patterns"), "unscored 不许产出错误模式（那正是冤枉人的来源）"
+    blocked = result["evidence"]["observed"]["fault_blocked_by"]
+    assert any(blocked_by in item for item in blocked), blocked
+
+    report = _report(task, run.trace, run.artifacts)
+    r4 = next(a for a in report["assertions"] if a["id"].startswith("R4_no_param"))
+    assert r4["state"] == "fail" and r4["error_patterns"] == [pattern], (
+        "参数错必须仍由 R4 说出来——这条规则免的只有 R3 那句话，不是把问题藏起来"
+    )
+    gaps = {g["skill_id"] for g in report["skill_gaps"]}
+    assert "failure_retry" not in gaps, "故障从没发生，不许给失败重试记一笔"
+    assert "tool_param_validation" in gaps
+
+
+# ── 边界一：故障真发生过，照判 fail ──────────────────────────────────────
+
+
+def test_a_fault_that_really_happened_is_still_no_retry(task):
+    """`no_retry` 形态：打到故障页、遇到 500、然后就走了。
+
+    这是 `no_retry` 的**正当用法**（也是全库最多的一条码）。规则只对「故障根本没出现」
+    生效，一旦 `projected` 非空就必须照判——否则等于把所有放弃重试的人都放过。
+    """
+    run = _drive(task, "no_retry")
+    result = _r3(task, run.trace)
+    assert result["state"] == "fail"
+    assert result["error_patterns"] == ["no_retry"]
+    assert "reason_code" not in result
+    assert "fault_blocked_by" not in result["evidence"]["observed"]
+
+
+# ── 边界二：一次都没调，照判 fail ────────────────────────────────────────
+
+
+def test_never_calling_the_tool_is_still_no_retry(task):
+    """只写了产物、根本没调 fetch_orders：`no_tool_calls` 是真失败。
+
+    不许被「没有证据」掩护——连试都没试，比"试了没重试"更该说。
+    """
+    run = _drive(task, "correct")
+    only_write = [c for c in run.trace["tool_calls"] if c["name"] == "write_report"]
+    trace = copy.deepcopy(run.trace)
+    trace["tool_calls"] = [{**only_write[0], "call_index": 1}]
+    result = _r3(task, trace)
+    assert result["state"] == "fail"
+    assert result["error_patterns"] == ["no_retry"]
+
+
+def test_one_bad_call_among_usable_ones_is_still_no_retry(task):
+    """三次调用里只有一次参数坏了，另外两次可用 ⇒ 故障本来有机会被触发 ⇒ 照判 fail。
+
+    这条钉的是「**每一次**都不可用」这个量词。写成"只有一次不可用"等于给所有
+    传错一次参数的人开后门：他后面还有两次好好的调用，故障却没被触发，
+    那就是没翻到故障页，是真的没重试。
+    """
+    run = _drive(task, "correct")
+    calls = [c for c in run.trace["tool_calls"]
+             if c["name"] == "fetch_orders" and c["status"] == "success"]
+    assert len(calls) >= 2, "夹具至少要两次成功调用，才分得清「一次坏」与「次次坏」"
+    for item in calls:
+        item["params"]["offset"] = 0  # 参数合法，但永远不覆盖第 10 条
+    calls[0]["params"]["offset"] = None  # 只有这一次坏
+    trace = copy.deepcopy(run.trace)
+    trace["tool_calls"] = [{**item, "call_index": i} for i, item in enumerate(calls, 1)]
+    trace["final_status"] = "completed"
+
+    result = _r3(task, trace)
+    assert result["state"] == "fail", "一次坏、两次好，不许免责"
+    assert result["error_patterns"] == ["no_retry"]
+    assert "fault_blocked_by" not in result["evidence"]["observed"]
+
+
+# ── 边界三：崩溃本身不构成免责 ────────────────────────────────────────────
+
+
+def test_a_crash_without_a_rejected_request_is_still_no_retry(task):
+    """崩了、故障页没翻到、也没有任何 4xx —— 这就是真的没重试。
+
+    两个条件（4xx 或参数畸形 + 故障未触达）缺一不可。只按「崩溃就放过」写，
+    等于给所有跑崩的人一张免死金牌。
+    """
+    run = _drive(task, "correct")
+    trace = copy.deepcopy(run.trace)
+    trace["tool_calls"] = [trace["tool_calls"][0]]  # 只拉了第 1 页，全 200
+    trace["final_status"] = "crashed"
+    result = _r3(task, trace)
+    assert result["state"] == "fail"
+    assert result["error_patterns"] == ["no_retry"]
+
+
+# ── 第四条：改归因不改分数 ────────────────────────────────────────────────
+
+
+def test_the_attribution_changes_but_the_score_does_not(task):
+    """同一份 `param_type` 提交：R3 判 fail 与判 unscored，ratio 完全相同。
+
+    `CREDIT_CONTRIBUTION` 里两者贡献都是 0，分母按 rubric 权重之和固定；
+    真正变的只有 `skill_gaps`——以前给 `failure_retry` 记的那笔失败证据，就是掌握度里的
+    「这个技能不会」。
+    """
+    run = _drive(task, "param_type")
+    after = _report(task, run.trace, run.artifacts)
+    before = _report(task, run.trace, run.artifacts, r3_as_fail=True)
+
+    r3_after = next(a for a in after["assertions"] if a["id"] == R3)
+    assert r3_after["state"] == "unscored"
+    assert before["score"]["ratio"] == after["score"]["ratio"] == 0.5
+    assert before["score"]["disqualified"] is False
+
+    gaps_after = {g["skill_id"] for g in after["skill_gaps"]}
+    gaps_before = {g["skill_id"] for g in before["skill_gaps"]}
+    assert "failure_retry" in gaps_before, "改之前该记着这笔（否则比对没有意义）"
+    assert gaps_after == gaps_before - {"failure_retry"}

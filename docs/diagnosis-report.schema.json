@@ -286,6 +286,7 @@
               "trace_not_reported",
               "trace_invalid",
               "trace_truncated",
+              "fault_not_triggered",
               "no_target_coverage",
               "dependency_blocked",
               "tool_no_response",

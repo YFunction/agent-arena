@@ -3061,6 +3061,43 @@
 
 ---
 
+### [x] B-64 故障没被注入：不替学习者认「没重试」（2026-12-01 落地）
+
+- **是什么**：B-63 结尾登记的那条（"R3 在 `param_missing`/`param_type` 下误报 `no_retry`"）。
+  参数畸形让请求在门口就被拒（缺必填、越界 → 400）或让覆盖判定算不出来（类型错 → 服务端能转、
+  但匹配器拒绝字符串），**故障注入从未发生**，而 R3 落到 `fault_point_not_reached → no_retry`：
+  把「考场没给出失败可重试」写成「他遇到失败就放弃」。两条码的下一步动作相反。
+- **判据（三条件全满足才改判）**：`trace_sequence` 判不出 pass ＋ 故障点一次没被触达
+  （`projected` 为空）＋ 该步工具上**每一次**调用都不可用（被 4xx 拒，或 `params_match` 所需
+  字段缺失/类型不对）⇒ `unscored / fault_not_triggered`，不产出错误模式、不计掌握度。
+- **量词是关键**：写成"有一次不可用"就等于给所有传错一次参数的人开后门——他后面还有调用、
+  故障却没被触发，那是真没翻到故障页。`test_one_bad_call_among_usable_ones_is_still_no_retry`
+  钉的就是这个"每一次"。
+- **放在歧义检查之后**：`_ambiguous_step` 只盯失败步的候选调用（status/http_status 都对上才算），
+  条件更窄、指得更准，先让它说话；它说不着时再由本条兜住。
+- **与 B-63 的关系（改了一处旧边界，留痕不抹）**：B-63 §1.2 第 3 条说「不扩到 `crashed`」，
+  理由是"400 → 崩 会把参数传错消音"。本条把免责条件收窄到"故障未注入"之后，那个担心不成立：
+  R4 独立判参数、R5 独立判崩溃，两边都还在说话，被免的只有 R3 那句本来就假的归因。
+  `test_a_crash_is_deliberately_not_covered` 因此改写为「故障**已打过** ⇒ 崩溃照判 fail」。
+- **不变的是分数**：`unscored` 与 `fail` 的 credit 贡献都是 0、分母按 rubric 权重之和固定
+  （`CREDIT_CONTRIBUTION`），所以同一份提交改前改后 ratio 相同（`param_type` 都是 0.50）。
+  变的只有 `skill_gaps`：不再给 `failure_retry` 记一笔，改记在 `tool_param_validation` 上。
+- **判据（可复核）**：`tests/test_fault_not_triggered.py` 8 条 —— 三种参数违规都改判且 R4 仍报
+  具体那一种；`no_retry` 形态（故障真发生）照判 fail；一次都没调照判 fail；崩溃但无 4xx、
+  参数合法照判 fail；「一次坏两次好」照判 fail；ratio 前后一致（0.5 == 0.5）且 gaps 只少一条。
+- **变异 3/3 DETECTED**：关掉整条分支 ⇒ 5 红；"有可用调用也放过" ⇒ 1 红；
+  "任一不可用就放过"（量词写错）⇒ 1 红。后两条最初都是**绿的**（量词没被钉住），
+  补了「一次坏两次好」那条才红——这条测试是变异逼出来的，不是先想到的。
+- **受它撞开的既有测试**：`test_f3_td018_zero_valid_offsets_are_not_zero_target_calls`
+  （C7）原断言 fail/no_retry，现改成 unscored；它要锁的 `call_count` 口径
+  （数调用条数，不是数投影命中）改用合法参数的新夹具
+  `test_f3_td018_zero_fault_matches_are_not_zero_target_calls` 继续钉住。
+- **没做的**：`retry_wrong_params` 那侧没动——"打到故障页、失败后换页重试"仍然照判 fail，
+  因为故障**真的发生过**，不属于本条。R6（交接族）同样生效，但它没有参数畸形形态，
+  所以本条实际上只在 R3 上被真题走到。
+
+---
+
 ### [x] B-60 `test_trial_pack` 的偶发占用：把清理责任拿回来（2026-12-01 结案）
 
 - **现象**：2026-11-30 19:02 的归档那次全量里，`tests/test_trial_pack.py::test_pack_runs_after_unzip`

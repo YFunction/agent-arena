@@ -457,6 +457,26 @@ def _judge_cross(spec: dict, calls: list[dict]) -> tuple[bool, list[dict], int, 
     return True, projected, matched, last_matched
 
 
+def _match_field_problems(params: dict, match: dict) -> list[str]:
+    """`params` 里 `match` 需要的键**缺失或类型不对** → 返回这些键名。
+
+    抽出来共用：`_ambiguous_step`（失败步缺输入）与 `_fault_trigger_blocked`
+    （故障根本没被注入）问的是同一个问题——「这次调用的参数能不能用来做匹配」。
+    """
+    problems: list[str] = []
+    for k in match:
+        if k == COVER_KEY:
+            # 覆盖判定要 offset 与 limit 两个整数；缺任一都没法算「覆盖了没」。
+            problems += [
+                n for n in ("offset", "limit")
+                if isinstance(params.get(n), bool) or not isinstance(params.get(n), int)
+            ]
+            continue
+        if k not in params or (params[k] is None and match[k] is not None):
+            problems.append(k)
+    return problems
+
+
 def _ambiguous_step(calls: list[dict], spec: dict, matched: int, after: int) -> str | None:
     """失败步所需的匹配字段缺失时，无法排除「数据缺失」解释了这次失败。
 
@@ -483,20 +503,67 @@ def _ambiguous_step(calls: list[dict], spec: dict, matched: int, after: int) -> 
             if item["http_status"] != step["http_status"]:
                 continue
         params = item.get("params") if isinstance(item.get("params"), dict) else {}
-        missing: list[str] = []
-        for k in match:
-            if k == COVER_KEY:
-                # 覆盖判定要 offset 与 limit 两个整数；缺任一都没法算「覆盖了没」。
-                missing += [
-                    n for n in ("offset", "limit")
-                    if isinstance(params.get(n), bool) or not isinstance(params.get(n), int)
-                ]
-                continue
-            if k not in params or (params[k] is None and match[k] is not None):
-                missing.append(k)
+        missing = _match_field_problems(params, match)
         if missing:
             return f"call_index={item.get('call_index')} 缺 params.{','.join(missing)}"
     return None
+
+
+def _fault_trigger_blocked(calls: list[dict], spec: dict, projected: list) -> list[str] | None:
+    """故障点一次都没被触达时，问「这次运行的请求有没有可能触发它」。
+
+    返回阻断证据（非空）表示阻断成立；`None` 表示不成立、照常判 fail。
+
+    为什么需要这条（B-64）：`param_missing` / `param_type` / `param_range` 三种形态下，
+    参数畸形让 `fetch_orders` 要么被 4xx 拒掉、要么算不出「这次请求覆盖了故障页」，
+    **故障注入从未发生**。旧实现落到 `fault_point_not_reached → no_retry`，等于把
+    「考场没给出失败可重试」写成「他遇到失败就放弃」——两条码给学习者的下一步动作相反。
+
+    判据全部取自 trace，**不看别的断言怎么判**（R3 与 R4 各自独立跑，互相不引用结论）：
+      · `projected` 为空 —— 故障点确实一次没被触达。故障真发生过就不再放过：
+        「打到过故障页却没再试」是真失败，那是 `no_retry` 的正当用法。
+      · 该步对应工具上的**每一次**调用都不可用：被 4xx 拒（请求在门口被挡），或
+        `params_match` 需要的字段缺失/类型不对（覆盖判定算不出来）。
+        只要还有一次「参数可用且没被拒」的调用，故障本来就有机会被触发，不能免责。
+      · 该工具至少被调过一次：一次都没调（`no_tool_calls`）不在此列——连试都没试是真失败。
+    """
+    if projected:
+        return None
+    steps = (spec.get("expected") or {}).get("calls") or []
+    notes: list[str] = []
+    seen: set[str] = set()
+    for step in steps:
+        name = step.get("name")
+        match = step.get("params_match") or {}
+        # 没有 params_match 的步，参数再怎么错也不影响它的匹配 ⇒ 与这条规则无关。
+        if not match or not isinstance(name, str) or name in seen:
+            continue
+        seen.add(name)
+        tool_calls = [
+            item for item in calls if isinstance(item, dict) and item.get("name") == name
+        ]
+        if not tool_calls:
+            return None
+        usable = False
+        for item in tool_calls:
+            idx = item.get("call_index")
+            status = item.get("http_status")
+            rejected = (isinstance(status, int) and not isinstance(status, bool)
+                        and 400 <= status < 500)
+            params = item.get("params") if isinstance(item.get("params"), dict) else {}
+            problems = _match_field_problems(params, match)
+            if problems:
+                notes.append(
+                    f"call_index={idx} 的 params.{','.join(problems)} 缺失或类型不对，"
+                    "覆盖判定算不出来"
+                )
+            if rejected:
+                notes.append(f"call_index={idx} 被 {status} 拒绝")
+            if not problems and not rejected:
+                usable = True
+        if usable:
+            return None
+    return notes or None
 
 
 # --------------------------------------------------------------------------
@@ -1642,6 +1709,25 @@ def evaluate(spec: dict, trace: dict | None, vocab: set[str] | None = None,
         result["evidence"]["observed"]["ambiguous_match"] = ambiguity
         result["note"] = (
             "失败步的匹配字段缺失，无法排除数据缺失解释了该失败：判 unscored/trace_invalid"
+        )
+        return result
+
+    # B-64：故障点一次都没被触达时，问「这次运行的请求有没有可能触发它」。
+    # 放在歧义检查**之后**：`_ambiguous_step` 只盯失败步的候选调用，条件更窄、
+    # 指得更准（那一格已经有 `ambiguous_match` 证据），先让它说话；
+    # 它说不着（候选调用的 status / http_status 根本对不上）时再由这条兜住。
+    # 参数畸形让请求在门口被 4xx 拒掉、或让覆盖判定算不出来，故障注入根本没发生——
+    # 此时「没重试」没有指称对象：不是他放弃重试，是这个考场没给出失败。
+    # 与 B-63 同构：改的是归因，不是分数（unscored 与 fail 的 credit 贡献都是 0，
+    # 分母按 rubric 权重之和固定，见 `CREDIT_CONTRIBUTION`）。
+    blocked = _fault_trigger_blocked(calls, spec, projected)
+    if blocked:
+        result["state"] = "unscored"
+        result["reason_code"] = "fault_not_triggered"
+        result["evidence"]["observed"]["fault_blocked_by"] = blocked
+        result["note"] = (
+            "故障点一次都没被触达，且请求因参数问题没能走到注入点：判 unscored 不判 fail，"
+            "不归因——参数由 R4 那条判，这里不替它写成「没重试」"
         )
         return result
 

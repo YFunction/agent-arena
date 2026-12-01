@@ -306,6 +306,7 @@ P5 的最终处置是**不加第 4 技能**，走 gate 通道：`score.disqualif
 | `trace_not_reported` | `unscored` | Agent 完全没上报 trace |
 | `trace_invalid` | `unscored` | 报了但没通过前置校验（call_index 不连续、时间戳倒退等） |
 | `trace_truncated` | `unscored` | **运行被时限截断**：`final_status=timeout`，后面该出现的步骤没跑到。没观测到 ≠ 观察到违规，所以不判 fail、不归因；「没跑完」由 R5 说，「没重试」这句话轮不到 R3 替它说。只在 R3/R6（`trace_sequence`）判不出 pass 时生效，轨迹完整时一个字不改。B-63（2026-12-01，B-59 方案 E 落地后暴露）。**不扩到 `crashed`**：崩溃通常出自学习者自己的流程，且 `param_missing`/`param_type` 那两档正是"400 → 崩"，把 R3 一起抹成 unscored 会把「参数传错」消音 |
+| `fault_not_triggered` | `unscored` | **故障注入从未发生**：故障点一次都没被触达，且该工具上存在 4xx 拒绝、或 `params_match` 所需字段缺失/类型不对（覆盖判定算不出来）——请求在门口就被拒了，故障注入根本没机会发生，「没重试」因此没有指称对象。只在 R3/R6 判不出 pass 时生效；故障真发生过一次就不再放过（那是 `no_retry` 的正当用法）；一次都没调（`no_tool_calls`）也不放过（连试都没试是真失败）。与 B-63 同构：改归因不改分数（`unscored` 与 `fail` 的 credit 贡献都是 0，分母按权重之和固定）。B-64（2026-12-01）。**`crashed` 在这里不构成免责**：崩溃只要「故障已经打过一次」，照旧判 fail——被免的是「故障根本没出现」，不是「跑崩了」 |
 | `no_target_coverage` | `unscored` | **声明的检查面没被覆盖到**：目标工具一条都没调，或 `coverage_mode: all` 下少调了其中几个。没观测到 ≠ 观察到违规，所以判 unscored 而不判 fail、不归因；「漏做这一步」由要求该工具的断言判 fail。B-24（TD-030）按 TD-008 惯例扩入，取代此前借用 `trace_invalid` 的写法 |
 | `dependency_blocked` | `blocked` | 前置断言未通过，本断言无从判定 |
 | `tool_no_response` | `unscored`（原写 `blocked`，见下方订正） | 工具无响应，产物不可得 |

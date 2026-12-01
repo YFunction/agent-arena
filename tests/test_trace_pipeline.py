@@ -838,6 +838,21 @@ def _f3_no_retry_with_null_success(d):
     d["trace"]["tool_calls"] = calls
 
 
+def _f3_no_error_calls(d):
+    """删掉那条 500 的调用，并把每次 offset 都改成 0（参数仍然合法、只是永远不覆盖第 10 条）。
+
+    这样「投影命中 0 条」与「调用 3 条」就分得开——正是 C7 要锁的那件事。
+    """
+    calls = [c for c in d["trace"]["tool_calls"]
+             if not (c["name"] == "fetch_orders" and c["status"] == "error")]
+    for c in calls:
+        if c["name"] == "fetch_orders":
+            c["params"]["offset"] = 0
+    for i, c in enumerate(calls, 1):
+        c["call_index"] = i
+    d["trace"]["tool_calls"] = calls
+
+
 def _f3_all_offsets_null_no_error(d):
     calls = [c for c in d["trace"]["tool_calls"]
              if not (c["name"] == "fetch_orders" and c["status"] == "error")]
@@ -1030,13 +1045,36 @@ def test_f3_td018_no_retry_with_null_success_stays_fail():
 
 
 def test_f3_td018_zero_valid_offsets_are_not_zero_target_calls():
-    """C7 / Q1(a)：call_count 数目标工具调用条数，不是「投影后还剩几个有效 offset」。"""
+    """C7 / Q1(a)，B-64 修订：offset 全都不可用 ⇒ 故障没被注入 ⇒ unscored。
+
+    原来这里断言 `fail / no_retry` + `case:fault_point_not_reached`。B-64 之后，
+    「四次调用都算不出覆盖」本身就是「故障从来没被注入」的证据（与 `param_type` 同一形状），
+    所以状态改成 unscored、不归因。**原来那条不变式没丢**：`call_count` 数的是调用条数，
+    不是投影后还剩几个有效 offset——见下面那条用合法参数锁住它。
+    """
     report = _report_from_raw(_f3_raw(_f3_all_offsets_null_no_error))
+    r3 = _f3_assertion(report, "R3_retry_evidence")
+    assert r3["state"] == "unscored" and r3["reason_code"] == "fault_not_triggered"
+    assert r3["error_patterns"] == []
+    blocked = r3["evidence"]["observed"]["fault_blocked_by"]
+    assert len(blocked) == 3, f"三次目标调用都要点名，实际 {blocked}"
+    assert all("params.offset" in item for item in blocked), blocked
+    r4 = _f3_assertion(report, "R4_no_param_hallucination")
+    assert r4["state"] == "fail" and r4["error_patterns"] == ["param_type_mismatch"]
+
+
+def test_f3_td018_zero_fault_matches_are_not_zero_target_calls():
+    """C7 / Q1(a) 的不变式：`call_count` 数目标工具调用条数，不是投影命中的条数。
+
+    参数全合法、只是故障一次没出现：投影命中 0 条、调用却有 3 条，分类必须落在
+    `fault_point_not_reached` 而不是 `no_tool_calls`。B-64 之后这条要用**合法参数**才能观测到
+    （参数一畸形就整条改判 unscored，分类根本不该跑）。
+    """
+    report = _report_from_raw(_f3_raw(_f3_no_error_calls))
     r3 = _f3_assertion(report, "R3_retry_evidence")
     assert r3["state"] == "fail" and r3["error_patterns"] == ["no_retry"]
     assert r3["evidence"]["extra"]["classification_source"] == "case:fault_point_not_reached"
-    r4 = _f3_assertion(report, "R4_no_param_hallucination")
-    assert r4["state"] == "fail" and r4["error_patterns"] == ["param_type_mismatch"]
+    assert r3["evidence"]["observed"]["offsets"] == [0, 0, 0]
 
 
 def test_f3_td018_explicit_null_offset_on_failed_step_is_unscored():

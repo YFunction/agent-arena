@@ -122,11 +122,14 @@ def test_a_timeout_that_still_walked_the_steps_passes(task):
 
 
 def test_a_crash_is_deliberately_not_covered(task, truncated_trace):
-    """`crashed` 不进这条规则——这是一条**刻意的边界**，不是漏做。
+    """`crashed` 不进**这条**规则——这是一条刻意的边界，不是漏做。
 
-    崩溃通常出自学习者自己的流程（异常没处理）；更要紧的是 `param_missing` / `param_type`
-    那两档正是"服务端 400 → 崩"：此时 R4 已经指出崩在哪条参数上，把 R3 也抹成 unscored
-    会把「参数传错」整条消音。要改这条判断，请连模块文档 §S3-3-6 与这条测试一起改。
+    这份轨迹已经打到过故障页（两次调用里第二次就是 500）。垮掉之后没再试，是**真的**
+    没重试，所以照判 fail。规则免的是「故障根本没出现」，不是「跑崩了」。
+
+    B-64 之后多了一条相邻规则：崩溃且**故障从未被注入**（请求被 4xx 拒、或覆盖判定算不出来）
+    时归因也会改，但那条的理由不是崩溃本身，见 `tests/test_fault_not_triggered.py`
+    与 `docs/executor-semantics.md` §1.3。要改本条的判断，请连模块文档 §S3-3-6 一起改。
     """
     crashed = {**truncated_trace, "final_status": "crashed"}
     result = _r3(task, crashed)
