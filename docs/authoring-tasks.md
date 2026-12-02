@@ -126,12 +126,12 @@ PYTHONPATH=src python -m pytest tests/test_task_yaml.py tests/test_task_variants
 # ② 只看新题能不能真跑通、能不能判对错（最有用的一条，参数化到每个任务）
 PYTHONPATH=src python -m pytest tests/test_task_variants.py -q -k "full_marks or own_failure"
 
-# ③ 全量（收工必跑）：串行 24–40 分钟（2744 用例；同一天实测两次：28 分与 39 分 54 秒，
+# ③ 全量（收工必跑）：串行 24–40 分钟（2748 用例；同一天实测两次：28 分与 39 分 54 秒，
 #    差 12 分钟是机器负载，不是用例增长；并行仍未复测，别把"并行 4 分钟"当现状）
 PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile   # 日常（未复测）
 PYTHONPATH=src python -m pytest tests -q                        # 交付证据（更保守）
 
-# ④ 错法覆盖（2026-11-29 新增；2026-12-01 实测 7 分 07 秒 / 33 道题）
+# ④ 错法覆盖（2026-11-29 新增；2026-12-02 实测 6 分 36 秒 / 33 道题 / 642 个运行单元）
 PYTHONPATH=src python scripts/pattern_coverage.py --gate
 ```
 
@@ -142,6 +142,14 @@ PYTHONPATH=src python scripts/pattern_coverage.py --gate
 `slow_repeat` 形态在时限 ≥4 秒的题上会被跳过（判据可算：睡眠总时长 + 1 秒余量仍小于时限 ⇒
 不可能超时），否则 22 道 debug 题各跑 3 秒。跳过之后这条闸从 9 分 49 秒回到 7 分——**老的
 "3.5 分钟"是 2026-11-29 建闸当天的数，题数与机器都变了，别照抄**。
+
+**2026-12-02 起它会先印分母**（B-69）：`样本：642 个运行单元 —— 跑了 600 / 跳过 42 / 失败 0`。
+之前只印分子（「19 条有消费者」），跳过判据一旦生效，绿的是**缩小后的样本**却看不出来。
+现在三件事分开报：跑了多少、跳了多少并给出可复核的原因、失败多少；`--gate` 把
+「运行失败」与「白名单外空转」并列为红因——跑不起来的那一格没有产出证据，不能算「没触发」。
+分母同时暴露了一个数：**覆盖率是 19/19，但证据量差 70 倍**（`no_output_file` 141 次 /
+`task_timeout` 2 次）。这不是缺陷，是"每个码至少有一条真题路径"这条声明的真实形状——
+下一个人想判断「某个码的诊断可靠不可靠」，得看次数，不能只看有没有。 
 
 第 ② 档解释：它跑两遍参考 Agent——一遍走到满分（`ratio == 1.0` 且 `skill_gaps == []`），
 一遍故意放弃重试（必须判 `R3_retry_evidence == fail` **且错误模式是 `no_retry`**）。
