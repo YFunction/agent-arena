@@ -556,7 +556,7 @@
 
 | # | 位点 | 谁写 | 何时能写 | 怎么解套 | 期限 |
 |---|---|---|---|---|---|
-| 1 | `review_items.status='skipped'` | **无人写**（全库只有两处 `SET status='done'`） | — | **无——所以现在禁止写**，`tests/test_review_skip_guard.py` 盯着 | 无 |
+| 1 | `review_items.status='skipped'` | **禁止写**：`save_review_items` 运行时拒绝 + 文本扫描兜字面量 | 永不（B-71 定案：跳过 = 用 `postpone_review()` 推迟 `due`，状态保持 `pending`） | 不需要——行不离开队列，明天自己回来 | — |
 | 2 | `KNOWN_GAPS`（`scripts/pattern_coverage.py` 常量，现为空） | 人手改代码 | 某个码暂时没有真题消费者 | 删掉那一行；`--gate` 每轮重算，**不缓存、不落库** | 无 |
 | 3 | `unrecoverable_marks`（v6） | 人手动标记 | 判定"这份产物不可能再出现" | `revoked_at` + `revoked_reason`（成对 CHECK） | 无（但可撤销） |
 | 4 | `SAME_RUBRIC_BY_DESIGN`（`test_rubric_fingerprint`） | 人手改测试 | 某题刻意与母本同判据 | 删行；且测试强制它**必须真等于**母本指纹 | 无 |
@@ -572,11 +572,17 @@
 不存在"上游说没有"这个动作。第 4 条判据（写定论前校验键的形态）在它那儿是必需的，
 在我们这儿**没有对应物**——不为了对齐参考项目而发明一个。
 
-**结论二：唯一的空白是第 1 行，而它是"未实现的占位"，不是"已写错的结论"。**
-`sort_queue()` 只保留 `status == "pending"`，所以写成 `skipped` 的复习项从此不再出现在
-任何队列里，也没有代码能改回来——**那不是跳过，是静默删除**。现在没人写它（护栏测试为证），
-但语义没定，所以禁止写；要实现时先回答"跳过是推迟（改 `due`、状态仍 `pending`）还是
-永久排除（必须有收回入口）"，见 `docs/BACKLOG.md` B-71。
+**结论二：唯一的空白是第 1 行，它已被定案成"不用这个状态"（B-71，2026-12-02）。**
+`sort_queue()` 只保留 `status == "pending"`，写成 `skipped` 的复习项从此不再出现在
+任何队列里，也没有代码能改回来——**那不是跳过，是静默删除**。
+外评用四步实测给了更硬的理由：`review_id` 由 `(user, skill, due)` 派生，**新 due 必然派生新行**，
+所以"永久排除"在 `status` 这一层根本做不到它承诺的事（技能明天照样以新行回来，
+被排除的只是那一行）。于是选**方案 A：只挪 `due`**——`store.postpone_review()`，
+状态保持 `pending`，`days=1` 固定一天（跳过不是复习，不该推动 FSRS 卡）。
+`status='skipped'` 因此**永远不该被写**，两层防线：运行时守卫在 `save_review_items` 里
+（`status` 是参数、不是 SQL 字面量，文本扫描看不见它——这是外评核出的真盲区），
+文本扫描只兜"有人绕过 store 直接拼 SQL"。
+"我今天就想做"的反悔需要记住跳过前是哪一天（要加一列），登记在 B-72。
 
 **结论三：第 2–5 行都没有期限，但都满足"显式声明 + 反查"。** 三处名单（`KNOWN_GAPS`、
 `SAME_RUBRIC_BY_DESIGN`、`TIMEOUT_EXCEPTIONS`）都写在代码里、评审可见、删一行即解套；

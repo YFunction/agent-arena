@@ -34,7 +34,7 @@ import hashlib
 import itertools
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -1824,6 +1824,18 @@ def save_review_items(conn: sqlite3.Connection, items) -> tuple[int, int]:
     with atomic(conn):
         for item in items:
             row = item.to_row() if hasattr(item, "to_row") else dict(item)
+            status = row.get("status", "pending")
+            # B-71 定案（2026-12-02，外评核出 INSERT 盲区后补的运行时守卫）：
+            # `status` 走的是**参数**，不是 SQL 字面量，所以文本扫描（护栏测试）看不见它。
+            # 而 `ReviewDraft(status="skipped")` 能一路落库（实测 added=1），随后这条
+            # 复习项从所有队列消失且无路径救回——`sort_queue()` 只读 pending。
+            # 拦在值上，不拦在 SQL 上：这是唯一能堵住 INSERT 的位置。
+            if status == "skipped":
+                raise StoreError(
+                    "`status='skipped'` 目前没有语义（B-71）：它会让这条复习项永久离开队列，"
+                    "而没有代码能把它改回 pending。跳过请用 `postpone_review()`（推迟 due、"
+                    "状态保持 pending）。见 docs/data-model.md §5.8"
+                )
             cur = conn.execute(
                 "INSERT INTO review_items (review_id, user_id, skill_id, kind, task_id, "
                 "source_submission_id, due, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -1836,7 +1848,7 @@ def save_review_items(conn: sqlite3.Connection, items) -> tuple[int, int]:
                     row.get("task_id"),
                     row.get("source_submission_id"),
                     row["due"],
-                    row.get("status", "pending"),
+                    status,
                     _now(),
                 ),
             )
@@ -1845,6 +1857,68 @@ def save_review_items(conn: sqlite3.Connection, items) -> tuple[int, int]:
             else:
                 skipped += 1
     return added, skipped
+
+
+def postpone_review(conn: sqlite3.Connection, user_id: str, review_id: str, *,
+                    at: str, days: int = 1) -> str | None:
+    """跳过今天到期的这一条：`due` 推后 `days` 天，`status` 仍是 `pending`（B-71 方案 A）。
+
+    **为什么不是写 `status='skipped'`**：`sort_queue()` 只读 `pending`，写 skipped 等于让
+    这条复习项永久离开队列且没有任何路径能救回（外评 2026-12-02 四步实测，见
+    `docs/data-model.md` §5.8）。而"跳过一次"本来就是**行级**语义——推迟 due 就够了。
+    更关键：`review_id` 由 (user, skill, due) 派生，新 due 必然派生新行，所以"永久排除"
+    在 `status` 这一层**做不到它承诺的事**（技能明天照样以新行回来），只有推迟是诚实的。
+
+    **为什么固定 +1 天，不用 FSRS 的下一个间隔**：跳过不是复习。`mark_review_done` 的注释
+    写着"点按钮不是证据，证据只能来自交卷"；同理，跳过不该推动卡片、不该被当成一次记忆
+    强化来排期。按"下一个间隔"顺延，等于让跳过享受复习的待遇。
+
+    返回新 `due`；以下情况返回 `None`（幂等，不抛）：不是该用户的、不是 `pending` 的、
+    还没到期（没到期他根本看不见它，谈不上跳过）。
+
+    **撤销没有专门入口**：做"我今天就想做"的反悔需要记住跳过前是哪一天（要加一列），
+    登记在 B-72；用 `days` 传负数的写法刻意不开放——那会让"跳过"和"拉回"共用一条路径，
+    以后分不清哪条是调度决定的、哪条是人手改的。
+    """
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        raise StoreError(f"days 必须是 >=1 的整数：{days!r}")
+    row = conn.execute(
+        "SELECT due, status FROM review_items WHERE review_id = ? AND user_id = ?",
+        (review_id, user_id),
+    ).fetchone()
+    if row is None or row["status"] != "pending":
+        return None
+    due = _parse_instant(row["due"])
+    if due > _parse_instant(at):
+        return None
+    new_due = _iso_utc(due + timedelta(days=days))
+    with atomic(conn):
+        conn.execute(
+            "UPDATE review_items SET due = ? "
+            "WHERE review_id = ? AND user_id = ? AND status = 'pending'",
+            (new_due, review_id, user_id),
+        )
+    return new_due
+
+
+def _parse_instant(value: str) -> datetime:
+    """ISO 串 → aware UTC。无偏移的按 UTC 解释（与 `scheduler._iso` 的写入口径一致）。"""
+    if not isinstance(value, str) or not value.strip():
+        raise StoreError(f"时刻必须是 ISO 字符串：{value!r}")
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise StoreError(f"时刻不是合法 ISO：{value!r}（{exc}）") from exc
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def _iso_utc(instant: datetime) -> str:
+    """与 `scheduler._iso` **必须同格式**：UTC、秒级。
+
+    两处各写一份是因为 store 不能反向 import scheduler（scheduler 依赖本模块）。
+    改格式要同时改两处，`review_id` 的派生依赖它（同一 due 必须得到同一串）。
+    """
+    return instant.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
 
 def list_review_items(conn: sqlite3.Connection, user_id: str, *,
