@@ -1,4 +1,4 @@
-# 版本全部 pin 死（协作规范 3.3）；引入新库前先核 license 并记入计划书开源边界表
+# 版本全部 pin 死；引入新库前先核 license 并记入计划书开源边界表
 # 评测底座的结论见 docs/review-response-v1.md：A2E 已证伪作主判定层（spike/README.md），
 # 判定层改用 JMESPath + 自研错误模式分类器；agentevals 待 M-1 第 5 步对称检查后再定。
 fsrs==6.3.2            # py-fsrs，FSRS 官方 Python 实现（勘误：5.2.4 不存在，官方 5.1.3 后直接 6.0.0）
