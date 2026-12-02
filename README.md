@@ -61,6 +61,15 @@ curl -s -X POST http://127.0.0.1:8765/tools/fetch_orders \
   发现的东西——给了它，「发现异常」就退化成「读一段字」；
 - 分层提示按钮还没做：它涉及「看提示要不要在掌握度上降权」，见 `docs/BACKLOG.md` B-32。
 
+后端已提供练习领取、复习作答、证据地图、分层提示、陌生变体验证、本人数据汇总和管理端任务质量接口。
+路由、JSON 形状与当前内容覆盖范围见 [`docs/learner-backend-plan.md`](docs/learner-backend-plan.md)；
+Android 已有可编译的新版界面初稿，涵盖概览、证据地图、提示、迁移验证与作者质量预览；
+页面结构、视觉规则和接口对应见 [`docs/android-ui-v2.md`](docs/android-ui-v2.md)。
+这些接口尚未接入 Android UI，当前展示的是明确标注的离线样例或待连接状态。
+Windows PowerShell 请先 `cd D:\软创\agent-arena`，
+执行 `$env:PYTHONPATH='src'`，再运行
+`.\.venv\Scripts\python.exe -m arena.submission_api --db arena.db --admin-token local-dev-token`。
+
 ## 加一道题（内容维护侧）
 
 任务库现在 33 道（五个家族 8/9/5/6/5，难度 1/2/3 全档覆盖；三套判分骨架）。加题**不用改测试代码**：

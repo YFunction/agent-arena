@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -36,10 +35,12 @@ fun BackRow(label: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
+                .height(48.dp)
                 .clip(PillShape)
                 .border(1.dp, Line, PillShape)
                 .clickable(onClick = onBack)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Text("← $label", fontSize = 12.5.sp, color = Ink2, fontWeight = FontWeight.Medium)
         }
@@ -67,7 +68,7 @@ fun NoticeCard(title: String, body: String, tone: Color) {
 fun Tag(text: String, tone: Color) {
     Box(
         Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(ContinuousCornerShape(8.dp))
             .background(tone.copy(alpha = 0.08f))
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
@@ -81,9 +82,9 @@ fun TickBox(checked: Boolean, onToggle: () -> Unit) {
     Box(
         Modifier
             .size(18.dp)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(ContinuousCornerShape(6.dp))
             .background(if (checked) Brand else Color.Transparent)
-            .border(1.5.dp, if (checked) Brand else Line, RoundedCornerShape(5.dp))
+            .border(1.5.dp, if (checked) Brand else Line, ContinuousCornerShape(6.dp))
             .clickable(onClick = onToggle),
         contentAlignment = Alignment.Center,
     ) {

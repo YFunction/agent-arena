@@ -874,6 +874,201 @@ def test_a_bad_token_is_404_on_every_session_path(roomy):
         assert status == 404, (path, status, page[:80])
 
 
+def test_practice_next_requires_submission_and_reuses_one_session(roomy):
+    origin = _open(roomy)["session"]
+    token = origin["token"]
+    status, offer = roomy.json_call("GET", f"/s/{token}/practice")
+    assert status == 200 and offer["next"] is None
+    status, body = roomy.json_call("POST", f"/s/{token}/practice/start", {"kind": "next"})
+    assert status == 409 and body["error"]["code"] == "no_next_task"
+
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, submitted = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status == 201
+    status, offer = roomy.json_call("GET", f"/s/{token}/practice")
+    assert status == 200
+    assert offer["source_submission_id"] == submitted["submission_id"]
+    assert offer["next"]["task_id"] == "dbg-003-purchase-report"
+    assert "rubric" not in json.dumps(offer)
+    assert "fault_injection" not in json.dumps(offer)
+
+    status, first = roomy.json_call("POST", f"/s/{token}/practice/start", {"kind": "next"})
+    assert status == 201 and first["reused"] is False
+    status, second = roomy.json_call("POST", f"/s/{token}/practice/start", {"kind": "next"})
+    assert status == 200 and second["reused"] is True
+    assert second["session"]["token"] == first["session"]["token"]
+    assert first["session"]["user_id"] == origin["user_id"]
+    assert first["source"]["submission_id"] == submitted["submission_id"]
+    conn = store.connect(roomy.db)
+    try:
+        assert conn.execute("SELECT count(*) FROM practice_links").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_evidence_map_requires_submission_and_uses_the_effective_report(roomy):
+    origin = _open(roomy)["session"]
+    token = origin["token"]
+    status, body = roomy.json_call("GET", f"/s/{token}/evidence")
+    assert status == 409 and body["error"]["code"] == "nothing_to_grade"
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, submitted = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status == 201
+    status, evidence = roomy.json_call("GET", f"/s/{token}/evidence")
+    assert status == 200
+    report = submitted["report"]
+    assert evidence["submission_id"] == submitted["submission_id"]
+    assert evidence["scoring_version"] == report["scoring_version"]
+    assert len(evidence["assertions"]) == len(report["assertions"])
+    assert evidence["calls"][0]["call_index"] == 1
+    assert evidence["calls"][0]["name"] == "fetch_orders"
+    assert "params" not in evidence["calls"][0]
+    assert "expected" not in json.dumps(evidence)
+
+    status, body = roomy.json_call("GET", "/s/" + "a" * 43 + "/evidence")
+    assert status == 404
+
+
+def test_transfer_uses_an_unseen_peer_and_pins_it_after_start(roomy):
+    origin = _open(roomy)["session"]
+    token = origin["token"]
+    status, offer = roomy.json_call("GET", f"/s/{token}/transfer")
+    assert status == 200 and offer["status"] == "not_submitted"
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, _submitted = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status == 201
+    status, offer = roomy.json_call("GET", f"/s/{token}/transfer")
+    assert status == 200 and offer["status"] == "available"
+    assert offer["candidate"]["task_id"] == "dbg-002-invoice-report"
+    status, body = roomy.json_call("GET", f"/s/{token}/transfer/result")
+    assert status == 409 and body["error"]["code"] == "nothing_to_grade"
+    status, first = roomy.json_call("POST", f"/s/{token}/transfer/start", {})
+    assert status == 201 and first["session"]["user_id"] == origin["user_id"]
+    status, pinned = roomy.json_call("GET", f"/s/{token}/transfer")
+    assert status == 200 and pinned["status"] == "started"
+    assert pinned["candidate"]["task_id"] == first["session"]["task_id"]
+    status, second = roomy.json_call("POST", f"/s/{token}/transfer/start", {})
+    assert status == 200 and second["session"]["token"] == first["session"]["token"]
+    child_token = first["session"]["token"]
+    roomy.json_call("POST", f"/s/{child_token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, _child_submission = roomy.json_call("POST", f"/s/{child_token}/submit")
+    assert status == 201
+    status, result = roomy.json_call("GET", f"/s/{token}/transfer/result")
+    assert status == 200 and result["passed"] is False
+    assert result["score_ratio"] < 1.0
+
+
+def test_dashboard_uses_only_the_token_owners_real_records(roomy):
+    learner_a = _open(roomy)["session"]
+    learner_b = _open(roomy)["session"]
+    token_a, token_b = learner_a["token"], learner_b["token"]
+    status, before = roomy.json_call("GET", f"/s/{token_b}/dashboard")
+    assert status == 200
+    assert before["latest_submission"] is None and before["skill_states"] == []
+    assert {row["token"] for row in before["recent_sessions"]} == {token_b}
+    roomy.json_call("POST", f"/s/{token_a}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, _submitted = roomy.json_call("POST", f"/s/{token_a}/submit")
+    assert status == 201
+    status, a = roomy.json_call("GET", f"/s/{token_a}/dashboard")
+    assert status == 200 and a["latest_submission"] is not None
+    assert a["learner"]["user_id"] == learner_a["user_id"]
+    status, b = roomy.json_call("GET", f"/s/{token_b}/dashboard")
+    assert status == 200 and b["latest_submission"] is None
+    assert token_a not in {row["token"] for row in b["recent_sessions"]}
+
+
+def test_task_quality_is_admin_only_and_groups_current_version(roomy):
+    path = "/admin/tasks/quality?task_id=dbg-001-order-report"
+    status, body = roomy.json_call("GET", path)
+    assert status == 403 and body["error"]["code"] == "forbidden"
+    status, before = roomy.json_call("GET", path, headers=roomy.admin)
+    assert status == 200 and before["submission_count"] == 0
+    assert before["total_submission_count"] == 0
+    assert isinstance(before["authoring_findings"], list)
+    origin = _open(roomy)["session"]
+    token = origin["token"]
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, _submitted = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status == 201
+    status, after = roomy.json_call("GET", path, headers=roomy.admin)
+    assert status == 200
+    assert after["submission_count"] == 1
+    assert after["total_submission_count"] == 1
+    assert sum(after["assertion_counts"].values()) > 0
+
+
+def test_hints_are_authored_sequential_idempotent_and_persisted(roomy):
+    session = _open(roomy)["session"]
+    token = session["token"]
+    status, levels = roomy.json_call("GET", f"/s/{token}/hints")
+    assert status == 200 and all(row["available"] for row in levels["levels"])
+    assert all(not row["used"] for row in levels["levels"])
+    assert "amount" not in json.dumps(levels)
+    status, body = roomy.json_call("POST", f"/s/{token}/hints/reveal", {"level": 2})
+    assert status == 409 and body["error"]["code"] == "hint_out_of_order"
+    status, first = roomy.json_call("POST", f"/s/{token}/hints/reveal", {"level": 1})
+    assert status == 201 and first["reused"] is False and first["text"]
+    status, repeated = roomy.json_call("POST", f"/s/{token}/hints/reveal", {"level": 1})
+    assert status == 200 and repeated == {**first, "reused": True}
+    status, second = roomy.json_call("POST", f"/s/{token}/hints/reveal", {"level": 2})
+    assert status == 201 and second["text"] != first["text"]
+    status, levels = roomy.json_call("GET", f"/s/{token}/hints")
+    assert status == 200 and [row["used"] for row in levels["levels"]] == [True, True, False]
+    conn = store.connect(roomy.db)
+    try:
+        rows = conn.execute("SELECT level, text FROM session_hints WHERE token = ? ORDER BY level",
+                            (token,)).fetchall()
+        assert [(row[0], row[1]) for row in rows] == [(1, first["text"]), (2, second["text"])]
+        assert conn.execute("SELECT COUNT(*) FROM session_calls WHERE token = ?", (token,)).fetchone()[0] == 0
+    finally:
+        conn.close()
+    other = _open(roomy, "dbg-002-invoice-report")["session"]
+    status, levels = roomy.json_call("GET", f"/s/{other['token']}/hints")
+    assert status == 200 and all(not row["available"] for row in levels["levels"])
+
+
+def test_practice_review_only_starts_own_due_item_and_does_not_mark_done(roomy):
+    origin = _open(roomy)["session"]
+    token = origin["token"]
+    conn = store.connect(roomy.db)
+    try:
+        store.ensure_user(conn, origin["user_id"])
+        store.ensure_user(conn, "another-learner")
+        store.save_review_items(conn, [{
+            "review_id": "review-mine", "user_id": origin["user_id"],
+            "skill_id": "multi_step_planning", "kind": "replay",
+            "task_id": "dbg-001-order-report", "due": "2020-01-01T00:00:00Z",
+        }, {
+            "review_id": "review-other", "user_id": "another-learner",
+            "skill_id": "multi_step_planning", "kind": "replay",
+            "task_id": "dbg-001-order-report", "due": "2020-01-01T00:00:00Z",
+        }])
+    finally:
+        conn.close()
+    status, offer = roomy.json_call("GET", f"/s/{token}/practice")
+    assert status == 200
+    assert "review-mine" in [r["review_id"] for r in offer["review"]["today"]]
+    assert "review-other" not in json.dumps(offer)
+    status, body = roomy.json_call("POST", f"/s/{token}/practice/start",
+                                   {"kind": "review", "review_id": "review-other"})
+    assert status == 404 and body["error"]["code"] == "review_unavailable"
+    status, first = roomy.json_call("POST", f"/s/{token}/practice/start",
+                                    {"kind": "review", "review_id": "review-mine"})
+    assert status == 201 and first["session"]["user_id"] == origin["user_id"]
+    status, second = roomy.json_call("POST", f"/s/{token}/practice/start",
+                                     {"kind": "review", "review_id": "review-mine"})
+    assert status == 200 and second["session"]["token"] == first["session"]["token"]
+    conn = store.connect(roomy.db)
+    try:
+        assert conn.execute("SELECT status FROM review_items WHERE review_id = 'review-mine'").fetchone()[0] == "pending"
+        store.mark_review_done(conn, origin["user_id"], "review-mine")
+    finally:
+        conn.close()
+    status, third = roomy.json_call("POST", f"/s/{token}/practice/start",
+                                    {"kind": "review", "review_id": "review-mine"})
+    assert status == 200 and third["session"]["token"] == first["session"]["token"]
+
+
 # ── 8. 交完卷要排期（B-55） ──────────────────────────────────────────────────
 
 def test_a_submission_leaves_review_items_in_the_database(live):

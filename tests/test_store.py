@@ -46,15 +46,16 @@ def db(tmp_path):
 
 # --- 地基：建表、外键、真的落了盘 -------------------------------------------------
 
-def test_init_db_is_idempotent_and_creates_twelve_tables(tmp_path):
-    """建表两次不报错、表齐十五张、结构版本可读。
+def test_init_db_is_idempotent_and_creates_seventeen_tables(tmp_path):
+    """建表两次不报错、表齐十七张、结构版本可读。
 
     **现状锁，改一次反转一次**：round-88（B-07c）7 → 8 张，round-90（B-04b）→ 9 张，
     round-91（B-04d）只加列不加表（v4），round-92 加 `reappraisals` → 10 张（v5），
     round-101（B-04h ②）加 `unrecoverable_marks` → 11 张（v6），
     2026-11-24 加 `appeals` → 12 张（v7），2026-11-26 加 `sessions` / `session_calls`
     → 14 张（v8，托管会话：过程记录存服务端），2026-11-27 加 `recalls`
-    → 15 张（v10，费曼复述原文）。
+    → 15 张（v10，费曼复述原文）；2026-12-02 加 `practice_links` → 16 张（v11），
+    加 `session_hints` → 17 张（v12）。
     锁的**不是数字本身**，而是「`init_db()` 会顺带把版本抬到 `SCHEMA_VERSION`」——
     表建了而版本没抬，才是真故障（半迁移）。
     """
@@ -65,12 +66,29 @@ def test_init_db_is_idempotent_and_creates_twelve_tables(tmp_path):
     assert {"users", "skills", "tasks", "error_patterns", "submissions",
             "user_skill_states", "review_items", "mastery_snapshots",
             "arbitration_queue", "reappraisals", "unrecoverable_marks",
-            "appeals", "sessions", "session_calls", "recalls"} <= names
-    assert len({n for n in names if not n.startswith("sqlite_")}) == 15
-    assert store.schema_version(conn) == store.SCHEMA_VERSION == 10
+            "appeals", "sessions", "session_calls", "recalls", "practice_links",
+            "session_hints"} <= names
+    assert len({n for n in names if not n.startswith("sqlite_")}) == 17
+    assert store.schema_version(conn) == store.SCHEMA_VERSION == 12
     cols = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
     assert "artifacts" in cols
     assert "scoring_version" in cols, "v9：判分规则版本要能按列查"
+    conn.close()
+
+
+def test_v10_database_upgrades_to_v11_without_changing_existing_rows(tmp_path):
+    conn = store.connect(tmp_path / "upgrade.db")
+    store.migrate(conn, target=10)
+    conn.execute("INSERT INTO users (user_id, created_at) VALUES (?, ?)",
+                 ("learner-before-upgrade", "2026-01-01T00:00:00Z"))
+    conn.commit()
+    result = store.migrate(conn, target=11)
+    assert result["added_tables"] == ["practice_links"]
+    assert store.schema_version(conn) == 11
+    assert conn.execute("SELECT user_id FROM users").fetchone()[0] == "learner-before-upgrade"
+    result = store.migrate(conn)
+    assert result["added_tables"] == ["session_hints"]
+    assert store.schema_version(conn) == 12
     conn.close()
 
 
@@ -321,9 +339,9 @@ def test_v7_database_upgrades_to_v8_and_keeps_old_rows(tmp_path):
     conn.commit()
 
     action = store.migrate(conn)
-    assert action["from"] == 7 and action["to"] == 10
+    assert action["from"] == 7 and action["to"] == 12
     assert {"sessions", "session_calls", "submissions.scoring_version",
-            "recalls"} <= set(action["added_tables"])
+            "recalls", "practice_links", "session_hints"} <= set(action["added_tables"])
     assert conn.execute("SELECT display_name FROM users WHERE user_id='u-old'").fetchone()[0] == "老用户"
     conn.close()
 

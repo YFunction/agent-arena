@@ -21,43 +21,43 @@ import androidx.compose.ui.unit.sp
  */
 
 // ---- 底色与文字 ----
-val Bg = Color(0xFFF4F6F9)
+val Bg = Color(0xFFF5F5F7)
 val CardBg = Color(0xFFFFFFFF)
-val Line = Color(0xFFE6EAF1)
-val LineSoft = Color(0xFFF0F3F8)
-val Ink = Color(0xFF141821)      // 主文字
-val Ink2 = Color(0xFF5B6475)     // 次要说明
-val Ink3 = Color(0xFF8D95A6)     // 弱化标记
-val Brand = Color(0xFF2B4BD8)    // 强调色（骨架期克制使用）
+val Line = Color(0xFFE7E7EC)
+val LineSoft = Color(0xFFF2F3F6)
+val Ink = Color(0xFF1D1D1F)
+val Ink2 = Color(0xFF66666D)
+val Ink3 = Color(0xFF9898A0)
+val Brand = Color(0xFF176BDF)
 
 // ---- 语义色 ----
-val Pass = Color(0xFF12775A)
-val Fail = Color(0xFFC0392B)
-val Warn = Color(0xFF9A6A0B)
-val Track = Color(0xFFEDF1F6)    // 进度条/环形底槽
+val Pass = Color(0xFF188363)
+val Fail = Color(0xFFCC4148)
+val Warn = Color(0xFFA66A19)
+val Track = Color(0xFFECEEF3)
 
 // ---- 形状 ----
 // 注意 PillShape 用 Int(50) 是"按高度取半"的百分比圆角，不是 50dp 固定半径。
-val CardShape = RoundedCornerShape(18.dp)
-val BannerShape = RoundedCornerShape(14.dp)
-val InnerShape = RoundedCornerShape(12.dp)
+val CardShape = ContinuousCornerShape(26.dp)
+val BannerShape = ContinuousCornerShape(20.dp)
+val InnerShape = ContinuousCornerShape(15.dp)
 val PillShape = RoundedCornerShape(50)
 
 // ---- 间距 ----
-val PagePadH = 18.dp
-val PagePadTop = 24.dp
-val PagePadBottom = 30.dp
-val ListGap = 14.dp
-val CardPad = 16.dp
+val PagePadH = 22.dp
+val PagePadTop = 22.dp
+val PagePadBottom = 38.dp
+val ListGap = 16.dp
+val CardPad = 20.dp
 
 // ---- 文字样式 ----
-val TDisplay = TextStyle(fontSize = 38.sp, fontWeight = FontWeight.Bold, color = Ink, letterSpacing = (-0.8).sp)
-val TH1 = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-val TH2 = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-val TEyebrow = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Ink3, letterSpacing = 1.2.sp)
-val TBody = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Normal, color = Ink, lineHeight = 21.sp)
-val TSmall = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.Normal, color = Ink2, lineHeight = 18.sp)
-val TMicro = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal, color = Ink3, lineHeight = 15.sp)
+val TDisplay = TextStyle(fontSize = 42.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-1.8).sp)
+val TH1 = TextStyle(fontSize = 31.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.7).sp)
+val TH2 = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.2).sp)
+val TEyebrow = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Ink3, letterSpacing = 1.35.sp)
+val TBody = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Normal, color = Ink, lineHeight = 23.sp)
+val TSmall = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Normal, color = Ink2, lineHeight = 20.sp)
+val TMicro = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal, color = Ink3, lineHeight = 16.sp)
 val TNum = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Ink)
 
 /** 环形/条形用的分数色调：不合格就是红的，不给"温柔"的余地。 */

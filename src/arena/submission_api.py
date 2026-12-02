@@ -21,6 +21,14 @@
 |---|---|---|
 | POST | `/sessions` | 开一条做题链接（要 `X-Admin-Token`） |
 | GET | `/s/{token}` | 学习者那一页（题面 / 交卷入口 / 复习项 / 和上次比） |
+| GET | `/s/{token}/practice` | 下一档任务与本人今日复习项（JSON） |
+| POST | `/s/{token}/practice/start` | 领取下一档或复习任务，幂等返回子会话 |
+| GET | `/s/{token}/evidence` | 已交卷报告的断言与工具调用证据地图（JSON） |
+| GET·POST | `/s/{token}/transfer[/start]` | 陌生变体候选与幂等领取 |
+| GET | `/s/{token}/transfer/result` | 新题交卷后的迁移判定 |
+| GET | `/s/{token}/dashboard` | 本人真实提交、掌握度快照与复习队列（JSON） |
+| GET·POST | `/s/{token}/hints[/reveal]` | 作者提示可用状态与逐级领取 |
+| GET | `/admin/tasks/quality?task_id=...` | 当前版本任务质量聚合（要 `X-Admin-Token`） |
 | POST | `/s/{token}/tools/{name}` | 代调一次工具，状态码原样回放 |
 | GET·POST | `/s/{token}/submit` | 交卷；浏览器 GET 走 303 到 `/s/{token}/report` |
 | GET | `/s/{token}/report` | **报告的正规入口**（token 就是凭证） |
@@ -138,24 +146,34 @@ from urllib.parse import parse_qs, urlsplit
 
 try:  # 作为包被 import
     from . import assertion_evaluator as ae
+    from . import authoring
     from . import diagnosis_report as dr
+    from . import evidence_map
     from . import judge_pipeline as jp
     from . import hosting
+    from . import hints
     from . import llm_judge as lj
     from . import report_html
     from . import scheduler as sch
     from . import store
+    from . import training
+    from . import transfer
     from . import trace_pipeline as tp
 except ImportError:  # 作为独立脚本运行
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import assertion_evaluator as ae  # type: ignore[no-redef]
+    import authoring  # type: ignore[no-redef]
     import diagnosis_report as dr  # type: ignore[no-redef]
+    import evidence_map  # type: ignore[no-redef]
     import hosting  # type: ignore[no-redef]
+    import hints  # type: ignore[no-redef]
     import report_html  # type: ignore[no-redef]
     import scheduler as sch  # type: ignore[no-redef]
     import judge_pipeline as jp  # type: ignore[no-redef]
     import llm_judge as lj  # type: ignore[no-redef]
     import store  # type: ignore[no-redef]
+    import training  # type: ignore[no-redef]
+    import transfer  # type: ignore[no-redef]
     import trace_pipeline as tp  # type: ignore[no-redef]
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -876,6 +894,284 @@ class _Handler(BaseHTTPRequestHandler):
             "tools_url": f"{self._base_url()}/s/{session['token']}/tools/",
         })
 
+    def _practice_offer(self, sessions, session: dict) -> dict:
+        """给未来前端的训练入口；只取公开题目字段与本人复习项。"""
+        catalog = [task for _tid, task in self.ctx["registry"].items()]
+        next_task = None
+        if session["submission_id"]:
+            candidate = training.next_in_family(sessions.task(session["task_id"]), catalog)
+            if candidate:
+                next_task = {
+                    "task_id": candidate["task_id"],
+                    "title": candidate["title"],
+                    "difficulty": candidate["variant_meta"]["difficulty"],
+                }
+        conn = self.ctx["conn_factory"]()
+        try:
+            review = hosting.review_of(conn, session["user_id"])
+        finally:
+            conn.close()
+        return {
+            "source_submission_id": session["submission_id"],
+            "next": next_task,
+            "review": review,
+        }
+
+    def _start_practice(self, sessions, token: str) -> None:
+        session = sessions.get(token)
+        payload = self._read_json()
+        if not isinstance(payload, dict) or payload.get("kind") not in ("next", "review"):
+            raise SubmissionError("bad_request", "kind 只能是 next 或 review", status=400)
+        kind = payload["kind"]
+        required = {"kind"} if kind == "next" else {"kind", "review_id"}
+        if set(payload) != required:
+            raise SubmissionError("bad_request", "练习请求字段不匹配", status=400)
+        if kind == "review":
+            review_id = payload["review_id"]
+            if not isinstance(review_id, str) or not review_id:
+                raise SubmissionError("bad_request", "缺 review_id", status=400)
+            existing = sessions.existing_review_followup(session["user_id"], review_id)
+            if existing:
+                self._send(200, {
+                    "session": existing["session"],
+                    "url": f"{self._base_url()}/s/{existing['session']['token']}",
+                    "source": {"kind": "review", "submission_id": existing["source_submission_id"],
+                               "review_id": review_id},
+                    "reused": True,
+                })
+                return
+        offer = self._practice_offer(sessions, session)
+        if kind == "next":
+            target = offer["next"]
+            if target is None:
+                raise SubmissionError("no_next_task", "这道题目前没有下一档任务", status=409)
+            task_id = target["task_id"]
+            review_id = None
+            source_key = "next"
+        else:
+            rows = (offer["review"] or {}).get("today") or []
+            row = next((r for r in rows if r["review_id"] == review_id), None)
+            if row is None:
+                raise SubmissionError("review_unavailable", "这条复习项今天不可开始", status=404)
+            task_id = row["task_id"]
+            if not task_id:
+                raise SubmissionError("review_unavailable", "这条复习项没有可执行任务", status=409)
+            source_key = f"review:{review_id}"
+        child, created = sessions.create_followup(
+            token, task_id, source_key=source_key, review_id=review_id,
+        )
+        self._send(201 if created else 200, {
+            "session": child,
+            "url": f"{self._base_url()}/s/{child['token']}",
+            "source": {"kind": kind, "submission_id": sessions.followup_source_submission(child["token"]),
+                       "review_id": review_id},
+            "reused": not created,
+        })
+
+    def _transfer_offer(self, sessions, session: dict) -> dict:
+        if not session["submission_id"]:
+            return {"status": "not_submitted", "candidate": None,
+                    "criterion": transfer.CRITERION}
+        conn = self.ctx["conn_factory"]()
+        try:
+            linked = conn.execute(
+                "SELECT s.task_id FROM practice_links p JOIN sessions s ON s.token = p.child_token "
+                "WHERE p.origin_token = ? AND p.source_key = 'transfer'",
+                (session["token"],),
+            ).fetchone()
+            seen = {row[0] for row in conn.execute(
+                "SELECT DISTINCT task_id FROM submissions WHERE user_id = ?",
+                (session["user_id"],),
+            )}
+        finally:
+            conn.close()
+        if linked:
+            task = sessions.task(str(linked[0]))
+            return {"status": "started", "candidate": {
+                "task_id": task["task_id"], "title": task["title"],
+                "difficulty": task["variant_meta"]["difficulty"]},
+                "criterion": transfer.CRITERION}
+        catalog = [task for _tid, task in self.ctx["registry"].items()]
+        candidate = transfer.unseen_peer(sessions.task(session["task_id"]), catalog, seen)
+        public = ({"task_id": candidate["task_id"], "title": candidate["title"],
+                   "difficulty": candidate["variant_meta"]["difficulty"]}
+                  if candidate else None)
+        return {"status": "available" if public else "no_candidate",
+                "candidate": public, "criterion": transfer.CRITERION}
+
+    def _start_transfer(self, sessions, token: str) -> None:
+        session = sessions.get(token)
+        payload = self._read_json()
+        if payload != {}:
+            raise SubmissionError("bad_request", "迁移练习请求体应为 {}", status=400)
+        offer = self._transfer_offer(sessions, session)
+        if offer["status"] not in ("available", "started"):
+            raise SubmissionError("transfer_unavailable", "当前没有可领取的陌生变体", status=409)
+        child, created = sessions.create_followup(
+            token, offer["candidate"]["task_id"], source_key="transfer",
+        )
+        self._send(201 if created else 200, {
+            "session": child, "url": f"{self._base_url()}/s/{child['token']}",
+            "source": {"kind": "transfer",
+                       "submission_id": sessions.followup_source_submission(child["token"]),
+                       "review_id": None},
+            "reused": not created,
+        })
+
+    def _transfer_result(self, token: str) -> dict:
+        conn = self.ctx["conn_factory"]()
+        try:
+            row = conn.execute(
+                "SELECT s.submission_id FROM practice_links p "
+                "JOIN sessions s ON s.token = p.child_token "
+                "WHERE p.origin_token = ? AND p.source_key = 'transfer'",
+                (token,),
+            ).fetchone()
+            if row is None or row[0] is None:
+                raise SubmissionError("nothing_to_grade", "迁移练习尚未交卷", status=409)
+            report = store.effective_report(conn, str(row[0]))
+            return transfer.result(report)
+        finally:
+            conn.close()
+
+    def _learner_dashboard(self, session: dict) -> dict:
+        conn = self.ctx["conn_factory"]()
+        try:
+            latest = conn.execute(
+                "SELECT submission_id, task_id FROM submissions WHERE user_id = ? "
+                "ORDER BY created_at DESC, submission_id DESC LIMIT 1",
+                (session["user_id"],),
+            ).fetchone()
+            latest_obj = None
+            if latest:
+                latest_obj = {"submission_id": latest["submission_id"],
+                              "task_id": latest["task_id"],
+                              "score_ratio": store.effective_ratio(conn, latest["submission_id"])}
+            skills = [dict(row) for row in conn.execute(
+                "SELECT m.skill_id, k.name, m.mastery_p AS p_raw, m.updated_at "
+                "FROM mastery_snapshots m JOIN skills k ON k.skill_id = m.skill_id "
+                "WHERE m.user_id = ? ORDER BY m.skill_id",
+                (session["user_id"],),
+            )]
+            recent = [{"token": row["token"], "task_id": row["task_id"],
+                       "submitted": row["submission_id"] is not None}
+                      for row in conn.execute(
+                          "SELECT token, task_id, submission_id FROM sessions "
+                          "WHERE user_id = ? ORDER BY created_at DESC, token DESC LIMIT 10",
+                          (session["user_id"],),
+                      )]
+            review = hosting.review_of(conn, session["user_id"])
+        finally:
+            conn.close()
+        return {"learner": {"user_id": session["user_id"]},
+                "latest_submission": latest_obj,
+                "skill_states": skills, "review": review, "recent_sessions": recent}
+
+    def _hint_levels(self, session: dict) -> dict:
+        available = session["task_id"] in self.ctx["hints"]
+        conn = self.ctx["conn_factory"]()
+        try:
+            used = {row[0] for row in conn.execute(
+                "SELECT level FROM session_hints WHERE token = ?", (session["token"],),
+            )}
+        finally:
+            conn.close()
+        return {"levels": [{"level": level, "available": available,
+                            "used": level in used} for level in (1, 2, 3)]}
+
+    def _reveal_hint(self, sessions, token: str) -> None:
+        session = sessions.get(token)
+        payload = self._read_json()
+        if not isinstance(payload, dict) or set(payload) != {"level"}:
+            raise SubmissionError("bad_request", "只接受 level 字段", status=400)
+        level = payload["level"]
+        if isinstance(level, bool) or not isinstance(level, int) or level not in (1, 2, 3):
+            raise SubmissionError("bad_request", "level 必须为 1、2 或 3", status=400)
+        authored = self.ctx["hints"].get(session["task_id"])
+        if authored is None:
+            raise SubmissionError("hint_unavailable", "这道题尚未配置提示", status=409)
+        conn = self.ctx["conn_factory"]()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT text, revealed_at FROM session_hints WHERE token = ? AND level = ?",
+                (token, level),
+            ).fetchone()
+            if existing:
+                text_value, revealed_at = existing["text"], existing["revealed_at"]
+                reused = True
+            else:
+                previous = conn.execute(
+                    "SELECT MAX(level) FROM session_hints WHERE token = ?", (token,),
+                ).fetchone()[0] or 0
+                if level != previous + 1:
+                    raise SubmissionError("hint_out_of_order", "请按层级依次领取提示", status=409)
+                text_value, revealed_at = authored[level - 1], _utcnow()
+                conn.execute(
+                    "INSERT INTO session_hints (token, level, text, revealed_at) VALUES (?, ?, ?, ?)",
+                    (token, level, text_value, revealed_at),
+                )
+                reused = False
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        self._send(200 if reused else 201,
+                   {"level": level, "text": text_value,
+                    "revealed_at": revealed_at, "reused": reused})
+
+    def _task_quality(self, task_id: str) -> dict:
+        if not self._admin_ok():
+            raise SubmissionError("forbidden", "任务质量数据需要管理口令", status=403)
+        task = self.ctx["registry"].get(task_id)
+        path = self.ctx["registry"].path_of(task_id)
+        findings = [{"level": finding.level, "message": finding.message}
+                    for finding in authoring.check_task(path)]
+        version = task.get("task_version")
+        counts = {state: 0 for state in ("pass", "fail", "blocked", "unscored")}
+        versions: dict[str, int] = {}
+        submission_count = 0
+        unattributed = 0
+        conn = self.ctx["conn_factory"]()
+        try:
+            rows = conn.execute(
+                "SELECT submission_id FROM submissions WHERE task_id = ?",
+                (task_id,),
+            ).fetchall()
+            for row in rows:
+                report = store.effective_report(conn, str(row[0]))
+                reported_version = (report.get("submission") or {}).get("task_version") or "unknown"
+                versions[reported_version] = versions.get(reported_version, 0) + 1
+                if reported_version != version:
+                    continue
+                submission_count += 1
+                for assertion in report.get("assertions") or []:
+                    state = assertion.get("state")
+                    if state in counts:
+                        counts[state] += 1
+                unattributed += len(report.get("unattributed_patterns") or [])
+            appeal_count = conn.execute(
+                "SELECT COUNT(*) FROM appeals a JOIN submissions s "
+                "ON s.submission_id = a.submission_id WHERE s.task_id = ?", (task_id,),
+            ).fetchone()[0]
+            reappraisal_count = conn.execute(
+                "SELECT COUNT(*) FROM reappraisals r JOIN submissions s "
+                "ON s.submission_id = r.submission_id WHERE s.task_id = ?", (task_id,),
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        return {"task_id": task_id, "task_version": version,
+                "authoring_findings": findings,
+                "submission_count": submission_count,
+                "total_submission_count": len(rows),
+                "submission_versions": dict(sorted(versions.items())),
+                "assertion_counts": counts,
+                "unattributed_pattern_count": unattributed,
+                "appeal_count_all_versions": appeal_count,
+                "reappraisal_count_all_versions": reappraisal_count}
+
     def _session_post(self, path: str) -> bool:
         """`/s/<token>/tools/<name>`、`/s/<token>/submit`、`/s/<token>/report/recall`。"""
         parts = [p for p in path.split("/") if p]
@@ -883,6 +1179,15 @@ class _Handler(BaseHTTPRequestHandler):
             return False
         sessions = self._sessions()
         token = parts[1]
+        if len(parts) == 4 and parts[2:] == ["practice", "start"]:
+            self._start_practice(sessions, token)
+            return True
+        if len(parts) == 4 and parts[2:] == ["transfer", "start"]:
+            self._start_transfer(sessions, token)
+            return True
+        if len(parts) == 4 and parts[2:] == ["hints", "reveal"]:
+            self._reveal_hint(sessions, token)
+            return True
         if len(parts) == 4 and parts[2] == "tools":
             self._session_tool(sessions, token, parts[3])
             return True
@@ -984,6 +1289,38 @@ class _Handler(BaseHTTPRequestHandler):
             session = sessions.get(token)
         except hosting.HostError as exc:
             raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+
+        if len(parts) == 3 and parts[2] == "practice":
+            self._send(200, self._practice_offer(sessions, session))
+            return
+
+        if len(parts) == 3 and parts[2] == "evidence":
+            sid = session.get("submission_id")
+            if not sid:
+                raise SubmissionError("nothing_to_grade", "这个链接还没有交卷记录", status=409)
+            conn = self.ctx["conn_factory"]()
+            try:
+                report = store.effective_report(conn, sid)
+            finally:
+                conn.close()
+            self._send(200, evidence_map.from_report(report))
+            return
+
+        if len(parts) == 3 and parts[2] == "transfer":
+            self._send(200, self._transfer_offer(sessions, session))
+            return
+
+        if len(parts) == 3 and parts[2] == "dashboard":
+            self._send(200, self._learner_dashboard(session))
+            return
+
+        if len(parts) == 3 and parts[2] == "hints":
+            self._send(200, self._hint_levels(session))
+            return
+
+        if len(parts) == 4 and parts[2:] == ["transfer", "result"]:
+            self._send(200, self._transfer_result(token))
+            return
 
         if len(parts) == 5 and parts[2] == "review" and parts[4] == "done":
             # 「做完了」：只把**他本人的**那条 pending 项标掉，不动卡片、不动掌握度
@@ -1088,6 +1425,12 @@ class _Handler(BaseHTTPRequestHandler):
                     "schema_version": store.SCHEMA_VERSION,
                     "tasks": self.ctx["registry"].ids(),
                 })
+                return
+            if path == "/admin/tasks/quality":
+                task_id = (parse_qs(parts.query).get("task_id") or [""])[0]
+                if not task_id:
+                    raise SubmissionError("bad_request", "缺 task_id", status=400)
+                self._send(200, self._task_quality(task_id))
                 return
             if path == "/tasks":
                 self._send(200, {"tasks": [
@@ -1306,6 +1649,9 @@ def make_server(db_path: str | Path, *, host: str = "127.0.0.1", port: int = 0,
     上线时忘了配口令比忘配数据库危险得多。
     """
     registry = TaskRegistry(tasks_dir)
+    hint_catalog = hints.load_catalog(tasks_dir)
+    if set(hint_catalog) - set(registry.ids()):
+        raise hints.HintError("提示目录引用了未注册任务")
     if bootstrap_db:
         bootstrap(db_path, registry)
 
@@ -1324,6 +1670,7 @@ def make_server(db_path: str | Path, *, host: str = "127.0.0.1", port: int = 0,
         "db_path": str(db_path),
         "quiet": quiet,
         "sessions": sessions,
+        "hints": hint_catalog,
         "admin_token": admin_token,
     }
     return server

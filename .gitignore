@@ -17,6 +17,14 @@ Thumbs.db
 *.log
 *.sqlite3
 .pytest_cache/
+/arena.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Codex 本地状态与临时工作文件
+.codex/
+/.codex-*/
 
 # pytest 的 junit 报告（证据归档时临时放在根目录，交给 scripts/test_evidence.py --reuse 读）
 # 档案里只记相对名字，跑完即删；不忽略的话 `git add -A` 会把整份 junit 带进提交

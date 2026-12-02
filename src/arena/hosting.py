@@ -185,6 +185,85 @@ class SessionRegistry:
         self._warm(session["token"], task_id)
         return session
 
+    def create_followup(self, origin_token: str, task_id: str, *,
+                        source_key: str, review_id: str | None = None) -> tuple[dict, bool]:
+        """从一份会话领下一题；同一来源重试时返回原链接。"""
+        origin = self.get(origin_token)
+        self.task(task_id)
+        if source_key not in ("next", "transfer") and (not review_id or source_key != f"review:{review_id}"):
+            raise HostError("bad_request", "练习来源不合法", status=400)
+        if source_key in ("next", "transfer") and (review_id is not None or not origin["submission_id"]):
+            raise HostError("not_submitted", "先完成这道题，再领下一题", status=409)
+        conn = self._conn_factory()
+        created = False
+        try:
+            # BEGIN IMMEDIATE 把“查已有链接→建会话→记来源”放在同一写事务中；
+            # 两次同时点击时，第二次会读到第一条，而不会留下孤儿会话。
+            conn.execute("BEGIN IMMEDIATE")
+            if review_id:
+                row = conn.execute(
+                    "SELECT child_token FROM practice_links WHERE review_id = ?", (review_id,)
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT child_token FROM practice_links WHERE origin_token = ? AND source_key = ?",
+                    (origin_token, source_key),
+                ).fetchone()
+            if row:
+                token = str(row["child_token"])
+            else:
+                token = secrets.token_urlsafe(TOKEN_BYTES)
+                stamp = _now()
+                conn.execute(
+                    "INSERT INTO sessions (token, task_id, user_id, max_calls, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (token, task_id, origin["user_id"], self._max_calls, stamp),
+                )
+                conn.execute(
+                    "INSERT INTO practice_links "
+                    "(origin_token, source_key, child_token, source_submission_id, review_id, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (origin_token, source_key, token, origin["submission_id"], review_id, stamp),
+                )
+                created = True
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        if created:
+            self._warm(token, task_id)
+        return self.get(token), created
+
+    def existing_review_followup(self, user_id: str, review_id: str) -> dict | None:
+        """复习项已领取后，即使它已完成，重试仍返回同一条本人链接。"""
+        conn = self._conn_factory()
+        try:
+            row = conn.execute(
+                "SELECT p.child_token, p.source_submission_id FROM practice_links p "
+                "JOIN sessions s ON s.token = p.child_token "
+                "WHERE p.review_id = ? AND s.user_id = ?",
+                (review_id, user_id),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return None
+        return {"session": self.get(str(row["child_token"])),
+                "source_submission_id": row["source_submission_id"]}
+
+    def followup_source_submission(self, child_token: str) -> str | None:
+        conn = self._conn_factory()
+        try:
+            row = conn.execute(
+                "SELECT source_submission_id FROM practice_links WHERE child_token = ?",
+                (child_token,),
+            ).fetchone()
+            return str(row[0]) if row and row[0] else None
+        finally:
+            conn.close()
+
     def mint(self, task_id: str, count: int, *, now: str | None = None,
              user_id: str | None = None) -> list[dict]:
         """一次开 `count` 个会话，**只写库、不建 mock 实例**。

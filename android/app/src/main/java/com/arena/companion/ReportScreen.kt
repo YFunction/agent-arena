@@ -26,9 +26,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +62,7 @@ fun ReportScreen(
     onOpenTraining: () -> Unit = {},
     onOpenFeynman: () -> Unit = {},
     onOpenReminder: () -> Unit = {},
+    onOpenEvidence: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val report = remember { loadSampleReport(ctx) }
@@ -86,6 +90,20 @@ fun ReportScreen(
     ) {
         item { PageHead(report) }
         item { ScorePanel(report) }
+        item {
+            Row(
+                Modifier.fillMaxWidth().clip(InnerShape).background(Brand.copy(alpha = 0.07f))
+                    .clickable(onClick = onOpenEvidence)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("这份报告的证据地图", style = TH2, color = Brand)
+                    Text("逐条查看判据与观察依据", style = TMicro)
+                }
+                Text("↗", fontSize = 21.sp, color = Brand)
+            }
+        }
         // 放在分数下面，不放断言明细之后：门禁失败时最有用的就是「为什么 0 分」，
         // 排到五条断言后面等于让学生滑到底才看见（2026-11-25 挪上来）。
         item { NotesCard(report.notes) }
@@ -111,11 +129,18 @@ fun ReportScreen(
 
 @Composable
 private fun PageHead(r: Report) {
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text("ARENA COMPANION", style = TEyebrow)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(10.dp).clip(PillShape).background(Brand),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("AGENT ARENA", style = TEyebrow, color = Brand)
+        }
+        Spacer(Modifier.height(8.dp))
         Text("诊断报告", style = TH1)
-        Text("${r.taskId} · ${r.submissionId}", style = TMicro)
-        Text("评测时间 ${r.evaluatedAt}", style = TMicro)
+        Text("每一次尝试，都让下一步更清晰。", style = TSmall)
+        Text("${r.taskId} · ${r.evaluatedAt}", style = TMicro)
     }
 }
 
@@ -124,7 +149,9 @@ private fun PageHead(r: Report) {
 @Composable
 private fun ScorePanel(r: Report) {
     val tone = ratioTone(r.ratio, r.disqualified, r.voided)
-    SurfaceCard {
+    SurfaceCard(hero = true) {
+        Text("本次表现", style = TEyebrow, color = Brand)
+        Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             ScoreRing(progress = r.ratio.toFloat(), tint = tone) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -506,40 +533,30 @@ private fun boldEmphasis(text: String): AnnotatedString = buildAnnotatedString {
 @Composable
 private fun NextStepCard(p: TrainingPlan, onOpen: () -> Unit, onSpeak: () -> Unit) {
     SurfaceCard {
-        Text("下一步", style = TEyebrow)
-        Spacer(Modifier.height(8.dp))
+        Text("继续前进", style = TEyebrow, color = Brand)
+        Spacer(Modifier.height(10.dp))
         when {
             p.hasNext && p.next != null -> {
-                Text("练「${p.next.title}」", style = TH2)
-                Spacer(Modifier.height(6.dp))
+                Text(p.next.title, style = TH2)
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "同一场景的第 ${p.next.difficulty} 档，共 ${p.levelsTotal} 档。练完按同一判据重测这份报告。",
                     style = TSmall,
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        modifier = Modifier
-                            .clip(PillShape)
-                            .background(Brand.copy(alpha = 0.08f))
-                            .clickable(onClick = onOpen)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("看训练单 →", fontSize = 12.5.sp, color = Brand, fontWeight = FontWeight.Medium)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(PillShape)
-                            .border(1.dp, Line, PillShape)
-                            .clickable(onClick = onSpeak)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("复述这题", fontSize = 12.5.sp, color = Ink2, fontWeight = FontWeight.Medium)
-                    }
+                Spacer(Modifier.height(18.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(50.dp)
+                        .clip(InnerShape).background(Brand).clickable(onClick = onOpen),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("查看训练单  →", fontSize = 14.sp, color = Color.White,
+                        fontWeight = FontWeight.SemiBold)
                 }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(40.dp).clickable(onClick = onSpeak),
+                    contentAlignment = Alignment.Center,
+                ) { Text("先复述这题", fontSize = 13.sp, color = Brand, fontWeight = FontWeight.Medium) }
             }
             p.status == "top_of_family" -> {
                 Text("这已是本族最高档", style = TH2)
@@ -610,14 +627,32 @@ private fun ProvenanceCard(r: Report) {
 @Composable
 internal fun SurfaceCard(
     padding: PaddingValues = PaddingValues(CardPad),
+    hero: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val fill = if (hero) {
+        Modifier.drawWithCache {
+            // 光晕锚在卡片右上方，半径随卡片宽度变化，窄屏不会出现固定像素的硬切边。
+            val halo = Brush.radialGradient(
+                colors = listOf(Color(0xFFDCEBFF), Color(0xFFF6F9FF), CardBg),
+                center = Offset(size.width * .88f, size.height * .02f),
+                radius = size.width * .85f,
+            )
+            onDrawBehind { drawRect(halo) }
+        }
+    } else Modifier.background(CardBg)
     Column(
         Modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = if (hero) 16.dp else 8.dp,
+                shape = CardShape,
+                ambientColor = Ink.copy(alpha = 0.08f),
+                spotColor = Ink.copy(alpha = 0.05f),
+            )
             .clip(CardShape)
-            .background(CardBg)
-            .border(1.dp, Line, CardShape)
+            .then(fill)
+            .border(1.dp, if (hero) Color.White.copy(alpha = .78f) else Line, CardShape)
             .padding(padding),
         content = content,
     )

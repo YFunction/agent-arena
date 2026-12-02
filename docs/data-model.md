@@ -131,6 +131,38 @@
 
 ## 2. 运行时实体（2026-11-06 拍板采纳）
 
+> **结构补记（2026-12-02，SQLite v11）**：新增 `practice_links`，见下方
+> PracticeLink。它只记录“从哪份会话/复习项领取了哪道题”，不存成绩，也不改变
+> `Submission`、`ReviewItem` 或掌握度的判定口径。旧库由 `store.migrate()` 从 v10 增量升级。
+> 同日 v12 新增 `session_hints`：每个会话每级提示只领取一次，保存当时看到的文字快照。
+
+### PracticeLink（练习来源，v11）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| origin_token | TEXT FK→Session，联合 PK | 领取时持有的会话 |
+| source_key | TEXT，联合 PK | `next`、`transfer` 或 `review:{review_id}` |
+| child_token | TEXT UNIQUE FK→Session | 新领取的做题会话；同一来源重复请求复用 |
+| source_submission_id | TEXT FK→Submission，可空 | 领取时原会话已提交的报告；复习可从未交卷会话开始 |
+| review_id | TEXT UNIQUE FK→ReviewItem，可空 | 复习项只可领取一条子会话 |
+| created_at | DATETIME | 首次领取时间 |
+
+`practice_links` 是来源索引，不是完成证明。完成证明仍是子会话产生的有效提交；
+领取不推进 FSRS、不修改掌握度，也不把复习项标为完成。未来其他来源种类须升结构版本
+或增加受约束的字段，不能把任意字符串直接当作有效来源。
+
+### SessionHint（提示领取，v12）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| token | TEXT FK→Session，联合 PK | 持有提示的做题会话 |
+| level | INTEGER 1–3，联合 PK | 提示层级，只允许依次领取 |
+| text | TEXT | 领取时的作者原文快照，作者之后修订不回写历史 |
+| revealed_at | DATETIME | 首次领取时间 |
+
+提示不参与断言、成绩、掌握度或 FSRS 调度。任务内容真相源在 `tasks/hints/*.json`；
+无作者内容的任务应返回不可用，不从 rubric 或隐藏测试中生成提示。
+
 ### 5.1 Submission（评测记录）——诊断报告与分数的落库处
 
 | 字段 | 类型 | 说明 |
