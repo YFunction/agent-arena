@@ -1,0 +1,170 @@
+/* 顶部极简上下文栏（无冗余营销按钮） */
+.apple-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--color-bg-glass);
+  backdrop-filter: var(--blur-nav);
+  -webkit-backdrop-filter: var(--blur-nav);
+  border-bottom: 0.5px solid var(--color-border-hairline);
+}
+
+.apple-topbar__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+}
+
+.apple-topbar__title {
+  font-size: var(--text-h3);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-snug);
+}
+
+/* 底部常驻毛玻璃悬浮导航栏（Apple 风格 Bottom Tab Bar） */
+.apple-bottom-nav-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 50;
+  display: flex;
+  justify-content: center;
+  padding-inline: var(--space-4);
+  pointer-events: none;
+}
+
+.apple-bottom-nav {
+  pointer-events: auto;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(68px, 96px));
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: var(--blur-nav);
+  -webkit-backdrop-filter: var(--blur-nav);
+  border: 0.5px solid rgba(0, 0, 0, 0.1);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+}
+
+.apple-bottom-nav__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  padding: 7px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-apple),
+    color var(--duration-fast) var(--ease-apple);
+}
+
+.apple-bottom-nav__item[aria-current="page"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: var(--weight-semibold);
+}
+
+/* Apple Grouped List 卡片 */
+.apple-card {
+  background: var(--color-bg-elevated);
+  border-radius: var(--radius-card);
+  border: 0.5px solid var(--color-border-hairline);
+  box-shadow: var(--shadow-card);
+  padding: var(--space-5);
+}
+
+.apple-list-group {
+  background: var(--color-bg-elevated);
+  border-radius: var(--radius-card);
+  border: 0.5px solid var(--color-border-hairline);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.apple-list-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 14px 18px;
+  background: transparent;
+  border: none;
+  border-bottom: 0.5px solid var(--color-border-hairline);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-apple);
+}
+
+.apple-list-row:last-child {
+  border-bottom: none;
+}
+
+.apple-list-row:hover {
+  background: var(--color-bg-subtle);
+}
+
+.apple-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  padding: 9px 18px;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-apple),
+    transform var(--duration-fast) var(--ease-apple);
+}
+
+.apple-btn:active {
+  transform: scale(0.98);
+}
+
+.apple-btn--primary {
+  background: var(--color-accent);
+  color: var(--color-text-inverse);
+}
+
+.apple-btn--primary:hover {
+  background: var(--color-accent-hover);
+}
+
+.apple-btn--secondary {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+}
+
+.apple-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+}
+
+.apple-tag--pass { background: var(--color-status-pass-bg); color: var(--color-status-pass); }
+.apple-tag--fail { background: var(--color-status-fail-bg); color: var(--color-status-fail); }
+.apple-tag--warn { background: var(--color-status-warn-bg); color: var(--color-status-warn); }
+.apple-tag--neutral { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
+
+.apple-input {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-hairline);
+  background: var(--color-bg-primary);
+  font-size: var(--text-small);
+}
