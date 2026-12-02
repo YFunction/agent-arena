@@ -66,6 +66,8 @@ curl -s -X POST http://127.0.0.1:8765/tools/fetch_orders \
 Android 已有可编译的新版界面初稿，涵盖概览、证据地图、提示、迁移验证与作者质量预览；
 页面结构、视觉规则和接口对应见 [`docs/android-ui-v2.md`](docs/android-ui-v2.md)。
 这些接口尚未接入 Android UI，当前展示的是明确标注的离线样例或待连接状态。
+`web/` 收录 React/Vite Web 界面初稿，可用 `cd web; npm ci; npm run dev` 预览。
+Web 页默认展示离线样例；当前 Python dashboard 与样本期望的数据包不同，在线模式会明确报错，不会显示伪造的在线数据。运行方法与接线边界见 [`web/README.md`](web/README.md)。
 Windows PowerShell 请先 `cd D:\软创\agent-arena`，
 执行 `$env:PYTHONPATH='src'`，再运行
 `.\.venv\Scripts\python.exe -m arena.submission_api --db arena.db --admin-token local-dev-token`。

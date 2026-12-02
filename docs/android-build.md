@@ -98,8 +98,8 @@ sdkmanager（装平台与构建工具） + gradle wrapper（编 APK） + adb（�
 $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 & "$sdk\cmdline-tools\latest\bin\android.exe" "--sdk=$sdk" sdk install 'platforms/android-35' 'build-tools/35.0.1' --no-metrics
 
-# ② android/local.properties（只需一次，不进版本库）：
-#    sdk.dir=C:/Users/<你的用户名>/AppData/Local/Android/Sdk
+# ② android/local.properties（只需一次，不进版本库）
+"sdk.dir=$($sdk.Replace('\', '/'))" | Set-Content -LiteralPath 'android/local.properties' -Encoding ascii
 
 # ③ 编译
 cd android
