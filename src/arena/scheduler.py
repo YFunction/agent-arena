@@ -87,6 +87,17 @@ RATING_FLOOR = 1
 # kind 与 task_id 自洽；`variant` 留待 B-09 真能挑题时再启用。
 AUTO_KINDS = ("replay", "fault_injection")
 
+# `skipped` 是**已定义、未使用**的第三个状态（B-70 盘点，2026-12-02）：
+# DDL 的 CHECK 允许它，但全库没有任何写入者，只有两处 `SET status = 'done'`。
+#
+# 为什么它危险：`sort_queue()` 只保留 `status == "pending"`，所以一旦有人把它写成
+# `skipped`，这条复习项**从此不再出现在任何队列里**，且没有任何代码能把它改回来——
+# 那不是"跳过"，是静默删除。它恰好是参考项目 icpc-workbench 那个 bug 的形状
+# （一次"查不到"被写成 30 天负缓存，64 行被锁死），只是这里连 TTL 都没有。
+#
+# 所以：**在语义定下来之前，不许写**。`tests/test_review_skip_guard.py` 盯着这件事；
+# 要实现它，先回答"跳过是推迟（改 due、状态仍 pending）还是永久排除（需要收回入口）"，
+# 再连同解套路径一起做。
 REVIEW_STATUSES = ("pending", "done", "skipped")
 
 
