@@ -56,7 +56,8 @@ def test_nothing_writes_the_skipped_status_yet():
         "有代码把 review_items 写成 skipped：\n"
         + "\n".join(f"  {name}: {line}" for name, line in hits)
         + "\n`sort_queue()` 只读 pending，写 skipped 等于让这条复习项永久消失。"
-        "\n先定解套语义（推迟 vs 永久排除）并写进 docs/data-model.md §5.5 的表，再放开这条。"
+        "\n先定解套语义并写进 docs/data-model.md §5.8（持久的否定结论）第 1 行，再放开这条。"
+        "\n「跳过一次」已经有出口：store.postpone_review()（due 后移，状态仍 pending）。"
     )
 
 
