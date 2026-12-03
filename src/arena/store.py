@@ -70,7 +70,7 @@ VOCAB_PATH = ROOT / "docs" / "error-patterns-v0.yaml"
 # 以前写着"写完把这段文字发回给我"，却没有任何地方能收：文本只在浏览器里，
 # 关掉就没了。表里存的是**原文**，不存分数：复述不给分（没有第二真相源），
 # 它的用途是给人看，而不是喂掌握度。
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 # 迁移步骤表：按版本号逐级升。写成数据而不是一串 if，是为了加 v4 时只加一行，
 # 以及让"从这个版本升到那个版本要跑哪几步"能被测试逐一覆盖。
@@ -357,8 +357,38 @@ CREATE TABLE IF NOT EXISTS recalls (
 CREATE INDEX IF NOT EXISTS idx_recalls_user ON recalls(user_id, updated_at DESC);
 """
 
+SCHEMA_SQL_V11 = """
+-- 「某人的某个技能什么时候要用」（B-09b ①）。四因子里唯一没有数据的那个，这是它的家。
+--
+-- **为什么不是 `tasks.deadline`**：`tasks` 是全局表（同一道题所有学习者共享一行），
+-- 而截止是**学习者自己的事实**（同一道题，甲 12/20 交、乙 12/25 交）。放全局表就得改成
+-- `(user, task)`，那还要多一层「题 → 技能」的聚合（一道题盖主技能 + 次技能，一个技能下
+-- 又有多道题，双向多对多）——聚合规则本身就是持续出错的机制。
+--
+-- **为什么不是「项目」实体**：第一版语义收窄为「学生自定的目标日」，一次填一个 `due` +
+-- 勾若干技能 ⇒ 同一事务写 N 行。`source_event` 只是留痕标签（如「期中项目」），
+-- **不是外键实体**：等真需要「项目」这个概念（一项目有状态、有成员、有历史）再抽表。
+--
+-- **同一技能多条（两个事件都含它）取最早**：最保守、也唯一可解释。取均值会造出一个
+-- 谁也没说过的日期；取最早最坏只是紧迫感虚高，方向安全（读侧 `MIN(due)`）。
+CREATE TABLE IF NOT EXISTS user_skill_deadlines (
+    user_id      TEXT NOT NULL REFERENCES users(user_id),
+    skill_id     TEXT NOT NULL REFERENCES skills(skill_id),
+    due          TEXT NOT NULL,
+    source_event TEXT,
+    created_at   TEXT NOT NULL,
+    PRIMARY KEY (user_id, skill_id, due)
+);
+
+-- 读侧只有一种问法：「这个人的每个技能最近的那个截止是什么」（MIN(due) GROUP BY skill_id）。
+-- 主键已含 (user_id, skill_id)，这个索引只为把 MIN 的扫描收紧到单用户。
+CREATE INDEX IF NOT EXISTS idx_user_skill_deadlines_due
+    ON user_skill_deadlines(user_id, skill_id, due);
+"""
+
 SCHEMA_SQL = (SCHEMA_SQL_V1 + SCHEMA_SQL_V2 + SCHEMA_SQL_V3 + SCHEMA_SQL_V5
-              + SCHEMA_SQL_V6 + SCHEMA_SQL_V7 + SCHEMA_SQL_V8 + SCHEMA_SQL_V10)
+              + SCHEMA_SQL_V6 + SCHEMA_SQL_V7 + SCHEMA_SQL_V8 + SCHEMA_SQL_V10
+              + SCHEMA_SQL_V11)
 
 
 def _ensure_artifacts_column(conn: sqlite3.Connection) -> None:
@@ -408,6 +438,7 @@ MIGRATION_STEPS: dict[int, tuple[Any, tuple[str, ...]]] = {
     8: (SCHEMA_SQL_V8, ("sessions", "session_calls")),
     9: (_ensure_scoring_version_column, ("submissions.scoring_version",)),
     10: (SCHEMA_SQL_V10, ("recalls",)),
+    11: (SCHEMA_SQL_V11, ("user_skill_deadlines",)),
 }
 
 
@@ -1899,6 +1930,67 @@ def postpone_review(conn: sqlite3.Connection, user_id: str, review_id: str, *,
             (new_due, review_id, user_id),
         )
     return new_due
+
+
+def set_user_skill_deadlines(conn: sqlite3.Connection, user_id: str, *,
+                             due: str, skill_ids, source_event: str | None = None) -> int:
+    """「这个人的这几个技能，某天之前要用」——一次事件写 N 行（B-09b ①）。
+
+    **为什么一个入口就写一批**：人是按事件想问题的（「这周五交作业」），不是按技能
+    （「重试技能 11/30、日志技能 12/3」）。要求逐技能填，结果是没人填、或只填最急的
+    那一条——后者会让其余技能的截止静默缺数据，而排程对缺数据是「同批均值顶」，
+    等于用一个没人说过的日期替他们排程（外评 2026-12-03 把这个链条算清楚过）。
+
+    **`due` 归一成 UTC 秒级再落库**：读侧用 `MIN(due)` 取最早的截止，而 `MIN` 比的是字符串。
+    跨偏移的串（`+08:00` 与 `Z`）字符串序与时间序相反，只有归一之后 `MIN` 才等于「最早」。
+    这与 `_iso_utc` 的注释是同一条理由，也是 `review_id` 派生依赖的同一格式。
+
+    同一 `(user, skill, due)` 重复写是幂等的（主键冲突时只更新标签），返回受影响行数。
+    """
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise StoreError("user_id 必须是非空字符串")
+    if isinstance(skill_ids, str) or skill_ids is None:
+        raise StoreError("skill_ids 必须是技能 id 的序列，不是单个字符串")
+    ids = []
+    for sid in skill_ids:
+        if not isinstance(sid, str) or not sid.strip():
+            raise StoreError(f"skill_ids 里出现了空的技能 id：{sid!r}")
+        if sid.strip() not in ids:
+            ids.append(sid.strip())
+    if not ids:
+        raise StoreError("skill_ids 不能为空——一次截止至少要挂一个技能")
+    instant = _iso_utc(_parse_instant(due))
+    label = source_event.strip() if isinstance(source_event, str) and source_event.strip() else None
+    placeholders = ", ".join("(?, ?, ?, ?, ?)" for _ in ids)
+    params: list[object] = []
+    for sid in ids:
+        params += [user_id, sid, instant, label, _now()]
+    with atomic(conn):
+        cur = conn.execute(
+            "INSERT INTO user_skill_deadlines "
+            "(user_id, skill_id, due, source_event, created_at) VALUES " + placeholders +
+            " ON CONFLICT(user_id, skill_id, due) DO UPDATE SET source_event = excluded.source_event",
+            tuple(params),
+        )
+    return int(cur.rowcount or 0)
+
+
+def user_skill_deadline_map(conn: sqlite3.Connection, user_id: str) -> dict[str, str]:
+    """该用户「每个技能最早的截止」：`{skill_id: due}`，直接喂给排程的 `deadlines`。
+
+    形状刻意与 `advise_from_store(..., deadlines=...)` 一致——那边本来就是
+    `{skill_id: 时刻}`，所以接上这张表**一行接口都不用改**（外评 2026-12-03 的建议，
+    我核过签名确实如此）。
+
+    同一技能有多个事件时取 `MIN(due)`：读侧只回答「最急的那个是哪天」，
+    更细的「哪个事件」属于展示层，等真有界面再查明细，不在这一层丢信息。
+    """
+    rows = conn.execute(
+        "SELECT skill_id, MIN(due) AS due FROM user_skill_deadlines "
+        "WHERE user_id = ? GROUP BY skill_id",
+        (user_id,),
+    ).fetchall()
+    return {str(r["skill_id"]): str(r["due"]) for r in rows}
 
 
 def _parse_instant(value: str) -> datetime:

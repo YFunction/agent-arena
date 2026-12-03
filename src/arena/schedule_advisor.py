@@ -15,17 +15,18 @@
 | 掌握度缺口 `1-P` | `mastery.replay()`（`submissions.diagnosis`） | **有**。排程只需要"现在这一刻的 P"，走重放；v2 已有 `mastery_snapshots` 缓存（B-07c），但本层刻意不读它，避免把缓存当权威 |
 | 遗忘风险 `1-R` | py-fsrs `get_card_retrievability(card, at)` | **有**。卡片在 `user_skill_states`，R 由 (stability, 距上次复习天数) 给出 |
 | 错误热度 | `submissions.detected_patterns` × `error_patterns.mapped_skill_ids` | **有**。窗口内"这次提交有没有该技能相关错误"计数 |
-| 项目截止 | —— | **没有**。`SCHEMA_SQL` 里没有任何截止字段，也没有项目/日程实体 |
+| 项目截止 | `user_skill_deadlines`（v11，`{skill_id: 最早截止}`） | **有表、通常为空**。B-09b ① 落了数据形状；录入口还没有（等前端），所以真实库里基本是 0 行 ⇒ 仍然弃权 |
 
-所以**截止因子在本模块里是"弃权"状态**：它会出现在每条理由里，并明写「没有这项数据」，
+所以**截止因子平时是"弃权"状态**：它会出现在每条理由里，并明写「没有这项数据」，
 但**不参与打分**（权重整批退出）。**不编一个假的截止日期**，也不用"没截止=不紧急"去顶
 ——前者是造假数据，后者是把"未知"当成"已知的不急"（决策 7 的同一个错误方向）。
 
 > 与既有记载的关系：`docs/review-response-v1.md` §1 ⑤-3 采纳了外部评审的「MVP 只做两因子
 > （遗忘风险 + 掌握度）」并把"截止/错误热度"写成规划迭代；但计划书 §五 第 3 条仍写四因子，
-> `docs/BACKLOG.md` B-09 标题也是四因子。**本轮的做法是第三条路**：错误热度既然已有数据源
+> `docs/BACKLOG.md` B-09 标题也是四因子。**当时的做法是第三条路**：错误热度既然已有数据源
 > （`detected_patterns` + `mapped_skill_ids` 都是既有一等公民），就做成真代码，少写一句"规划"；
-> 截止因子做成**留好接口的弃权**，等真有数据再填。口径措辞需要人拍（登记 B-09b）。
+> 截止因子留接口弃权。2026-12-03 这一半补上了（B-09b ①）：表在 `user_skill_deadlines`，
+> 粒度是**每人每技能**，录入形态是「一次事件 + 勾若干技能」。
 
 ## 二、六条设计决定
 
@@ -696,8 +697,13 @@ def advise_from_store(
 ) -> Advice:
     """从库里读齐四个因子的输入，跑一次 `advise()`。**只读库**。
 
-    `deadlines` 目前只能由调用方显式传（库里没有截止字段，见文件头第一节）。
-    不传就是"没有这项数据"，因子弃权——**不会**去编一个。
+    `deadlines` 的三种取值各有含义（B-09b ① 之后）：
+      · `None`（默认）⇒ **从 `user_skill_deadlines` 读**这个人的截止（`MIN(due) GROUP BY skill`）；
+      · `{}` ⇒ 调用方明确表示「这次没有截止数据」，因子弃权——**不会**去编一个；
+      · 非空映射 ⇒ 以调用方为准（演示脚本、测试、将来的「临时试算」都走这条路）。
+
+    `None` 与 `{}` 必须分开：改变之前 `None` 就等于「没有这项数据」，若沿用旧语义，
+    接上数据表之后**默认路径永远读不到库**，是最容易埋进去的那种静默失效。
     """
     instant = mastery.parse_instant(at)
     limit = store.daily_review_cap(conn, user_id) if cap is None else cap
@@ -714,7 +720,8 @@ def advise_from_store(
     r, last = _retrievability(conn, user_id, skills, instant)
     counts = _error_counts(reports, store.pattern_skill_map(conn), at=instant,
                            window_days=window_days)
+    home = store.user_skill_deadline_map(conn, user_id) if deadlines is None else deadlines
 
     return advise(rows, user_id=user_id, at=at, p_by_skill=p, r_by_skill=r,
-                  last_review_by_skill=last, error_counts=counts, deadlines=deadlines,
+                  last_review_by_skill=last, error_counts=counts, deadlines=home,
                   cap=limit, weights=weights)

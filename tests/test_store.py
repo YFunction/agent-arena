@@ -54,7 +54,8 @@ def test_init_db_is_idempotent_and_creates_twelve_tables(tmp_path):
     round-101（B-04h ②）加 `unrecoverable_marks` → 11 张（v6），
     2026-11-24 加 `appeals` → 12 张（v7），2026-11-26 加 `sessions` / `session_calls`
     → 14 张（v8，托管会话：过程记录存服务端），2026-11-27 加 `recalls`
-    → 15 张（v10，费曼复述原文）。
+    → 15 张（v10，费曼复述原文），2026-12-03 加 `user_skill_deadlines`
+    → 16 张（v11，每人每技能的截止；B-09b ①）。
     锁的**不是数字本身**，而是「`init_db()` 会顺带把版本抬到 `SCHEMA_VERSION`」——
     表建了而版本没抬，才是真故障（半迁移）。
     """
@@ -65,9 +66,10 @@ def test_init_db_is_idempotent_and_creates_twelve_tables(tmp_path):
     assert {"users", "skills", "tasks", "error_patterns", "submissions",
             "user_skill_states", "review_items", "mastery_snapshots",
             "arbitration_queue", "reappraisals", "unrecoverable_marks",
-            "appeals", "sessions", "session_calls", "recalls"} <= names
-    assert len({n for n in names if not n.startswith("sqlite_")}) == 15
-    assert store.schema_version(conn) == store.SCHEMA_VERSION == 10
+            "appeals", "sessions", "session_calls", "recalls",
+            "user_skill_deadlines"} <= names
+    assert len({n for n in names if not n.startswith("sqlite_")}) == 16
+    assert store.schema_version(conn) == store.SCHEMA_VERSION == 11
     cols = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
     assert "artifacts" in cols
     assert "scoring_version" in cols, "v9：判分规则版本要能按列查"
@@ -309,8 +311,9 @@ def test_connect_sets_a_busy_timeout_and_wal(tmp_path):
     second.close()
 
 
-def test_v7_database_upgrades_to_v8_and_keeps_old_rows(tmp_path):
-    """老库升级只加表，不动旧数据——v8 加的是会话表，与历史提交无关。"""
+def test_v7_database_upgrades_to_latest_and_keeps_old_rows(tmp_path):
+    """老库升级只加表，不动旧数据——v8 加会话表、v10 加复述表、v11 加截止表，
+    三者都与历史提交无关。"""
     path = tmp_path / "old.db"
     conn = store.connect(path)
     conn.executescript(store.SCHEMA_SQL_V1 + store.SCHEMA_SQL_V2 + store.SCHEMA_SQL_V3
@@ -321,9 +324,9 @@ def test_v7_database_upgrades_to_v8_and_keeps_old_rows(tmp_path):
     conn.commit()
 
     action = store.migrate(conn)
-    assert action["from"] == 7 and action["to"] == 10
+    assert action["from"] == 7 and action["to"] == store.SCHEMA_VERSION
     assert {"sessions", "session_calls", "submissions.scoring_version",
-            "recalls"} <= set(action["added_tables"])
+            "recalls", "user_skill_deadlines"} <= set(action["added_tables"])
     assert conn.execute("SELECT display_name FROM users WHERE user_id='u-old'").fetchone()[0] == "老用户"
     conn.close()
 
