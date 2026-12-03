@@ -37,8 +37,10 @@ import argparse
 import re
 import sys
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Iterable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -63,6 +65,29 @@ KNOWN_GAPS: dict[str, str] = {}
 def _vocab_ids() -> list[str]:
     text = VOCAB.read_text(encoding="utf-8")
     return re.findall(r"^\s+- pattern_id: (\S+)", text, re.M)
+
+
+@dataclass
+class ScanStats:
+    """这一轮扫描的样本量（B-69）。
+
+    `seen` 只说「哪些码被引出来了」，不说这个结论建立在多大的样本上。跳过判据一旦生效
+    （`slow_repeat` 在时限充裕的题上跳过），「19/19 有消费者」仍然绿，但绿的是**缩小后的样本**。
+    三个计数就是那句分母：跑了多少、跳了多少（并给出可读原因）、失败多少。
+
+    恒等式 `planned == ran + len(failed)` 由 `scan()` 末尾自检——不等说明有分支漏记，
+    那比少算更坏（分母看起来正常，其实漏了一批）。跳过的单元不计入 `planned`：
+    它们本来就不该跑，单列在 `skipped`。
+    """
+
+    planned: int = 0
+    ran: int = 0
+    skipped: list[tuple[str, str]] = field(default_factory=list)  # (tag, 原因)
+    failed: list[tuple[str, str]] = field(default_factory=list)   # (tag, "Type: msg")
+
+    @property
+    def total(self) -> int:
+        return self.planned + len(self.skipped)
 
 
 def _run(task: dict, flaw: str, retries: int | None):
@@ -95,18 +120,38 @@ def _slow_form_cannot_time_out(task: dict) -> bool:
     return isinstance(limit, (int, float)) and limit > SLOW_FORM_COST_S + SLOW_FORM_SLACK_S
 
 
-def scan() -> dict[str, list[str]]:
+def _tag(path: Path, flaw: str, budget: int | None) -> str:
+    return f"{path.stem}/{flaw}" + (f"/r{budget}" if budget else "")
+
+
+def scan(paths: Iterable[Path] | None = None) -> tuple[dict[str, list[str]], ScanStats]:
+    """跑一遍题库 × 形态 × 预算，返回（哪个码被谁引出来，样本量）。
+
+    `paths` 只为测试而留：默认扫整个 `tasks/`，测试传单题就不必等 7 分钟。
+    单次运行（含判定）抛出的任何异常都记进 `stats.failed` 并继续——**崩溃与"没触发"
+    必须分开**：以前一抛就把整轮扫描带走，谁也看不出是哪个形态、哪道题出的问题。
+    """
     seen: dict[str, list[str]] = defaultdict(list)
-    for path in sorted(TASKS.glob("*.yaml")):
+    stats = ScanStats()
+    for path in (sorted(paths) if paths is not None else sorted(TASKS.glob("*.yaml"))):
         task = dr.load_task(path)
-        flaws = ra._TEMPLATE_FLAWS[task["variant_template_id"]]
-        for flaw in flaws:
-            if flaw == "slow_repeat" and _slow_form_cannot_time_out(task):
-                continue
+        for flaw in ra._TEMPLATE_FLAWS[task["variant_template_id"]]:
             # 有连续故障的题再用预算 1 跑一遍：`retry_exhausted` 只在这条路上可达
             budgets = {None, 1} if flaw != "no_retry" else {None}
+            if flaw == "slow_repeat" and _slow_form_cannot_time_out(task):
+                limit = (task.get("execution") or {}).get("invoke_timeout_seconds")
+                reason = (f"时限 {limit}s > 睡眠 {SLOW_FORM_COST_S:g}s + 余量 "
+                          f"{SLOW_FORM_SLACK_S:g}s ⇒ 不可能超时")
+                stats.skipped += [(_tag(path, flaw, b), reason) for b in budgets]
+                continue
             for budget in budgets:
-                run = _run(task, flaw, budget)
+                stats.planned += 1
+                tag = _tag(path, flaw, budget)
+                try:
+                    run = _run(task, flaw, budget)
+                except Exception as exc:  # noqa: BLE001 —— 见 docstring：崩溃要留名继续
+                    stats.failed.append((tag, f"{type(exc).__name__}: {exc}"))
+                    continue
                 sub = {"submission_id": "scan", "task_id": task["task_id"],
                        "task_git_hash": "deadbee", "task_version": task["task_version"],
                        "agent_id": ra.AGENT_ID,
@@ -115,23 +160,38 @@ def scan() -> dict[str, list[str]]:
                     tp.assemble_raw(sub, task, trace=run.trace, artifacts=run.artifacts),
                     task=task,
                 )
-                tag = f"{path.stem}/{flaw}" + (f"/r{budget}" if budget else "")
                 for a in dr.build_report(task, built)["assertions"]:
                     for p in (a.get("error_patterns") or []):
                         seen[p].append(tag)
-    return seen
+                stats.ran += 1
+    assert stats.planned == stats.ran + len(stats.failed), (
+        f"样本量统计漏记：planned={stats.planned} ran={stats.ran} failed={len(stats.failed)}"
+    )
+    return seen, stats
 
 
-def main() -> int:
+def _print_sample(stats: ScanStats) -> None:
+    """先印分母，再印分子——覆盖结论建立在多大的样本上，是这句话的前提。"""
+    print(f"样本：{stats.total} 个运行单元（题 × 形态 × 预算）"
+          f" —— 跑了 {stats.ran} / 跳过 {len(stats.skipped)} / 失败 {len(stats.failed)}")
+    for reason, n in Counter(r for _, r in stats.skipped).most_common():
+        print(f"  跳过 ×{n}：{reason}")
+    for tag, why in stats.failed:
+        print(f"  **失败** {tag}：{why}")
+    print()
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="错误模式 × 真题覆盖扫描")
-    ap.add_argument("--gate", action="store_true", help="白名单外还有空转就非 0")
+    ap.add_argument("--gate", action="store_true", help="白名单外还有空转、或有运行失败就非 0")
     ap.add_argument("--verbose", action="store_true", help="每条打印一个出处")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     ids = _vocab_ids()
-    seen = scan()
+    seen, stats = scan()
     gaps = [p for p in ids if p not in seen]
 
+    _print_sample(stats)
     print(f"词表 {len(ids)} 条；有真题消费者 {len(ids) - len(gaps)} 条；空转 {len(gaps)} 条\n")
     print("有消费者的（真题能引出来）：")
     for p in ids:
@@ -147,9 +207,23 @@ def main() -> int:
     unexpected = [p for p in gaps if p not in KNOWN_GAPS]
     if unexpected:
         print(f"\n白名单外的空转 {len(unexpected)} 条：{unexpected}")
-        return 1 if args.gate else 0
-    print("\n空转全在白名单内。")
-    return 0
+    else:
+        print("\n空转全在白名单内。")
+    # 失败也算红：跑不起来的那一格**没有产出任何证据**，把它当"没触发"就是在缩小样本
+    # 之后仍然宣布覆盖。与"白名单外空转"同级，而不是只当提示。
+    if stats.failed:
+        print(f"\n有 {len(stats.failed)} 个运行单元失败——它们没有产出证据，不能算「没触发」。")
+    return _exit_code(unexpected, stats.failed, gate=args.gate)
+
+
+def _exit_code(unexpected: list[str], failed: list[tuple[str, str]], *, gate: bool) -> int:
+    """两个红因：白名单外空转、有运行失败。
+
+    失败算红而不是只当提示：跑不起来的那一格**没有产出任何证据**，把它当「没触发」
+    就是在缩小样本之后仍然宣布覆盖。与「白名单外空转」同级。
+    """
+    bad = bool(unexpected) or bool(failed)
+    return 1 if (bad and gate) else 0
 
 
 if __name__ == "__main__":

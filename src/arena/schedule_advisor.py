@@ -15,17 +15,18 @@
 | 掌握度缺口 `1-P` | `mastery.replay()`（`submissions.diagnosis`） | **有**。排程只需要"现在这一刻的 P"，走重放；v2 已有 `mastery_snapshots` 缓存（B-07c），但本层刻意不读它，避免把缓存当权威 |
 | 遗忘风险 `1-R` | py-fsrs `get_card_retrievability(card, at)` | **有**。卡片在 `user_skill_states`，R 由 (stability, 距上次复习天数) 给出 |
 | 错误热度 | `submissions.detected_patterns` × `error_patterns.mapped_skill_ids` | **有**。窗口内"这次提交有没有该技能相关错误"计数 |
-| 项目截止 | —— | **没有**。`SCHEMA_SQL` 里没有任何截止字段，也没有项目/日程实体 |
+| 项目截止 | `user_skill_deadlines`（本仓库 v13，`{skill_id: 最早截止}`） | **有表、通常为空**。B-09b ① 落了数据形状；录入口还没有（等前端），所以真实库里基本是 0 行 ⇒ 仍然弃权 |
 
-所以**截止因子在本模块里是"弃权"状态**：它会出现在每条理由里，并明写「没有这项数据」，
+所以**截止因子平时是"弃权"状态**：它会出现在每条理由里，并明写「没有这项数据」，
 但**不参与打分**（权重整批退出）。**不编一个假的截止日期**，也不用"没截止=不紧急"去顶
 ——前者是造假数据，后者是把"未知"当成"已知的不急"（决策 7 的同一个错误方向）。
 
 > 与既有记载的关系：`docs/review-response-v1.md` §1 ⑤-3 采纳了外部评审的「MVP 只做两因子
 > （遗忘风险 + 掌握度）」并把"截止/错误热度"写成规划迭代；但计划书 §五 第 3 条仍写四因子，
-> `docs/BACKLOG.md` B-09 标题也是四因子。**本轮的做法是第三条路**：错误热度既然已有数据源
+> `docs/BACKLOG.md` B-09 标题也是四因子。**当时的做法是第三条路**：错误热度既然已有数据源
 > （`detected_patterns` + `mapped_skill_ids` 都是既有一等公民），就做成真代码，少写一句"规划"；
-> 截止因子做成**留好接口的弃权**，等真有数据再填。口径措辞需要人拍（登记 B-09b）。
+> 截止因子留接口弃权。2026-12-03 这一半补上了（B-09b ①）：表在 `user_skill_deadlines`，
+> 粒度是**每人每技能**，录入形态是「一次事件 + 勾若干技能」。
 
 ## 二、六条设计决定
 
@@ -51,9 +52,17 @@
    **一处必须知道的推论**：个别项缺数据被均值顶之后，它**不会**排到最后，而是落在"平均紧急度"上。
    真正的"没有分数、只能按到期先后"只在**整批都没数据**时出现（那时所有项一起按 due 排）。
    这个取舍是对的：把"没数据"一律踢到最后，等于用"我们不知道"去惩罚一条可能最该做的项。
+   **B-75 补一条可见性**：被顶的项，摘要**第一句**就说破（不只是因子明细里的小尾巴），
+   并把"本批 N 条里 M 条没填"一起说出来。理由：截止的缺失成因是**用户没填**（行为），
+   不是观测未到（数据延迟）。对"没填"做均值顶，等于"不填也能排到合理位置"；
+   提示是让"没填"有可见成本，但**不给排序惩罚**（那会变成用未知去罚人）。
 
 4. **0.02 的平手格，是为了不装精确。** 综合分差 0.003 就说"A 比 B 急"是假精度。
-   先按 `round(score / 0.02)` 落格，同格视作平手，再按 `due` 升序、最后 `review_id` 兜底。
+   先按 `round(score / 0.02)` 落格，同格视作平手，再按**证据覆盖度 `confidence` 降序**、
+   然后 `due` 升序、最后 `review_id` 兜底。
+   **为什么 confidence 在 due 之前（B-75）**：同一格里"算出来的分"与"靠均值顶出来的分"
+   本来不该平手，只是 0.02 的格子把它们算作了平手；此时用 due 决出，等于让"哪天到期"
+   替"证据够不够"做主，方向是反的。它不动分数、不改可复算性，只在平手时换一个更保守的裁决。
    格子（而不是两两比较）是因为后者不满足传递性，排序会随输入顺序变。
    0.02 = 综合分满量程的 1/50，同样是拍的。
 
@@ -421,6 +430,10 @@ def advise(
         known = [raw[i][name][0] for i in range(len(rows)) if raw[i][name][0] is not None]
         means[name] = sum(known) / len(known) if known else None
 
+    # B-75：截止的缺失成因是**用户没填**（行为），不是观测未到（数据延迟）。
+    # 只给"部分人有"的那一批算缺口；整批都没有时因子整体弃权，谈不上"漏填几条"。
+    missing_deadline = sum(1 for i in range(len(rows)) if raw[i]["deadline"][0] is None)
+
     judged: list[tuple[tuple, Judgment]] = []
     for i, row in enumerate(rows):
         skill = str(row["skill_id"])
@@ -434,10 +447,24 @@ def advise(
                 detail = f"{detail}；按同批平均 {value:.2f} 顶"
             factors.append(Factor(name=name, weight=w[name], value=value, detail=detail, imputed=imputed))
         score, confidence = _score(factors)
+
+        # B-75：被均值顶的截止必须**第一句**就说破——以前它只是因子明细里的一个小尾巴
+        # （"·按同批平均 0.93 顶"），而它值 8/15 的权重、能决定名次。顺带把缺口说成一句话：
+        # 缺数据的原因是"没填"，不是"观测不到"，所以这里说的是"建议补填"，不是"稍后再看"。
+        summary = _summarise(factors)
+        if factors[0].imputed:
+            summary = (f"这条的截止是按同批平均顶的（本批 {len(rows)} 条里 "
+                       f"{missing_deadline} 条没填截止）；" + summary)
+
         due_at = mastery.parse_instant(str(row["due"]))
-        # 有分的排前面；同分格按 due 升序，再按 review_id（重跑稳定）
+        # 有分的排前面；同分格内先看**证据覆盖度**（confidence 高＝实测权重多），
+        # 再按 due 升序、最后 review_id（重跑稳定）。
+        # 为什么把 confidence 放在 due 之前：同一格里"算出来的分"与"顶出来的分"本来不该平手，
+        # 只是 0.02 的格子把它们算作了平手。用 due 决出等于让"哪天到期"替"证据够不够"做主，
+        # 方向是反的。它不影响分数、不影响可复算性，只在平手时换一个更保守的裁决。
         key = (0 if score is not None else 1,
                -_bucket(score) if score is not None else 0,
+               -confidence,
                due_at, str(row["review_id"]))
         judged.append((key, Judgment(
             review_id=str(row["review_id"]),
@@ -448,7 +475,7 @@ def advise(
             score=score,
             factors=tuple(factors),
             confidence=confidence,
-            summary=_summarise(factors),
+            summary=summary,
             task_id=row.get("task_id"),
         )))
 
@@ -696,8 +723,13 @@ def advise_from_store(
 ) -> Advice:
     """从库里读齐四个因子的输入，跑一次 `advise()`。**只读库**。
 
-    `deadlines` 目前只能由调用方显式传（库里没有截止字段，见文件头第一节）。
-    不传就是"没有这项数据"，因子弃权——**不会**去编一个。
+    `deadlines` 的三种取值各有含义（B-09b ① 之后）：
+      · `None`（默认）⇒ **从 `user_skill_deadlines` 读**这个人的截止（`MIN(due) GROUP BY skill`）；
+      · `{}` ⇒ 调用方明确表示「这次没有截止数据」，因子弃权——**不会**去编一个；
+      · 非空映射 ⇒ 以调用方为准（演示脚本、测试、将来的「临时试算」都走这条路）。
+
+    `None` 与 `{}` 必须分开：改变之前 `None` 就等于「没有这项数据」，若沿用旧语义，
+    接上数据表之后**默认路径永远读不到库**，是最容易埋进去的那种静默失效。
     """
     instant = mastery.parse_instant(at)
     limit = store.daily_review_cap(conn, user_id) if cap is None else cap
@@ -714,7 +746,8 @@ def advise_from_store(
     r, last = _retrievability(conn, user_id, skills, instant)
     counts = _error_counts(reports, store.pattern_skill_map(conn), at=instant,
                            window_days=window_days)
+    home = store.user_skill_deadline_map(conn, user_id) if deadlines is None else deadlines
 
     return advise(rows, user_id=user_id, at=at, p_by_skill=p, r_by_skill=r,
-                  last_review_by_skill=last, error_counts=counts, deadlines=deadlines,
+                  last_review_by_skill=last, error_counts=counts, deadlines=home,
                   cap=limit, weights=weights)

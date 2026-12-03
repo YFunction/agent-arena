@@ -235,6 +235,35 @@ def _parse_pytest_summary(stdout: str) -> tuple[str, int]:
     return summary, total
 
 
+# B-76：串行跑 2777 个用例实测 46:18（2026-12-03），换下面这条后三轮实测
+# 11:21 / 12:05 / 17:33。用 `loadfile` 分发：同一个测试文件落在同一个 worker，
+# 夹具（临时库、端口、子进程）不跨进程竞争。
+# **不用 `-n auto`**：证据要可复现，worker 数不能随机器核数变。
+PARALLEL_WORKERS = 4
+
+
+def _xdist_available() -> bool:
+    """装了 xdist 才并行。缺一个可选依赖不该让生成器报错——退回串行，并如实记录口径。"""
+    try:
+        import xdist  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _pytest_cmd() -> tuple[list[str], str]:
+    """(命令, 口径标签)。生成与 `--check --full` **必须**用同一条命令。
+
+    两处各写一遍的后果不是"偶尔不一致"，而是 `--full` 拿并行的结果去比串行的记录，
+    自己造出一个假 STALE——那种红最难查，因为两边各自的逻辑都对。
+    """
+    cmd = [sys.executable, "-m", "pytest", "tests/", "-q"]
+    if not _xdist_available():
+        return cmd, "串行"
+    label = f"-n {PARALLEL_WORKERS} --dist loadfile"
+    return cmd + label.split(), label
+
+
 def _pytest_result(fast: bool, anchor: str, count: int | None = None) -> str:
     """Q9：现场跑一遍测试，如实记录通过率；失败也照实写，不强行全绿。
 
@@ -252,6 +281,11 @@ def _pytest_result(fast: bool, anchor: str, count: int | None = None) -> str:
     实测（2026-11-17）：把包里计数改成 1293（实际 1294），跑一次生成器，实测行得到
     `1 failed, 1293 passed / 1294 total`，失败的正是那条计数断言。所以修法不是放宽
     断言，而是给它正确的参照物——生成期间比"准备写入的数"（见 `recorded_count_error`）。
+
+    并行口径会多 1 条 skipped（`test_count_agrees_with_this_session` 在 xdist 下
+    每个 worker 各收集一遍，与会话级总数语义不同）。这一条**必须写在包里**：
+    否则外部评审看到 68 → 69 会当成数据打架。串行与并行的逐用例 outcome 已做
+    三轮全等比对（B-76），差异只有这一条。
     """
     if fast:
         return FAST_TEST_LINE
@@ -263,16 +297,28 @@ def _pytest_result(fast: bool, anchor: str, count: int | None = None) -> str:
             "测试里请用 build(fast=True) / write_packet(..., fast=True)，"
             "或显式传 test_result 重放已记录的那一行。"
         )
+    cmd, mode = _pytest_cmd()
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/", "-q"],
+        cmd,
         cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
         env=None if count is None else {**os.environ, COUNT_ENV: str(count)},
     )
     summary, total = _parse_pytest_summary(proc.stdout)
+    note = ""
+    if mode != "串行":
+        # 必须是**同一条行**的一部分：`TEST_RESULT_RE` 只抽「- 单元测试实测：…」那一整行，
+        # 另起一行会让 `--check` 重算时丢掉它，自己造出一个假 STALE。
+        note = (
+            f"；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` "
+            "在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**"
+            "（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）"
+        )
     return (
         f"- 单元测试实测：当前工作区本地实测 **{summary} / {total} total**"
-        f"（`pytest tests/ -q`；本地 HEAD `{_git_sha()}`，生成锚点 `{anchor}`；"
+        f"（`pytest tests/ -q{f' {mode}' if mode != '串行' else ''}`；"
+        f"本地 HEAD `{_git_sha()}`，生成锚点 `{anchor}`；"
         f"测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）"
+        f"{note}"
     )
 
 
@@ -390,7 +436,9 @@ def _env() -> str:
         + "\n```\n\n"
         "复现三条命令（Windows + Git Bash，Python 3.11+）：\n\n"
         "```bash\n"
-        "# 1. 全部单测\n"
+        "# 1. 全部单测（与上面「单元测试实测」同口径：并行 4 个 worker）\n"
+        "python -m pytest tests/ -q -n 4 --dist loadfile\n\n"
+        "# 1b. 想跑串行（归档用，约 4 倍时长；结果应逐用例一致）\n"
         "python -m pytest tests/ -q\n\n"
         "# 2. 五份假提交的评分（本文件 4.1 节的来源）\n"
         "python src/arena/diagnosis_report.py --fixture all\n\n"
@@ -513,7 +561,7 @@ def _verify_recorded_run(recorded_line: str) -> int:
     等于拿记录证明记录。真正的盲格是「生成时全绿、之后代码变红而包没重生成」——
     那份包对外声称全绿，实际是红的。只有重跑看得见。
 
-    代价：一次全量 `pytest`（本仓库约 2 分钟）。所以默认不跑，由人显式加 `--full`。
+    代价：一次全量 `pytest`（并行口径 12 分钟左右，串行约 46 分钟）。所以默认不跑，由人显式加 `--full`。
     """
     if os.environ.get("PYTEST_CURRENT_TEST"):
         print("FAIL: 在 pytest 进程内不能重跑测试（会递归）。请在命令行执行 --check --full")
@@ -526,8 +574,9 @@ def _verify_recorded_run(recorded_line: str) -> int:
     rec_failed_n = int(rec_failed.group(1)) if rec_failed else 0
     rec_total_n = int(rec_total.group(1))
 
+    cmd, _mode = _pytest_cmd()  # 与生成同一条命令，否则会自己造出假 STALE
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/", "-q"],
+        cmd,
         cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     summary, now_total = _parse_pytest_summary(proc.stdout)

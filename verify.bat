@@ -3,7 +3,10 @@ rem verify.bat - one-click verification for agent-arena
 rem Usage: double-click, or run from cmd.
 rem   verify.bat            interactive: pause at the end so the window stays open
 rem   verify.bat /nopause   unattended/CI: no key prompt; exit code 0 only if all checks pass
-rem   verify.bat /fast     parallel test run (pytest -n 4 --dist loadfile, ~3.5 min vs ~16 min)
+rem   verify.bat /fast     parallel test run (pytest -n 4 --dist loadfile)
+rem                        measured 2026-12-03 on 2777 cases: parallel 11-18 min, serial 46 min.
+rem                        (This line used to claim "~3.5 min vs ~16 min" - that was written when
+rem                         the suite was much smaller; the number rotted, the rule did not.)
 rem   [1] pytest tests\        - product code behavior matches claims
 rem   [2] pytest spike\        - upstream A2E defect sentinel (skips if A2E source absent)
 rem   [3] DTO + full pipeline - 5 fixtures, schema, all 5 assertions recomputed from raw
