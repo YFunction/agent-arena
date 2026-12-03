@@ -172,15 +172,15 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 verify.bat /nopause          # 期待末行 RESULT: ALL GREEN，退出码 RC=0（它不打印 VERIFY_EXIT 这种东西）
 verify.bat /nopause /fast    # 同上，测试段并行跑（约 4 分钟，日常用这个）
 
-# 全量测试：时长随机器差异极大（2026-12-03 本机实测：串行 2777 用例 1:25:10；
-# 同机 -n 4 是分钟级）。而且单次数不可信——那一跑里有 39 分钟是一条 setup 的环境停顿
-# （单独复跑同一条只要 3 秒）。所以文档不写死数字，只定规则：
+# 全量测试：时长随机器差异极大（2026-12-03 本机实测：串行 2777 用例 46:18；
+# 同一套 `-n 4 --dist loadfile` 三轮 11:21 / 12:05 / 17:33）。单次数字不可信——
+# 此前有一跑里 39 分钟是一条 setup 的环境停顿（单独复跑同一条只要 3 秒）。所以只定规则：
 #   · 迭代：只跑受影响文件（pytest tests/test_x.py -q），不跑全量；
-#   · 全量：交给评审包那一次（review_packet.py 内部会现场跑，产出实测行）——别自己先跑一遍再让它跑；
+#   · 全量：交给评审包那一次（review_packet.py 内部会现场跑，B-76 起默认并行，产出实测行）；
 #   · 归档：才额外跑一次串行全量出 junit（并行与串行结果一致靠这一跑持续证伪，见 B-36）。
-PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile   # 迭代用（分钟级）
-PYTHONPATH=src python -m pytest tests -q                        # 交付证据 / 归档（串行，最慢）
+PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile   # 迭代用（10 分钟量级）
 PYTHONPATH=src python -m pytest tests/test_x.py -q              # 单文件（改一处只用这个）
+PYTHONPATH=src python -m pytest tests -q                        # 归档证据（串行，40 分钟量级）
 
 # 为什么保留两条：并行快，但"串行与并行结果一致"这件事只能靠串行那一跑持续证伪。
 # 交付/归档的 junit 用串行那次；两者已做过逐用例 outcome 比对（BACKLOG B-36）。
