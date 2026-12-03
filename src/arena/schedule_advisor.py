@@ -52,9 +52,17 @@
    **一处必须知道的推论**：个别项缺数据被均值顶之后，它**不会**排到最后，而是落在"平均紧急度"上。
    真正的"没有分数、只能按到期先后"只在**整批都没数据**时出现（那时所有项一起按 due 排）。
    这个取舍是对的：把"没数据"一律踢到最后，等于用"我们不知道"去惩罚一条可能最该做的项。
+   **B-75 补一条可见性**：被顶的项，摘要**第一句**就说破（不只是因子明细里的小尾巴），
+   并把"本批 N 条里 M 条没填"一起说出来。理由：截止的缺失成因是**用户没填**（行为），
+   不是观测未到（数据延迟）。对"没填"做均值顶，等于"不填也能排到合理位置"；
+   提示是让"没填"有可见成本，但**不给排序惩罚**（那会变成用未知去罚人）。
 
 4. **0.02 的平手格，是为了不装精确。** 综合分差 0.003 就说"A 比 B 急"是假精度。
-   先按 `round(score / 0.02)` 落格，同格视作平手，再按 `due` 升序、最后 `review_id` 兜底。
+   先按 `round(score / 0.02)` 落格，同格视作平手，再按**证据覆盖度 `confidence` 降序**、
+   然后 `due` 升序、最后 `review_id` 兜底。
+   **为什么 confidence 在 due 之前（B-75）**：同一格里"算出来的分"与"靠均值顶出来的分"
+   本来不该平手，只是 0.02 的格子把它们算作了平手；此时用 due 决出，等于让"哪天到期"
+   替"证据够不够"做主，方向是反的。它不动分数、不改可复算性，只在平手时换一个更保守的裁决。
    格子（而不是两两比较）是因为后者不满足传递性，排序会随输入顺序变。
    0.02 = 综合分满量程的 1/50，同样是拍的。
 
@@ -422,6 +430,10 @@ def advise(
         known = [raw[i][name][0] for i in range(len(rows)) if raw[i][name][0] is not None]
         means[name] = sum(known) / len(known) if known else None
 
+    # B-75：截止的缺失成因是**用户没填**（行为），不是观测未到（数据延迟）。
+    # 只给"部分人有"的那一批算缺口；整批都没有时因子整体弃权，谈不上"漏填几条"。
+    missing_deadline = sum(1 for i in range(len(rows)) if raw[i]["deadline"][0] is None)
+
     judged: list[tuple[tuple, Judgment]] = []
     for i, row in enumerate(rows):
         skill = str(row["skill_id"])
@@ -435,10 +447,24 @@ def advise(
                 detail = f"{detail}；按同批平均 {value:.2f} 顶"
             factors.append(Factor(name=name, weight=w[name], value=value, detail=detail, imputed=imputed))
         score, confidence = _score(factors)
+
+        # B-75：被均值顶的截止必须**第一句**就说破——以前它只是因子明细里的一个小尾巴
+        # （"·按同批平均 0.93 顶"），而它值 8/15 的权重、能决定名次。顺带把缺口说成一句话：
+        # 缺数据的原因是"没填"，不是"观测不到"，所以这里说的是"建议补填"，不是"稍后再看"。
+        summary = _summarise(factors)
+        if factors[0].imputed:
+            summary = (f"这条的截止是按同批平均顶的（本批 {len(rows)} 条里 "
+                       f"{missing_deadline} 条没填截止）；" + summary)
+
         due_at = mastery.parse_instant(str(row["due"]))
-        # 有分的排前面；同分格按 due 升序，再按 review_id（重跑稳定）
+        # 有分的排前面；同分格内先看**证据覆盖度**（confidence 高＝实测权重多），
+        # 再按 due 升序、最后 review_id（重跑稳定）。
+        # 为什么把 confidence 放在 due 之前：同一格里"算出来的分"与"顶出来的分"本来不该平手，
+        # 只是 0.02 的格子把它们算作了平手。用 due 决出等于让"哪天到期"替"证据够不够"做主，
+        # 方向是反的。它不影响分数、不影响可复算性，只在平手时换一个更保守的裁决。
         key = (0 if score is not None else 1,
                -_bucket(score) if score is not None else 0,
+               -confidence,
                due_at, str(row["review_id"]))
         judged.append((key, Judgment(
             review_id=str(row["review_id"]),
@@ -449,7 +475,7 @@ def advise(
             score=score,
             factors=tuple(factors),
             confidence=confidence,
-            summary=_summarise(factors),
+            summary=summary,
             task_id=row.get("task_id"),
         )))
 
