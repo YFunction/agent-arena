@@ -50,16 +50,15 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div style={{ paddingBottom: 104 }}>
+    <div className="app-shell">
       <Nav
         current={route}
         onNavigate={setRoute}
-        taskLabel={bundle.feynman.task_title}
         isLive={bundle.isLive}
         onOpenSessionModal={() => setModalOpen(true)}
       />
 
-      <main className="container" style={{ paddingTop: 'var(--space-6)' }}>
+      <main className="container app-main">
         {syncError && (
           <div style={{ maxWidth: 860, marginInline: 'auto', marginBottom: 16 }}>
             <Tag tone="warn">在线会话同步失败（{syncError}），当前展示离线样例</Tag>
@@ -68,65 +67,35 @@ export const App: React.FC = () => {
 
         {route === 'home' && (
           <div style={{ display: 'grid', gap: 'var(--space-5)', maxWidth: 860, marginInline: 'auto' }}>
-            <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
-              <div>
-                <p style={{ fontSize: 'var(--text-small)', color: 'var(--color-text-secondary)' }}>自适应诊断与训练闭环</p>
-                <h1 style={{ fontSize: 'var(--text-h1)', marginTop: 4 }}>今日概览</h1>
-              </div>
+            <header className="page-heading">
+              <h1 style={{ fontSize: 'var(--text-h1)' }}>今日概览</h1>
               <Button onClick={() => setRoute('training')}>继续下一题</Button>
             </header>
 
-            <Card>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-                <div>
-                  <span style={{ fontSize: 'var(--text-small)', color: 'var(--color-text-secondary)' }}>最近一次提交</span>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 4 }}>
-                    <strong style={{ fontSize: 32, letterSpacing: '-0.03em' }}>{bundle.report.score.weighted_sum}</strong>
-                    <span style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--text-small)' }}>
-                      / {bundle.report.score.total_weight} 分 · 耗时 {(bundle.report.submission.invoke.duration_ms / 1000).toFixed(2)}s
-                    </span>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <Tag tone="pass">通过 {bundle.report.score.by_state.pass}</Tag>
-                  <Tag tone="fail">失败 {bundle.report.score.by_state.fail}</Tag>
-                </div>
+            <Card className="overview-score">
+              <span className="overview-score__label">最近得分</span>
+              <div className="overview-score__value">
+                <strong>{bundle.report.score.weighted_sum}</strong>
+                <span>/ {bundle.report.score.total_weight}</span>
               </div>
             </Card>
 
             <div>
-              <h2 style={{ fontSize: 'var(--text-small)', color: 'var(--color-text-secondary)', marginBottom: 8, paddingInline: 6 }}>
-                待处理事项
-              </h2>
+              <h2 className="section-label">待处理事项</h2>
               <div className="apple-list-group">
                 <button type="button" className="apple-list-row" onClick={() => setRoute('report')}>
-                  <div>
-                    <div style={{ fontWeight: 600 }}>退款订单金额需从净营收中扣除</div>
-                    <div style={{ fontSize: 'var(--text-small)', color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                      归因：净营收偏差 1,200.00 · 权重 -16
-                    </div>
-                  </div>
-                  <Tag tone="fail">查看 Diff ›</Tag>
+                  <span className="apple-list-row__title">{bundle.report.assertions.find((item) => item.state === 'fail')?.title ?? '查看诊断报告'}</span>
+                  <span className="apple-list-row__chevron" aria-hidden="true">›</span>
                 </button>
 
                 <button type="button" className="apple-list-row" onClick={() => setRoute('training')}>
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{bundle.training.next.title}</div>
-                    <div style={{ fontSize: 'var(--text-small)', color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                      Level {bundle.training.level}/{bundle.training.levels_total} · {bundle.training.criterion}
-                    </div>
-                  </div>
-                  <Tag tone="neutral">去练习 ›</Tag>
+                  <span className="apple-list-row__title">{bundle.training.next.title}</span>
+                  <span className="apple-list-row__chevron" aria-hidden="true">›</span>
                 </button>
 
                 <button type="button" className="apple-list-row" onClick={() => setRoute('reminder')}>
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{bundle.reminder.headline}</div>
-                    <div style={{ fontSize: 'var(--text-small)', color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                      {bundle.reminder.today.map((t) => t.task_title).join(' · ')}
-                    </div>
-                  </div>
-                  <Tag tone="warn">到期 {bundle.reminder.due_total} ›</Tag>
+                  <span className="apple-list-row__title">{bundle.reminder.headline}</span>
+                  <span className="apple-list-row__chevron" aria-hidden="true">›</span>
                 </button>
               </div>
             </div>
@@ -135,34 +104,39 @@ export const App: React.FC = () => {
 
         {route === 'report' && (
           <div style={{ display: 'grid', gap: 'var(--space-5)', maxWidth: 860, marginInline: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12 }}>
-              <div>
-                <Tag tone="pass">加权得分 {bundle.report.score.weighted_sum} / {bundle.report.score.total_weight}</Tag>
-                <h1 style={{ fontSize: 'var(--text-h1)', marginTop: 10 }}>诊断报告</h1>
+            <div className="page-heading">
+              <div className="report-title">
+                <h1 style={{ fontSize: 'var(--text-h1)' }}>诊断报告</h1>
+                <span>{bundle.report.score.weighted_sum} / {bundle.report.score.total_weight}</span>
               </div>
-              <div style={{ display: 'flex', gap: 10 }}>
+              <div className="report-actions">
                 <Button variant="secondary" onClick={() => setRoute('evidence')}>调用轨迹</Button>
                 <Button onClick={() => setRoute('feynman')}>费曼复盘</Button>
               </div>
             </div>
 
             <div style={{ display: 'grid', gap: 12 }}>
-              {bundle.report.assertions.map((item) => (
-                <Card key={item.id}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                    <h3 style={{ fontSize: 'var(--text-h3)' }}>{item.title}</h3>
-                    <Tag tone={item.state === 'pass' ? 'pass' : 'fail'}>
-                      {item.state.toUpperCase()} · {item.weight}
-                    </Tag>
-                  </div>
-                  {item.pattern_notes.map((note) => (
-                    <p key={note.pattern_id} style={{ fontSize: 'var(--text-small)', marginTop: 8 }}>
-                      {note.text}（{note.hint}）
-                    </p>
-                  ))}
-                  <DiffViewer diffs={item.evidence.extra?.diffs} />
+              {bundle.report.assertions.map((item) => {
+                const summary = (
+                  <>
+                    <h3>{item.title}</h3>
+                    <Tag tone={item.state === 'pass' ? 'pass' : 'fail'}>{item.state === 'pass' ? '通过' : '需改进'}</Tag>
+                  </>
+                );
+                return <Card key={item.id} className="report-card">
+                  {item.state === 'pass' ? (
+                    <div className="report-card__summary">{summary}</div>
+                  ) : (
+                    <details>
+                      <summary className="report-card__summary">{summary}<span className="report-card__chevron" aria-hidden="true">⌄</span></summary>
+                      <div className="report-card__body">
+                        {item.pattern_notes.map((note) => <p key={note.pattern_id}>{note.text}</p>)}
+                        <DiffViewer diffs={item.evidence.extra?.diffs} />
+                      </div>
+                    </details>
+                  )}
                 </Card>
-              ))}
+              })}
             </div>
           </div>
         )}
@@ -172,19 +146,16 @@ export const App: React.FC = () => {
             <h1 style={{ fontSize: 'var(--text-h1)' }}>练习工具箱</h1>
             <div className="apple-list-group">
               {[
-                { id: 'training', title: '下一题训练', desc: bundle.training.next.title },
-                { id: 'feynman', title: '费曼复盘', desc: '用自述检验概念盲区' },
-                { id: 'evidence', title: '证据与轨迹', desc: '断言 Diff 与工具调用链' },
-                { id: 'hints', title: '三阶渐进提示', desc: '按需逐层解锁排查线索' },
-                { id: 'transfer', title: '迁移变体验证', desc: '未见过变体的泛化检验' },
-                { id: 'quality', title: '出题质量预览', desc: '管理员静态检查与判据覆盖' },
+                { id: 'training', title: '下一题训练' },
+                { id: 'feynman', title: '费曼复盘' },
+                { id: 'evidence', title: '证据与轨迹' },
+                { id: 'hints', title: '渐进提示' },
+                { id: 'transfer', title: '迁移验证' },
+                { id: 'quality', title: '出题质量' },
               ].map((entry) => (
                 <button key={entry.id} type="button" className="apple-list-row" onClick={() => setRoute(entry.id as ScreenRoute)}>
-                  <div>
-                    <div style={{ fontWeight: 600 }}>{entry.title}</div>
-                    <div style={{ fontSize: 'var(--text-small)', color: 'var(--color-text-secondary)', marginTop: 2 }}>{entry.desc}</div>
-                  </div>
-                  <span style={{ color: 'var(--color-text-tertiary)' }}>›</span>
+                  <span className="apple-list-row__title">{entry.title}</span>
+                  <span className="apple-list-row__chevron" aria-hidden="true">›</span>
                 </button>
               ))}
             </div>
@@ -200,7 +171,7 @@ export const App: React.FC = () => {
 
         {route === 'feynman' && (
           <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 760, marginInline: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="page-heading">
               <h1 style={{ fontSize: 'var(--text-h1)' }}>费曼复盘 · {bundle.feynman.task_title}</h1>
               <Button variant="secondary" onClick={() => setRoute('report')}>返回报告</Button>
             </div>

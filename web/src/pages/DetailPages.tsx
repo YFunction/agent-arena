@@ -7,7 +7,7 @@ import type { ScreenRoute } from '../types/arena';
 
 export const EvidencePage: React.FC<{ bundle: ArenaBundle; onBack: () => void }> = ({ bundle, onBack }) => (
   <div style={{ display: 'grid', gap: 'var(--space-5)', maxWidth: 860, marginInline: 'auto' }}>
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+    <div className="page-heading">
       <h1 style={{ fontSize: 'var(--text-h1)' }}>证据与调用轨迹</h1>
       <Button variant="secondary" onClick={onBack}>返回报告</Button>
     </div>
@@ -21,11 +21,7 @@ export const EvidencePage: React.FC<{ bundle: ArenaBundle; onBack: () => void }>
               <div style={{ fontWeight: 600, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-small)' }}>
                 #{step.call_index} {step.name}
               </div>
-              {step.params && (
-                <div style={{ fontSize: 'var(--text-micro)', color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                  {JSON.stringify(step.params)}
-                </div>
-              )}
+              {step.params && <details className="trace-params"><summary>查看参数</summary><pre>{JSON.stringify(step.params, null, 2)}</pre></details>}
             </div>
             <Tag tone={step.status === 'ok' ? 'pass' : 'warn'}>{step.status}</Tag>
           </div>
@@ -70,7 +66,7 @@ export const HintsPage: React.FC<{
 
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 760, marginInline: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="page-heading">
         <h1 style={{ fontSize: 'var(--text-h1)' }}>三阶渐进提示</h1>
         <Button variant="secondary" onClick={onBack}>返回工具箱</Button>
       </div>
@@ -109,7 +105,7 @@ export const QualityPage: React.FC<{
 
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 760, marginInline: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="page-heading">
         <h1 style={{ fontSize: 'var(--text-h1)' }}>出题质量预览（管理员）</h1>
         <Button variant="secondary" onClick={onBack}>返回</Button>
       </div>
@@ -152,8 +148,7 @@ export const SimpleFlowPage: React.FC<{
   onBack: () => void;
 }> = ({ route, bundle, onBack }) => (
   <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 820, marginInline: 'auto' }}>
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-      <Tag tone="neutral">{route.toUpperCase()}</Tag>
+    <div className="page-heading" style={{ justifyContent: 'flex-end' }}>
       <Button variant="secondary" onClick={onBack}>返回概览</Button>
     </div>
     <Card>

@@ -22,6 +22,9 @@ body {
   background-color: var(--color-bg-secondary);
 }
 
+.app-shell { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+.app-main { padding-top: var(--space-6); }
+
 h1, h2, h3, h4, p, ul, ol {
   margin: 0;
 }
@@ -73,4 +76,8 @@ button, input, textarea, select {
   .container {
     padding-inline: var(--space-6);
   }
+}
+
+@media (max-width: 600px) {
+  .app-main { padding-top: 24px; }
 }

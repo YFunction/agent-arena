@@ -7,6 +7,7 @@ export const DiffViewer: React.FC<{ diffs?: AssertionDiff[] }> = ({ diffs }) => 
 
   return (
     <div
+      className="diff-viewer"
       style={{
         marginTop: 12,
         borderRadius: 'var(--radius-sm)',
@@ -14,7 +15,7 @@ export const DiffViewer: React.FC<{ diffs?: AssertionDiff[] }> = ({ diffs }) => 
         background: 'var(--color-bg-secondary)',
         padding: 12,
         fontFamily: 'var(--font-mono)',
-        fontSize: 'var(--text-micro)',
+        fontSize: 'var(--text-small)',
         display: 'grid',
         gap: 8,
       }}
