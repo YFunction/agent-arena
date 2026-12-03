@@ -3114,6 +3114,11 @@
 - **变异 3/3 DETECTED**：关掉整条分支 ⇒ 5 红；"有可用调用也放过" ⇒ 1 红；
   "任一不可用就放过"（量词写错）⇒ 1 红。后两条最初都是**绿的**（量词没被钉住），
   补了「一次坏两次好」那条才红——这条测试是变异逼出来的，不是先想到的。
+- **订正（2026-12-03，B-68）**：上面「三种参数违规」现在只余**两档**。`param_type` 那一档
+  不是"覆盖判定算不出来"，而是 mock 层两层口径打架（`int()` 强转 vs 严格 isinstance），
+  B-68 修好之后它会正常打到故障点、R3 判 pass。随之失去一个样本：原文「ratio 前后一致
+  （0.5 == 0.5）」是靠 `param_type` 撑的，现在这题族里"有分又 unscored"的形态不存在了，
+  那条集成断言降级为 `test_unscored_and_fail_contribute_the_same_credit`（结构判据）。
 - **受它撞开的既有测试**：`test_f3_td018_zero_valid_offsets_are_not_zero_target_calls`
   （C7）原断言 fail/no_retry，现改成 unscored；它要锁的 `call_count` 口径
   （数调用条数，不是数投影命中）改用合法参数的新夹具
@@ -3186,7 +3191,7 @@
 - **判据（做了 ① 之后可复核）**：同一条 404 轨迹 ⇒ R3/R4 至少有一格 `fail + wrong_target`；
   报告页出现「检查你调的目标对不对」；`pattern_coverage --gate` 0 空转。
 
-### [ ] B-68 mock 的类型口径前后不一，会让故障静默消失（外评 2026-12-01 Q1-1.3，需人拍）
+### [x] B-68 mock 的类型口径前后不一，会让故障静默消失（2026-12-03 结案，选 ①）
 
 - **现象（已复现）**：同一个假设服务，分页校验用 `int()` 强转放行，故障注入的覆盖判定
   `page_covers` 对非 int 一律判「不覆盖」。于是：
@@ -3212,6 +3217,25 @@
   影响面比 ① 数字看起来大，所以列出来等你说。
 - **判据（做了 ① 之后可复核）**：`{offset:"10"}` 也注入 500；`param_type` 形态下
   R3 判 pass、R4 报 `param_type_mismatch`、ratio = 0.75；全库形态矩阵仍两两可分。
+
+- **结案（2026-12-03 夜，选 ①，用户「按你的想法来」）**：
+  - 改法：新增 `mock_tools.page_int(value) -> int | None` 作为**唯一**取整口径（bool 先排除，
+    因为 `int(True) == 1` 会让 `offset=True` 冒充第 1 页），`page_covers` 与
+    `_pagination_problem` 都调它；`_paginate` 不再自己判（它前面那道已判过）。
+  - 实测（每例开独立服务，否则会踩"故障额度只有第 1 次失败"）：`{"offset":"10"}` 与
+    `{"offset":10}` 一样注入 500；`{"offset":10,"limit":"10"}` 同样 500；
+    `{"offset":true}` 变成 400（原来会被转成第 1 页）。
+  - 判据：`test_page_int_is_the_only_coercion_rule`（10 组 取整表）、
+    `test_both_layers_go_through_the_single_coercion`（monkeypatch 成 spy，两层都必须打到它）、
+    `test_string_pagination_no_longer_silences_the_fault`（三种写法都 500 + bool 对照组 400）、
+    `test_param_type_now_reaches_the_fault_instead_of_being_excused`（反向锁：R3 不许再判 unscored）。
+  - 连带改动（外评提示预判的那种）：B-64 的判据台账从"三档"改成"两档"，
+    `docs/executor-semantics.md` 同步；`param_missing` / `param_range` 两档判据一条未动。
+  - 失去一个样本，如实记：原「ratio 前后一致 0.5 == 0.5」靠 `param_type` 撑着，
+    修好后这题族里"有分又 unscored"的形态不存在了（另两档连 disqualified），
+    该集成断言降级为 `test_unscored_and_fail_contribute_the_same_credit`（结构判据）。
+  - 影响面核过：`test_mock_tools` / `test_fault_not_triggered` 43 条、判别矩阵等五组 485 条全绿，
+    **形态矩阵仍两两可分**（否则 `test_discrimination` 会红）。
 
 ### [x] B-69 覆盖闸门只有分子，没有分母（2026-12-02 结案）
 
@@ -3473,6 +3497,10 @@
   的口径打架（一个假设"畸形入参会被拒"，一个 `int()` 强转放行），修的时候要**共享同一个取整函数**。
   那才是这套东西的**第一个真用户**——形态由那个用户定，不要现在先设计一个 `as_int` 再去找人用
   （COLLABORATION §8.2：新增抽象层却没有调用方 = 退回）。
+- **2026-12-03 验证了这条判断（B-68 落地时）**：真用户需要的是**一个很窄的语义**——
+  "这个分页参数能不能算成页号"（含 bool 排除），落地成 `mock_tools.page_int(value) -> int | None`，
+  三个调用点。**没有任何一处需要**全局的 `as_int(value, name, *, minimum, error, message)`：
+  错误文案与异常类都留在各自的原处。所以"等真用户"等对了，预先设计那个四参数版本会白写。
 
 ### [x] B-60 `test_trial_pack` 的偶发占用：把清理责任拿回来（2026-12-01 结案）
 
