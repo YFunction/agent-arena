@@ -160,6 +160,22 @@ REPORT = """
 .score { display: flex; align-items: baseline; gap: 10px; }
 .score b { font-size: 36px; line-height: 1; letter-spacing: var(--tracking); }
 .score span { color: var(--muted); font-size: 13px; }
+
+/* L2：期望 vs 实际。**并排是硬要求**——上下堆叠时人要来回扫行，对照就失效了。
+   只有窄屏（<640）才落成一栏，那时宽度本来就不够两栏。 */
+.cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 6px; }
+.cmp > div { background: var(--chip-bg); border-radius: var(--radius-sm); padding: 10px 12px; }
+.cmp h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600;
+          color: var(--muted); letter-spacing: 0; }
+.cmp .v { font-size: 14px; line-height: 1.55; }
+@media (max-width: 640px) { .cmp { grid-template-columns: 1fr; } }
+
+/* 逐字段对照：字段名窄、两个数值宽；差异只标"实际"那一格，
+   红色指差异不指人（判据本身可能写错，页面不给判据背书） */
+.diffs { margin: 12px 0 6px; }
+.diffs thead th { color: var(--muted); font-weight: 600; }
+.diffs .k { width: 26%; }
+.diffs td.off { color: var(--bad-ink); font-weight: 600; }
 .chips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px;
         background: var(--chip-bg); color: var(--ink-soft); }

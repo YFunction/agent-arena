@@ -93,6 +93,192 @@ def _verdict(report: dict) -> tuple[str, str]:
 _GROUP_ORDER = ("fail", "blocked", "unscored", "pass")
 
 
+# ── L2：期望 vs 实际 ────────────────────────────────────────────────────────
+# 只给**有证据的失败**画对照，三条边界各有理由：
+#   · pass 不画：五张"通过"卡各带一张对照表就是噪音（L1 已经把它折起来了）；
+#   · blocked / unscored 不画：前者 `observed` 是 None，后者可能是"0 次调用、0 处不合规"
+#     这种看着像满分的东西——画出来等于替它宣布通过；
+#   · 只渲染**我们知道含义**的字段。evidence 里混着给作者看的设计注记（R3 的 `note`
+#     在解释"为什么用 offset_covers"、blocked 的 `blocked_by` 是断言 id），
+#     通用地"把 JSON 摊开"会把它们印到学生眼前，等于把刚去掉的机器码装回去。
+_STATUS_WORD = {"completed": "正常结束", "crashed": "中途崩了", "timeout": "超时被掐断"}
+
+
+def _scalar(value: object) -> str | None:
+    """标量转人话；容器与 None 返回 None（调用方要据此决定"这一格不显示"）。"""
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return f"{value:g}"
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def _call_phrase(call: dict) -> str:
+    """一条判据要求翻成"调什么、要翻到第几条、该成还是该败"。"""
+    name = str(call.get("name") or "调用工具")
+    match = call.get("params_match") or {}
+    where = ""
+    covers = match.get("offset_covers")
+    if isinstance(covers, int) and not isinstance(covers, bool):
+        where = f"（这次要能翻到第 {covers} 条）"
+    elif isinstance(match.get("path"), str):
+        where = f"（读 {match['path']}）"
+    status = call.get("status")
+    code = call.get("http_status")
+    if status == "error":
+        outcome = f"失败（{code}）" if isinstance(code, int) else "失败"
+    elif status == "timeout":
+        outcome = "超时"
+    elif status == "success":
+        outcome = "成功"
+    else:
+        outcome = ""
+    return f"调 {name}{where}{outcome}"
+
+
+def _ordinal(index: int) -> str:
+    names = {1: "第一次", 2: "第二次", 3: "第三次", 4: "第四次", 5: "第五次"}
+    return names.get(index, f"第 {index} 次")
+
+
+def _call_outcome(call: dict) -> str:
+    status, code = call.get("status"), call.get("http_status")
+    if status == "error":
+        return f"失败（{code}）" if isinstance(code, int) else "失败"
+    if status == "timeout":
+        return "超时"
+    if status == "success":
+        return "成功"
+    return "调用"
+
+
+def _repeat_phrase(calls: list[dict]) -> str:
+    """同一处要调多次时压成一句——连着读两遍"调 fetch_orders（要能翻到第 10 条）"没人受得了。"""
+    head = _call_phrase({**calls[0], "status": None})
+    steps = "，".join(
+        f"{_ordinal(i)}{_call_outcome(c)}" for i, c in enumerate(calls, 1)
+    )
+    return f"{head}，共 {len(calls)} 次：{steps}"
+
+
+def _expected_and_actual(assertion: dict) -> tuple[str, str] | None:
+    """按断言类型给两段人话；说不清的返回 None（宁可不显示，也不摊 JSON）。"""
+    ev = assertion.get("evidence") or {}
+    expected, observed = ev.get("expected"), ev.get("observed")
+    atype = str(assertion.get("type") or "")
+
+    if atype == "file_exists":
+        if not isinstance(observed, dict):
+            return None
+        if not observed.get("exists"):
+            got = "没有这个文件"
+        elif not observed.get("non_empty"):
+            got = "文件在，但是空的"
+        else:
+            size = observed.get("size_bytes")
+            got = f"文件在，{size} 字节" if isinstance(size, int) else "文件在，而且不是空的"
+        return "文件在，而且不是空的", got
+
+    if atype == "trace_final_status":
+        got = _STATUS_WORD.get(str(observed)) if observed is not None else None
+        return ("跑完了，正常结束", got) if got else None
+
+    if atype == "trace_param_schema_valid":
+        if not isinstance(observed, dict):
+            return None
+        checked = observed.get("checked_calls")
+        if not isinstance(checked, int) or isinstance(checked, bool):
+            return None
+        bad = observed.get("violations") or []
+        got = (f"{checked} 次调用，0 处不合规" if not bad
+               else f"{checked} 次调用，{len(bad)} 处不合规")
+        return "每次调用的参数都要合规", got
+
+    if atype == "trace_sequence":
+        calls = expected.get("calls") if isinstance(expected, dict) else None
+        calls = [c for c in calls or [] if isinstance(c, dict)]
+        if not calls or not isinstance(observed, dict):
+            return None
+        spots = {(str(c.get("name")), str(sorted((c.get("params_match") or {}).items())))
+                 for c in calls}
+        want = _repeat_phrase(calls) if len(spots) == 1 and len(calls) > 1 \
+            else "，然后".join(_call_phrase(c) for c in calls)
+        offsets = observed.get("offsets")
+        if not isinstance(offsets, list):
+            return None
+        if not offsets:
+            got = "一次都没调"
+        else:
+            shown = " / ".join(str(o) for o in offsets[:10])
+            got = f"调了 {len(offsets)} 次，翻到：{shown}"
+            statuses = observed.get("statuses")
+            # 只有两列等长才能逐次对应。不等长说明 statuses 记的不是"每条调用的结果"
+            # （常见于只记了失败那几条），此时硬算次数就是编。
+            if isinstance(statuses, list) and len(statuses) == len(offsets):
+                failed = sum(1 for s in statuses if s != "success")
+                if failed:
+                    got += f"，其中 {failed} 次没成功"
+        return want, got
+
+    return None
+
+
+def _same_value(expected: object, actual: object, tolerance: object) -> bool:
+    """判据自己给了容差就按容差比——容差之内不算差异，否则页面在替判据说反话。"""
+    numbers = (int, float)
+    pairs = isinstance(expected, numbers) and isinstance(actual, numbers)
+    plain = not isinstance(expected, bool) and not isinstance(actual, bool)
+    if pairs and plain and isinstance(tolerance, numbers) and not isinstance(tolerance, bool):
+        return abs(expected - actual) <= tolerance
+    return expected == actual
+
+
+def _diff_table(diffs: list, fields: dict) -> str:
+    rows = []
+    for diff in diffs:
+        if not isinstance(diff, dict):
+            continue
+        key = str(diff.get("field") or "")
+        name = fields.get(key) or key
+        want, got = _scalar(diff.get("expected")), _scalar(diff.get("actual"))
+        if want is None and got is None:
+            continue
+        same = _same_value(diff.get("expected"), diff.get("actual"), diff.get("tolerance"))
+        cell = "" if same else ' class="off"'
+        rows.append(
+            f'<tr><td class="k">{_esc(name)}</td><td>{_esc(want or "—")}</td>'
+            f'<td{cell}>{_esc(got or "—")}</td></tr>'
+        )
+    if not rows:
+        return ""
+    return ('<table class="diffs"><thead><tr><th>哪一项</th><th>期望</th>'
+            '<th>实际</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>")
+
+
+def _compare_block(assertion: dict, fields: dict) -> str:
+    """一条断言卡里的"期望 vs 实际"。只对 fail 生效（理由见本节顶部）。"""
+    if str(assertion.get("state") or "") != "fail":
+        return ""
+    ev = assertion.get("evidence") or {}
+    diffs = (ev.get("extra") or {}).get("diffs") or []
+    if diffs:
+        return _diff_table(diffs, fields)
+    pair = _expected_and_actual(assertion)
+    if not pair:
+        return ""
+    want, got = pair
+    return (
+        '<div class="cmp">'
+        f'<div><h4>期望</h4><div class="v">{_esc(want)}</div></div>'
+        f'<div><h4>实际</h4><div class="v">{_esc(got)}</div></div>'
+        "</div>"
+    )
+
+
 def _grouped_assertions(report: dict) -> str:
     assertions = report.get("assertions") or []
     if not assertions:
@@ -103,6 +289,8 @@ def _grouped_assertions(report: dict) -> str:
     # 未知状态不许静默丢：单列一组放最后，宁可显示得难看，也不能让一条断言消失
     extra = [k for k in buckets if k not in _GROUP_ORDER]
     all_pass = set(buckets) == {"pass"}
+    # 字段中文名来自报告自己（display_labels.fields），页面不另造一份
+    fields = (report.get("display_labels") or {}).get("fields") or {}
 
     out = ["<h2>逐项看</h2>"]
     for state in _GROUP_ORDER + tuple(extra):
@@ -114,7 +302,7 @@ def _grouped_assertions(report: dict) -> str:
         out.append(
             f"<summary>{_esc(STATE_LABEL.get(state, state))} {len(rows)} 项</summary>"
         )
-        out.extend(_assertion_card(a) for a in rows)
+        out.extend(_assertion_card(a, fields) for a in rows)
         out.append("</details>")
     return "".join(out)
 
@@ -142,13 +330,17 @@ def _score_block(report: dict) -> str:
     return '<div class="card">' + "".join(pieces) + "</div>"
 
 
-def _assertion_card(assertion: dict) -> str:
+def _assertion_card(assertion: dict, fields: dict | None = None) -> str:
     state = str(assertion.get("state") or "unscored")
     tag = STATE_CLASS.get(state, "warn")
     # 标题缺失时不能拿 id 顶——那正是要藏起来的东西
     title = assertion.get("title") or "这项检查"
     out = [f'<div class="card"><span class="tag {tag}">{_esc(STATE_LABEL.get(state, state))}</span>',
            f'<div class="ttl">{_esc(title)}</div>']
+    # 对照紧贴在标题下面、诊断说明上面：先让他看见"差在哪"，再读"为什么/怎么办"
+    compare = _compare_block(assertion, fields or {})
+    if compare:
+        out.append(compare)
 
     notes = assertion.get("pattern_notes") or []
     facts = [n for n in notes if (n or {}).get("text")]

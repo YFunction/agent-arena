@@ -124,8 +124,20 @@ def test_unknown_state_is_not_silently_dropped():
 # ── 版心 ─────────────────────────────────────────────────────────────────
 
 def test_report_page_is_single_column_and_wider():
-    """单栏 1080：宽是为了让"期望 vs 实际"将来能面贴面，不是为了塞双栏。"""
+    """单栏 1080：宽是为了让"期望 vs 实际"面贴面，不是为了把整页塞成双栏。
+
+    原来这条写的是「CSS 里不出现 `grid-template-columns`」——那是个代理判据，
+    L2 给对照块加了两栏之后它必然红。红的是判据，不是代码：断言卡内的两栏正是
+    L1 留宽度的目的。真正要守的是**页面容器不分栏**，所以改成"允许分栏的规则只有
+    对照块这一条"，谁把 `main` 或 `body` 改成 grid 都会红在这里。
+    """
     page = report_html.render_html(run_fixture("raw-perfect"))
     css = page.split("<style>", 1)[1].split("</style>", 1)[0]
     assert "main{--measure:1080px;}" in css.replace(" ", "")
-    assert "grid-template-columns" not in css, "报告页仍是单栏，不引入分栏布局"
+    # 去注释、去 @media 外壳再解析，否则注释和内层规则的选择器会粘在一起
+    flat = re.sub(r"@media[^{]*\{", "", re.sub(r"/\*.*?\*/", "", css, flags=re.S))
+    columns = [sel.strip() for sel, body in re.findall(r"([^{}]+)\{([^}]*)\}", flat)
+               if "grid-template-columns" in body]
+    assert columns and set(columns) == {".cmp"}, \
+        f"只有对照块可以分栏，这些规则也分了：{columns}"
+    assert len(columns) == 2, "对照块应有两条：默认两栏 + 窄屏一栏"
