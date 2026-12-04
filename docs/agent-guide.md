@@ -56,12 +56,14 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 难度 1/2/3 全档覆盖；每题合并后都是 5 个判分项——
 28 道是「2 前提 + R2/R3/R4」，交接族 5 道是「2 前提 + R2/R4/R6」（**少 R3、多 R6**，不是 6 项）。
 （取样时点 2026-12-01；加题后要同步这行，判据是 `ls tasks/*.yaml | wc -l` 或 `python scripts/new_task.py --list` 末行。）
-技能 3 个；错误类型 **20** 条，其中 **5** 条不映射技能（`no_output_file` / `empty_output_file` /
-`task_crashed` / `task_timeout`，属交付纪律类；`wrong_target` 属「目标定位」，三技能里没有对应节点
-——B-67 加的，刻意留空映射，见词表注释）。
+技能 3 个；错误类型 **21** 条，其中 **6** 条不映射技能（`no_output_file` / `empty_output_file` /
+`task_crashed` / `task_timeout`，属交付纪律类；`wrong_target` 属「目标定位」、`pagination_incomplete`
+属「分页没翻全」，三技能里都没有对应节点——都是刻意留空映射：前者 B-67 加，后者 B-78 加且跨三个
+主技能（dbg=多步规划 / prm=参数校验 / ret=失败重试），挂到任一个都会在另两类题上写脏掌握度）。
 **「多少条」这个数字的口径**：说的是**判定规则条数**（判得出、且能与其他错法分开），
-**两个数要相等**：每条判定规则都要能在题库上端到端复现。2026-12-04 实测 20 == 20
+**两个数要相等**：每条判定规则都要能在题库上端到端复现。2026-12-04 实测 21 == 21
 （`wrong_target` 于 2026-12-03 由 `fix-001` 的形态 `wrong_path` 补上，见 B-67；
+`pagination_incomplete` 于 2026-12-04 由 `first_page_only` 补上，见 B-78；
 `task_timeout` 于 2026-12-01 由 `dbg-008-tight-deadline` + `slow_repeat` 补上，见 B-59）。
 这条口径要保留，因为下一个新码进来时它会再次分叉：
 「判得出」与「题目引得出」是两件事，`scripts/pattern_coverage.py --gate` 盯的是后者。
@@ -100,7 +102,7 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 ## 5. 已落地 / 暂缓 / 待确认
 
 - **已落地**：B-26（待仲裁证据不进熟练度）；用户可见文案总表 194 条 + 一致性校验；复述页"先交后看"；
-  **19 条错误模式的人话模板 + 报告页去机器码**（2026-11-24：`error-patterns-v0.yaml` 的 `human` +
+  **每条错误模式的人话模板 + 报告页去机器码**（2026-11-24：`error-patterns-v0.yaml` 的 `human` +
   `arena/error_notes.py` + 报告 `assertions[].title` / `pattern_notes` / `display_labels.fields`）；
   **区分度机制化**（`tests/test_discrimination.py`：30 题 × 5–6 形态，骨架级判据）；
   **训练单页与复述页去机器码**（`focus_assertions` 带中文标题；复述页改读词表 `plain`，
@@ -121,7 +123,7 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 ## 6. 当前阶段该干的活（按优先级）
 
 1. **扩题 12 → 40 左右**：变体不能只换业务名和期望值，要改变"学生要做的事"（判据待定，见 §5 未决项）。
-2. ~~**19 条错误类型的人话模板**~~（2026-11-24 已落地）：模板在
+2. ~~**每条错误类型的人话模板**~~（2026-11-24 已落地）：模板在
    `docs/error-patterns-v0.yaml` 的 `human` 字段，**挂在错误类型上**（一次性），不挂在题目上
    （随题量线性增长）。渲染在 `src/arena/error_notes.py`，报告以 `pattern_notes` 下发给页面。
    两条纪律值得留着：**槽只许读本次 evidence 里有的字段**（缺了就抛 `NoteError` 降级成

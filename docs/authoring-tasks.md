@@ -135,7 +135,7 @@ PYTHONPATH=src python -m pytest tests -q                        # 交付证据�
 PYTHONPATH=src python scripts/pattern_coverage.py --gate
 ```
 
-第 ④ 档解释：词表 20 条错误模式里，有一部分只有单元测试、没有真题消费者（即「执行器能判」
+第 ④ 档解释：词表里的错误模式，有一部分只有单元测试、没有真题消费者（即「执行器能判」
 但「题目引不出」）。加题如果带来一种新错法，这个脚本的数字会动；`--gate` 只要求「空转不超出
 已登记的白名单」，新增空转会非 0。**2026-12-01 起白名单是空的**（最后一条 `task_timeout`
 由 `dbg-008-tight-deadline` 补上），所以任何空转都会非 0。判据与来龙去脉见 `docs/BACKLOG.md` B-59。

@@ -176,6 +176,22 @@ patterns:
       - text: 整个过程没有一次调用落在要找的那份东西上——判据要求的 {total} 步只走成 {matched} 步。
         hint: 先确认目标的名字对不对，再去问它为什么报错。
 
+  # B-78：与 wrong_target 同一个谓词（fault_point_not_reached），但**不是**同一件事：
+  #   wrong_target  = 找错了地方（目标本身不存在，服务端答 404）
+  #   pagination_incomplete = 地方找对了，只是没翻到那一页（请求可用、200 照给，就是没覆盖）
+  # 两者的下一步动作不同，所以不能共用一个码——这正是 B-67 立下的规矩（一个码指两件事 = 词表的病）。
+  - pattern_id: pagination_incomplete
+    label: 没拉全分页
+    description: 翻页请求只走了前几页就下结论，判据要求的页面区间从未被覆盖（故障点在后一页上）；与「遇到失败就放弃」区分——他从头到尾没看见过 500
+    plain: 数据分好几页，你只看了前面几页就下结论，出问题的那一页从来没打开过。
+    detection_rule: {assertion_id: R3_retry_evidence, when: {fault_point_not_reached: true}}
+    # 刻意不归因：这一档在 7 个任务上横跨三个主技能（dbg=多步规划 / prm=参数校验 / ret=失败重试），
+    # 挂到任何一个都会在另外两类题上写脏掌握度（B-67 对 wrong_target 的同一判断）。
+    mapped_skill_ids: []
+    human:
+      - text: 判据要求的 {total} 步只走成 {matched} 步——请求都发出去了，但没有一次落在出问题的那一页上。
+        hint: 把剩下的页拉完再下结论，别拿半份数据算总数。
+
   # ---- R6 先澄清再行动（第三套骨架 tpl-ask-first）----
   # 这两条的分界线是**顺序**，不是"问没问"：问得晚与没问，给学习者的下一步动作不同
   # （一个教"把确认放在动手之前"，一个教"信息不全时先别猜"）。

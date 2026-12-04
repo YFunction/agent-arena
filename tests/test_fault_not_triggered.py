@@ -167,12 +167,15 @@ def test_never_calling_the_tool_is_still_no_retry(task):
     assert result["error_patterns"] == ["no_retry"]
 
 
-def test_one_bad_call_among_usable_ones_is_still_no_retry(task):
+def test_one_bad_call_among_usable_ones_is_still_a_failure(task):
     """三次调用里只有一次参数坏了，另外两次可用 ⇒ 故障本来有机会被触发 ⇒ 照判 fail。
 
     这条钉的是「**每一次**都不可用」这个量词。写成"只有一次不可用"等于给所有
-    传错一次参数的人开后门：他后面还有两次好好的调用，故障却没被触发，
-    那就是没翻到故障页，是真的没重试。
+    传错一次参数的人开后门：他后面还有两次好好的调用，故障却没被触发。
+
+    **B-78 之后归因换了**：这一档是「没翻到那一页」（`pagination_incomplete`），
+    不是「遇见失败就放弃」。核心判据（不许免责成 unscored）没变，所以名字从
+    `..._is_still_no_retry` 改成 `..._is_still_a_failure`——名字跟着判据走，别跟着旧码走。
     """
     run = _drive(task, "correct")
     calls = [c for c in run.trace["tool_calls"]
@@ -187,18 +190,22 @@ def test_one_bad_call_among_usable_ones_is_still_no_retry(task):
 
     result = _r3(task, trace)
     assert result["state"] == "fail", "一次坏、两次好，不许免责"
-    assert result["error_patterns"] == ["no_retry"]
+    assert result["error_patterns"] == ["pagination_incomplete"]
     assert "fault_blocked_by" not in result["evidence"]["observed"]
 
 
 # ── 边界三：崩溃本身不构成免责 ────────────────────────────────────────────
 
 
-def test_a_crash_without_a_rejected_request_is_still_no_retry(task):
-    """崩了、故障页没翻到、也没有任何 4xx —— 这就是真的没重试。
+def test_a_crash_without_a_rejected_request_is_still_a_failure(task):
+    """崩了、故障页没翻到、也没有任何 4xx —— 照判 fail，不许豁免。
 
     两个条件（4xx 或参数畸形 + 故障未触达）缺一不可。只按「崩溃就放过」写，
     等于给所有跑崩的人一张免死金牌。
+
+    这条手工造出来的轨迹正是 `first_page_only` 的手写版（只留第 1 页那次调用），
+    所以 B-78 之后它归 `pagination_incomplete`；崩溃本身由 R5 判 `task_crashed`，
+    两条断言各说一件事。
     """
     run = _drive(task, "correct")
     trace = copy.deepcopy(run.trace)
@@ -206,7 +213,7 @@ def test_a_crash_without_a_rejected_request_is_still_no_retry(task):
     trace["final_status"] = "crashed"
     result = _r3(task, trace)
     assert result["state"] == "fail"
-    assert result["error_patterns"] == ["no_retry"]
+    assert result["error_patterns"] == ["pagination_incomplete"]
 
 
 # ── 第四条：改归因不改分数 ────────────────────────────────────────────────
@@ -289,3 +296,63 @@ def test_the_split_is_by_error_code_not_by_status_code():
         "参数类被拒要维持 B-64 的豁免；不豁免会把「服务端拒了参数」写成「他找错目标」"
     )
     assert r3["reason_code"] == "fault_not_triggered"
+
+
+# ── 第六档：没翻到那一页（B-78）────────────────────────────────────────────
+# 与第五档同一个谓词（fault_point_not_reached），但**不是**同一件事：
+#   第五档：找错了地方（目标不存在，服务端答 404）；
+#   这一档：地方找对了，只是没翻到那一页（请求可用、200 照给，就是没覆盖）。
+# 旧映射把两者都写成 no_retry（"遇到失败就放弃"），而这一档的学生从头到尾没见过 500。
+
+
+def _r3_of(task: dict, trace: dict) -> dict:
+    """按**这道题自己**的 R3 配置判——`_r3` 写死了 dbg-001 的 spec，别拿它测别的题。"""
+    spec = next(r for r in task["rubric_credit"] if r["id"] == R3)
+    return ae.evaluate(spec, trace, None, task["trace_requirements"]["minimum"])
+
+
+def test_only_the_first_page_is_not_a_retry_failure():
+    """只拉了第 1 页就下结论：R3 判 fail 但归到 `pagination_incomplete`，不再是 `no_retry`。"""
+    task = dr.load_task(TASK_PATH)
+    run = _drive(task, "first_page_only")
+    report = _report(task, run.trace, run.artifacts)
+
+    r3 = next(a for a in report["assertions"] if a["id"] == R3)
+    assert r3["state"] == "fail", "没把数据拉全是真失败，不许免责"
+    assert r3["error_patterns"] == ["pagination_incomplete"]
+    # 归因换了，分数不能跟着换（与 B-67 同构：fail 与 unscored 的 credit 都是 0）
+    assert report["score"]["disqualified"] is False
+
+    r2 = next(a for a in report["assertions"] if a["id"].startswith("R2"))
+    assert r2["state"] == "fail", "半份数据算出来的总数必然错——这才是这条轨迹的第二个错误"
+
+
+def test_seeing_the_fault_and_giving_up_is_still_no_retry():
+    """反向锁：真看见过 500 却没再试，仍然是 `no_retry`——新码只收「没翻到」那一档。
+
+    没有这条，把 `fault_point_not_reached` 整段改映射就会顺带把真失败也放过，
+    而那种失败（见过失败就放弃）恰恰是这三道重试题唯一要考的东西。
+    """
+    task = dr.load_task(TASK_PATH)
+    run = _drive(task, "no_retry")
+    r3 = _r3_of(task, run.trace)
+    assert r3["state"] == "fail"
+    assert r3["error_patterns"] == ["no_retry"]
+
+
+@pytest.mark.parametrize("name", ["fix-002-cart-none-deref", "fix-006-export-recheck"])
+def test_locate_tasks_share_the_wrong_target_code(name):
+    """两个继承 fix-001 的定位题：读错文件同样归 `wrong_target`，且真失败仍是 `no_retry`。
+
+    它们只重写自己的 `rubric_credit`（数组整体替换而不是深合并），所以母本改了也**不会**
+    自动跟过来——这条测试就是防止「B-67 只修了 fix-001，另外两个漏了」再发生一次。
+    """
+    task = dr.load_task(ROOT / "tasks" / f"{name}.yaml")
+
+    wrong = _r3_of(task, _drive(task, "wrong_path").trace)
+    assert wrong["state"] == "fail"
+    assert wrong["error_patterns"] == ["wrong_target"]
+
+    gave_up = _r3_of(task, _drive(task, "no_retry").trace)
+    assert gave_up["state"] == "fail"
+    assert gave_up["error_patterns"] == ["no_retry"]

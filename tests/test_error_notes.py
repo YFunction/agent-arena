@@ -97,6 +97,8 @@ def cases() -> dict[str, dict]:
         ae.evaluate(fr3, _trace(
             _call(1, "read_file", {"path": "/var/log/other.log"}, "error", 404, "file_not_found")),
             vocab),
+        # B-78：只拉了第 1 页（全 200），故障落在第 2 页 ⇒ 「没翻到」，不是「遇到失败就放弃」
+        ae.evaluate(r3, _trace(_call(1, "fetch_orders", {"offset": 0, "limit": 10})), vocab),
         ae.evaluate(r3, _trace(
             _call(1, "fetch_orders", {"offset": 0, "limit": 10}),
             _call(2, "fetch_orders", {"offset": 10, "limit": 10}, "error", 500),
