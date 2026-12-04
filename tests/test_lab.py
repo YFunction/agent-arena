@@ -552,3 +552,29 @@ def test_grading_failure_says_so_instead_of_pretending(logged, tmp_path, capsys,
     assert code == 2
     assert "判分没走通" in capsys.readouterr().out
     assert not (tmp_path / "r.html").exists(), "判分失败还写出了报告"
+
+
+def test_a_pack_without_judging_info_says_why_it_cannot_grade(logged, tmp_path, capsys):
+    """试用包**故意**剥掉判分信息（答案不能给做题的人）⇒ 必须说清为什么，别假装评过。
+
+    这条是变异逼出来的：B-84 第一版让 `--from-log` 无条件判分，结果打包后一跑就报
+    「rubric_gate 为空」，把 `make_trial_pack` 的三条验收全弄红了——包内根本没有答案。
+    """
+    import yaml
+
+    base, log_path, task = logged
+    _post(base, "fetch_orders", {"offset": 0, "limit": 5})
+    stripped = {k: v for k, v in task.items()
+                if k not in ("rubric_gate", "rubric_credit", "scoring")}
+    assert "rubric_gate" not in stripped
+    catalog = tmp_path / "tasks"
+    catalog.mkdir()
+    (catalog / "dbg-001-order-report.yaml").write_text(
+        yaml.safe_dump(stripped, allow_unicode=True), encoding="utf-8")
+
+    code = lab.main(["--from-log", str(log_path), "--task", "dbg-001-order-report",
+                     "--catalog", str(catalog), "--report", str(tmp_path / "r.html")])
+    assert code == 0, "包内判不了分不是错误，退出码要正常"
+    out = capsys.readouterr().out
+    assert "没有判分信息" in out and "发回来" in out, out[-200:]
+    assert not (tmp_path / "r.html").exists(), "判不了分却写出了报告"

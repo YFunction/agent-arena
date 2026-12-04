@@ -435,6 +435,16 @@ def probe(base_url: str) -> list[str]:
     return tools
 
 
+def _has_judging(task: dict) -> bool:
+    """这个任务**带不带判分信息**。
+
+    试用包会刻意剥掉 `rubric_gate` / `rubric_credit` / `scoring`（`make_trial_pack.DROP_TOP`：
+    答案不能给做题的人），所以**包内判不了分**——那不是错误，是设计。
+    判据取"门禁与计分两半都在"，与 `build_report` 的硬要求一致：只给一半它也会拒。
+    """
+    return bool(task.get("rubric_gate")) and bool(task.get("rubric_credit"))
+
+
 def _write_report(submission: dict, task: dict, catalog: Path, args) -> int:
     """判分 → 写报告页 → 告诉人在哪。这是「跑完一道题」这件事的终点。
 
@@ -442,6 +452,14 @@ def _write_report(submission: dict, task: dict, catalog: Path, args) -> int:
     在任何环境都成立。要弹就显式 `--open`。
     """
     from . import submission_api
+
+    if not _has_judging(task):
+        # 试用包的情形：能做题、判不了分。这里必须**说清楚为什么**，
+        # 否则人只会看到"给了个 JSON"，以为平台坏了或者自己白做了。
+        print("这一份任务包里没有判分信息（故意的：答案不能给做题的人），所以只转出提交 JSON。",
+              flush=True)
+        print(f"把 {args.from_log} 发回来，我这边判了给你出报告。", flush=True)
+        return 0
 
     target = Path(args.report) if args.report else Path(args.from_log).with_name("report.html")
     try:
