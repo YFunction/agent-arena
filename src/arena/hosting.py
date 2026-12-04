@@ -61,7 +61,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import store
+from . import store, ui
 from .diagnosis_report import ReportError, load_task
 from .lab import DEFAULT_CATALOG, LabError, artifact_record, resolve_task_file
 from .mock_tools import MockConfigError, MockToolService
@@ -1071,23 +1071,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<style>
-body {{ margin:0; padding:20px; font:16px/1.65 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-        color:#1f2937; background:#f8fafc; }}
-main {{ max-width:720px; margin:0 auto; }}
-h1 {{ font-size:22px; margin:0 0 6px; }}
-h2 {{ font-size:16px; margin:26px 0 8px; color:#111827; }}
-.card {{ background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:14px 16px; margin:10px 0; }}
-code, pre {{ font-family:ui-monospace,Consolas,monospace; font-size:13px; }}
-pre {{ background:#0f172a; color:#e2e8f0; padding:12px; border-radius:8px; overflow-x:auto; white-space:pre-wrap; }}
-table {{ width:100%; border-collapse:collapse; font-size:14px; }}
-th, td {{ text-align:left; padding:7px 6px; border-bottom:1px solid #eef2f7; vertical-align:top; }}
-th {{ color:#6b7280; font-weight:600; }}
-.muted {{ color:#6b7280; font-size:13px; }}
-.cta {{ display:inline-block; margin-top:6px; padding:10px 16px; background:#1d4ed8; color:#fff;
-        text-decoration:none; border-radius:8px; font-weight:600; }}
-.done {{ color:#1d4ed8; text-decoration:none; border-bottom:1px solid #bfdbfe; white-space:nowrap; }}
-</style></head>
+<style>{ui.STYLE}</style></head>
 <body><main>
 <h1>{title}</h1>
 <div class="muted">{subtitle}</div>

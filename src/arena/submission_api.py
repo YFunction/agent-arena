@@ -283,14 +283,13 @@ def _empty_session_page(token: str, message: str) -> str:
     """
     import html as _html
 
+    from . import ui
+
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>还没有记录</title>
-<style>body{{margin:0;padding:24px;font:16px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-color:#1f2937;background:#f8fafc;}}main{{max-width:560px;margin:0 auto;}}
-.card{{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:16px;}}
-a{{color:#1d4ed8;}}</style></head>
+<style>{ui.TOKENS}main{{--measure:560px;}}{ui.BASE}</style></head>
 <body><main><div class="card">
 <h2 style="margin-top:0">这个链接还没有任何调用记录</h2>
 <p>{_html.escape(message)}</p>

@@ -30,66 +30,27 @@ import html
 import json
 from pathlib import Path
 
+from . import ui
+
 STATE_LABEL = {
     "pass": "通过",
     "fail": "没过",
     "blocked": "没法判定",
     "unscored": "没算分",
 }
+# 四态四档（B-79）。以前 blocked 与 unscored 共用 `warn`，页面上只有文案不同——
+# 但它们下一步动作相反：blocked 是「他没跑完流程」（该催他补），unscored 是「我们没证据」
+# （不许归因于他）。共用一档等于把"冤枉人"的风险做进界面。
 STATE_CLASS = {
     "pass": "ok",
     "fail": "bad",
-    "blocked": "warn",
-    "unscored": "warn",
+    "blocked": "blocked",
+    "unscored": "unscored",
 }
 
-_CSS = """
-:root { color-scheme: light; }
-* { box-sizing: border-box; }
-body {
-  margin: 0; padding: 18px 16px 40px;
-  font: 16px/1.65 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #1c1f23; background: #f6f7f9;
-  -webkit-text-size-adjust: 100%;
-}
-main { max-width: 720px; margin: 0 auto; }
-h1 { font-size: 20px; margin: 0 0 4px; }
-h2 { font-size: 16px; margin: 28px 0 10px; color: #3a4048; }
-.sub { color: #6b7280; font-size: 13px; margin: 0 0 18px; }
-.card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
-        padding: 14px 16px; margin: 10px 0; }
-.score { display: flex; align-items: baseline; gap: 10px; }
-.score b { font-size: 34px; line-height: 1; }
-.score span { color: #6b7280; font-size: 13px; }
-.chips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { font-size: 12px; padding: 2px 8px; border-radius: 999px;
-        background: #f1f2f4; color: #4b5563; }
-.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px;
-       margin-bottom: 6px; }
-.tag.ok { background: #e8f5ec; color: #1f7a3d; }
-.tag.bad { background: #fdeaea; color: #b3261e; }
-.tag.warn { background: #fdf3e2; color: #8a5a00; }
-.ttl { font-weight: 600; margin: 2px 0 6px; }
-.fact { margin: 4px 0; }
-.hint { color: #4b5563; font-size: 14px; }
-ul { margin: 6px 0; padding-left: 20px; }
-li { margin: 3px 0; }
-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #eef0f2; }
-th { color: #6b7280; font-weight: 500; }
-code { font-family: ui-monospace, Consolas, monospace; font-size: 13px;
-       background: #f3f4f6; padding: 1px 4px; border-radius: 4px; }
-.foot { color: #6b7280; font-size: 12px; margin-top: 26px; }
-textarea { width: 100%; min-height: 120px; padding: 10px 12px; font: inherit; font-size: 15px;
-           border: 1px solid #d6d9dd; border-radius: 10px; resize: vertical; background: #fff; }
-.q { margin: 10px 0 4px; font-weight: 600; }
-.note { color: #6b7280; font-size: 13px; }
-.submit-row { margin-top: 10px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-radius: 9px;
-         background: #1d4ed8; color: #fff; cursor: pointer; }
-.saved { background: #e8f5ec; color: #1f7a3d; border-radius: 10px; padding: 10px 12px;
-         font-size: 14px; margin: 0 0 10px; }
-"""
+# 样式全部来自共享层（B-80）：令牌 + 基础排版 + 报告页特有。
+# 这个文件里**不再出现十六进制色值**——换皮肤只改 ui.TOKENS，测试盯着这一条。
+_CSS = ui.STYLE
 
 
 def _esc(value: object) -> str:
