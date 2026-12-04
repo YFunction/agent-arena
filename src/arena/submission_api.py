@@ -298,6 +298,40 @@ def _empty_session_page(token: str, message: str) -> str:
 """
 
 
+# 断言类型 → 学习者能读的一句话（做题页的「判分预告」用它）。
+#
+# 三条边界，每条都对应一次会出事的写法：
+#   1. **只说维度，不说数值**。写"产物里的数值要对"，不写"总额 1837.99"；
+#      后者等于把答案印在页面上（`public_task` 是白名单，就是为了这个）。
+#   2. **不出现断言 id / 权重 / 分档**。R2 / weight: 2 是给实现看的；
+#      学习者看到编号只会去猜"R2 占几分"，而分数是两段式算的，猜不出。
+#   3. **认不出的类型跳过**（`judged_areas` 里 `None` 即跳过），不退回英文 id。
+#      印一个 `foo_bar` 比少一行更糟：他记住一个报告里对不上的说法。
+JUDGED_AREAS = {
+    "file_exists": "产物文件要在，且不是空的",
+    "json_field_equals": "产物里的数值要和题面算出来的一致",
+    "trace_sequence": "失败之后回到原来那一步重试",
+    "trace_param_schema_valid": "每次调用的参数都符合工具说明里的类型与范围",
+    "trace_final_status": "整段流程正常结束（崩了或被掐断算没做完）",
+}
+
+
+def judged_areas(task: dict) -> list[str]:
+    """这道题会判哪几件事。**同一类型只出现一次**——一道题里有两个 `json_field_equals`
+    时，人不需要在预告里读两遍同一句话。
+
+    顺序照 rubric 的声明顺序（门禁在前、积分在后），与报告页分组顺序无关：
+    报告页按"过了没有"分，预告按"题目怎么写的"排，两边都在讲事实，不该互相迁就。
+    """
+    out: list[str] = []
+    for layer in ("rubric_gate", "rubric_credit"):
+        for item in task.get(layer) or []:
+            text = JUDGED_AREAS.get(str((item or {}).get("type") or ""))
+            if text and text not in out:
+                out.append(text)
+    return out
+
+
 def public_task(task: dict, catalog: list[tuple[str, dict]] | None = None) -> dict:
     """把任务裁成"学习者该看见的那部分"。
 
@@ -347,6 +381,8 @@ def public_task(task: dict, catalog: list[tuple[str, dict]] | None = None) -> di
         "family_id": family,
         "levels_total": levels_total,
         "tools": tools,
+        # 做题页左栏那张「会被怎么判」的表。只含类型级的说法，见 `JUDGED_AREAS`。
+        "judges": judged_areas(task),
     }
 
 

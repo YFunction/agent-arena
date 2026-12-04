@@ -976,6 +976,28 @@ def _retell_block(pending: bool, report_url: str | None) -> str:
     )
 
 
+# 做题页特有：宽屏三栏（题面 / 工具与提交 / 判分预告，前端订单第 4 步）。
+# 留在这一页而不是进 `ui.py`，因为它只属于这一屏：**报告页必须单栏**
+# （"期望 vs 实际"要面贴面，见 `tests/test_report_layout.py`），共享层一分栏就会撞上那条判据。
+_LANDING_CSS = """
+/* 版心比报告页更宽：三栏各要能读，1180 是"每栏 360 上下"的起点。 */
+main { --measure: 1180px; }
+.cols { display: grid; align-items: start; gap: 18px;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr); }
+.cols > section { background: var(--card); border-radius: var(--radius);
+                  padding: 16px 18px; box-shadow: var(--shadow); }
+.cols h2 { margin-top: 0; }
+.cols h3 { margin-top: 16px; }
+.cols section > *:last-child { margin-bottom: 0; }
+.cols section > .hint { margin: 0 0 10px; }
+.cols pre { margin: 0 0 10px; }
+.cols table { margin: 6px 0 12px; }
+.body p { margin: 0 0 10px; }
+/* 窄屏落成一栏：列数变、顺序不变（读题面 → 动手 → 知道会被怎么判）。 */
+@media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }
+"""
+
+
 def render_landing(session: dict, public_task: dict, base_url: str, *,
                    review: dict | None = None, report_url: str | None = None,
                    since_last: dict | None = None, just_marked: bool = False,
@@ -1032,6 +1054,14 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
         f"工具：{', '.join(str(t.get('name')) for t in tools)}"
     )
 
+    # 左栏按行分段：题面原文的换行是作者写的结构（1/2/3 步），压成一段就丢了。
+    # `relay` 里仍然是压平的那一句——那是给助手读的，不需要版式。
+    paragraphs = [line.strip() for line in
+                  str(public_task.get("scenario") or "").splitlines() if line.strip()]
+    # 判分预告**只排版**：文字来自白名单（`public_task["judges"]`），
+    # 这一页不自己拼判据文案——否则同一件事会有两种说法（第二真相源）。
+    judges = [str(text) for text in (public_task.get("judges") or [])]
+
     submitted = bool(report_url)
     if submitted:
         # 回访的人：先给他"我那次的结果"，做题说明不该再占屏。
@@ -1045,17 +1075,47 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
         )
         subtitle = "你的做题链接（已交卷）"
     else:
+        # 三栏：题面 / 工具与提交 / 判分预告（前端订单第 4 步）。
+        # **顺序就是读的顺序**：先读题面，再动手，最后知道会被怎么判——所以在窄屏落成
+        # 一栏时，这个顺序仍然成立（`_LANDING_CSS` 只改列数，不改排列）。
+        # 题面在左栏按行分段重排，`relay` 里仍然整段带着它（贴给助手的那份必须自足）。
+        paragraph_html = "".join(
+            f"<p>{html.escape(line)}</p>" for line in paragraphs
+        ) or '<p class="muted">（这道题没有题面文字，按老师口头说的做）</p>'
+        judge_items = "".join(f"<li>{html.escape(text)}</li>" for text in judges)
+        # 一道题若没有任何"能公开说"的判分条目（类型认不出 / 没有 rubric），
+        # 右栏不许留一个空 `<ul>` —— 空列表会被读成"这题不判"。说清楚是**我们没有可公开的说法**，
+        # 而不是"没有要求"（后者是编的）。
+        judge_body = (f"<ul>{judge_items}</ul>" if judge_items else
+                      '<p class="muted">这道题的判分条目没有可公开的说明，按题面做完即可。</p>')
         head = (
-            '<h2>① 让 AI 助手对着这个地址做</h2><div class="card">'
+            '<div class="cols">'
+            "<section>"
+            "<h2>① 题面</h2>"
+            f'<div class="body">{paragraph_html}</div>'
+            "</section>"
+            "<section>"
+            "<h2>② 工具与提交</h2>"
+            '<div class="hint">下面这段连同地址贴给你的 AI 助手——它打不开这个网页，'
+            "所以这一段是完整的（题面也在里面）。</div>"
             f"<pre>{html.escape(relay)}</pre>"
             f'<div class="muted">完整前缀：<code>{html.escape(root)}/tools/</code>　'
-            f"已经调用 {session['used']} 次（上限 {session['max_calls']}）</div></div>"
-            '<h2>② 这道题有哪些工具</h2><div class="card"><table>'
+            f"已经调用 {session['used']} 次（上限 {session['max_calls']}）</div>"
+            "<h3>这道题有哪些工具</h3><table>"
             "<tr><th>工具</th><th>参数</th><th>做什么</th></tr>"
-            f"{''.join(tool_rows)}</table></div>"
-            '<h2>③ 做完看报告</h2><div class="card">'
-            f'<a class="cta" href="{html.escape(root)}/submit">看我这次的报告</a>'
-            '<div class="muted">同一份提交只会判一次；再点开还是这一份。</div></div>'
+            f"{''.join(tool_rows)}</table>"
+            f'<a class="cta" href="{html.escape(root)}/submit">交卷，看我的报告</a>'
+            '<div class="muted">同一份提交只会判一次；再点开还是这一份。</div>'
+            "</section>"
+            "<section>"
+            "<h2>③ 判分预告</h2>"
+            '<div class="hint">这道题只看下面这几件事，不评"写得好不好"：</div>'
+            f"{judge_body}"
+            '<div class="muted">你调工具的每一次请求都由服务器记下（包括失败的）。'
+            "这不是监视，是判分的依据：「失败后有没有重试」只能从过程里看出来。</div>"
+            '<div class="muted">报告里不会出现你的姓名学号——这个链接就是你的编号。</div>'
+            "</section>"
+            "</div>"
         )
         subtitle = "做题地址（这条链接就是你，别转发）"
 
@@ -1071,7 +1131,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<style>{ui.STYLE}</style></head>
+<style>{ui.STYLE}{_LANDING_CSS}</style></head>
 <body><main>
 <h1>{title}</h1>
 <div class="muted">{subtitle}</div>
@@ -1081,11 +1141,5 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 {_progress_block(since_last)}
 {_others_block(others, base_url=base_url)}
 {_review_block(review, root=root)}
-<h2>④ 说明</h2>
-<div class="card muted">
-你调工具的每一次请求都由服务器记下（包括失败的）。这不是监视，是判分的依据：
-「失败后有没有重试」「参数有没有按题面给」只能从过程里看出来。
-报告里不会出现你的姓名学号——这个链接就是你的编号。
-</div>
 </main></body></html>
 """

@@ -785,7 +785,10 @@ def test_the_learner_page_asks_him_to_retell_when_he_has_not(env):
                                    report_url=f"/s/{token}/report", retell_pending=False)
     assert "还差一步" not in quiet
 
-    # 没交卷时也不该出现：那时没有"这一份"可讲（页面此时在讲做题步骤）
+    # 没交卷时也不该出现：那时没有"这一份"可讲（页面此时在讲做题步骤）。
+    # 判据盯的是"这确实是没交卷那一页"，原来拿旧标题当代理（三栏改版后那句没了）——
+    # 代理判据会在改版时红在措辞上，而它要守的是"哪一屏"。
     blank = hosting.render_landing(sessions.create(TASK_ID, user_id="u-fresh"),
                                    base, "http://x", retell_pending=False)
-    assert "还差一步" not in blank and "让 AI 助手对着这个地址做" in blank
+    assert "还差一步" not in blank
+    assert "① 题面" in blank and "交卷，看我的报告" in blank, "这一页不是没交卷的那一屏"

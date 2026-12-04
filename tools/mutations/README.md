@@ -52,6 +52,8 @@ python /abs/path/to/agent-arena/tools/mutations/mutate_locate.py   # 绝对路�
 | `mutate_notices.py` | 对外文案（少一件可比边界 / 少「不是你的问题」/ 待定并进「不用管」/ 把没分的也推上页面 / 放行内部术语 / 加将来承诺 / 缺参数静默填空 / 分数变了当没变）（8 组） | round-100 / B-04g 处置计划 |
 | `mutate_retirement.py` | 终止标记（标记能删名单里的人 / 标记后仍重试 / 产物补回还跳过 / 撤销是删行 / 无署名也写库 …）（12 组） | round-101 / B-04h ② |
 | `mutate_cycle.py` | 跑批流程（演练也写库 / 只比份数不比 delta / 演练文案与真跑不同 / 冲突仍写 …）（10 组） | round-101 / B-04h ③ |
+| `mutate_smoke.py` | 上线自检退化（报告页不看 L2 / 失败不带进度 / 报错不说是哪个地址 / 最后一步悄悄不跑 / `detail` 恒空）（5 组） | B-85 |
+| `mutate_landing.py` | 做题页三栏（标号错序 / 预告泄期望值 / 题面压成一段 / 忘了判已交卷 / 窄屏不回落 / 分栏挪进共享层）（6 组） | B-86 |
 
 > **判定只有一处实现（2026-11-18 / round-102 统一）**：所有脚本的 `DETECTED` / `MISSED` / `INVALID`
 > 都由 `tools/mutations/_runner.py` 的 `judge()` 给，各脚本里只剩「变异长什么样」。

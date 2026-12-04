@@ -554,6 +554,10 @@ TASK_PUBLIC_KEYS = {
     "task_id", "task_version", "title", "domain", "scenario",
     "primary_skill_id", "secondary_skill_ids", "difficulty",
     "family_id", "levels_total", "tools",
+    # B-86：做题页「判分预告」。它**只**含类型级的一句话（`JUDGED_AREAS`），
+    # 不含期望值 / 权重 / 断言 id——这一层的白名单边界由 `test_landing_columns.py`
+    # 单独钉（那边从真 YAML 取答案面，逐条断言它不在页面上）。
+    "judges",
 }
 
 
