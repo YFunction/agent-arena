@@ -254,7 +254,7 @@ schema 只校验"是对象且含 observed/expected"，语义要求写在 YAML �
 - `title`：按断言 `type` 翻的中文名（`arena.error_notes.TYPE_LABELS`，5 种类型各一条）。
   页面拿它当主标题。**原来是直接印 `R2_report_correct`**，学生读到的第一批字全是机器码。
 - `pattern_notes`：每条错误模式一句人话 + 一句动作。模板在
-  `docs/error-patterns-v0.yaml` 的 `human` 字段（19 条），**挂在模式上而不是题目上**——
+  `docs/error-patterns-v0.yaml` 的 `human` 字段（每条一行），**挂在模式上而不是题目上**——
   挂题目会随题量线性增长（24 题写得完，40 题就要写 40 遍）。
 - `text` 里的每个数字必须来自本条 `evidence`（`diffs` / `violations` / `extra.matched_steps`
   等），由 `arena/error_notes.py` 按槽填。**槽填不满就抛 `NoteError`**，报告层退回词表

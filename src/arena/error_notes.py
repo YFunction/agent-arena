@@ -234,6 +234,8 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "no_retry": _step_facts,
     "retry_wrong_params": _step_facts,
     "retry_exhausted": _step_facts,
+    # B-67：与上面三条同源（都读 R3 的 matched/total 步数），只是"没找到地方"而不是"没重试"
+    "wrong_target": _step_facts,
     "no_clarification": _step_facts,
     "clarified_too_late": _step_facts,
     "param_out_of_schema": _param_facts,

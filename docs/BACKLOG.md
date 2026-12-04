@@ -3166,7 +3166,7 @@
   「这一项这次没判」出现，现在改成断言「流程没跑完」+「把流程缩短」——因为它要求的那句话
   已经被更具体的话取代了。
 
-### [ ] B-67 「目标没走到」这类失败没有主人（外评 2026-12-01 Q1-1.2，需人拍）
+### [x] B-67 「目标没走到」这类失败没有主人（2026-12-04 结案，选 ①）
 
 - **现象（已复现）**：`fix-001-token-expiry` 上构造一条轨迹——
   `read_file {path: "/var/log/other.log"} → 404`，然后 `write_report` 成功、终态 `completed`。
@@ -3190,6 +3190,28 @@
   能被复习层利用；② 只是把话说得像样，问题的账还是没记上。但这是教学口径，等你点头。
 - **判据（做了 ① 之后可复核）**：同一条 404 轨迹 ⇒ R3/R4 至少有一格 `fail + wrong_target`；
   报告页出现「检查你调的目标对不对」；`pattern_coverage --gate` 0 空转。
+
+- **结案（2026-12-04，选 ①，用户「按你的想法来」）**：
+  - **先更正外评的一处处方**：它建议「用 R4 那格是 pass 做排除条件」。这违反同一段 docstring
+    （`assertion_evaluator.py` 的 `_fault_trigger_blocked`）写死的**不变式**：判据全部取自 trace，
+    R3 与 R4 各自独立跑、互相不引用结论。它读了 538-541（参数三档的理由），漏了 543-544（独立性）。
+  - **更好的路本来就在**：trace 非 2xx 时记 `error` 码（`agent_trace.py:74`）——`file_not_found`
+    与 `bad_request` / `missing_param` / `invalid_limit` / `offset_out_of_range` 本来就是两个码。
+    于是判据改成「**参数类 4xx 才豁免；目标类 4xx 不豁免**」（`TARGET_MISSING_ERRORS`），
+    既守住独立性，也不用问 R4 怎么判。
+  - **踩到一个顺序坑**：`cases` 里 `last_status: error` 排在前面，把「读错文件」先抢走成 `no_retry`
+    （读错也是一次 error）。改成按"最外层事实"排序：**调过没有 → 调的是不是那一份 → 失败后怎么做**。
+  - 改动：词表 19 → **20**（`wrong_target`，`mapped_skill_ids` 留空 = 只诊断不归因：定位错不属于三技能
+    任何一个，硬挂 `failure_retry` 会把掌握度写脏）；`error_notes._FACTS` 补槽；
+    `reference_agent` 加形态 `wrong_path`（读一份不存在的日志 → 404），**新码必须有真实生产者**；
+    `fix-001` 的 `task_version` 抬到 `2026-12-04.1`；`SCORING_VERSION` 抬到 `2026-12-04.1`。
+  - 判据（两条新测试，`tests/test_fault_not_triggered.py`）：
+    ① `wrong_path` 轨迹 ⇒ R3 `fail + ["wrong_target"]`，且 **R4 是 pass**（证明"这条失败只剩 R3 能认领"）；
+    ② **同一轨迹只把 error 码换成参数类 ⇒ 回到 `unscored`**——钉的是"按谁记账切，不按状态码切"。
+  - 覆盖度：`pattern_coverage --gate` 通过，`wrong_target` **8 个真题消费者**、空转 0；
+    词表渲染 40 条全绿（20 条逐条渲染零降级）。
+  - 顺带去掉一处会腐烂的写死：`test_every_pattern_has_a_template` 里 `len(templates) == 19`
+    改成 `== len(vocab)`（加一条码要改两处的版本，漏一处就变成"少一条但测试还绿"）。
 
 ### [x] B-68 mock 的类型口径前后不一，会让故障静默消失（2026-12-03 结案，选 ①）
 
@@ -3501,6 +3523,21 @@
   "这个分页参数能不能算成页号"（含 bool 排除），落地成 `mock_tools.page_int(value) -> int | None`，
   三个调用点。**没有任何一处需要**全局的 `as_int(value, name, *, minimum, error, message)`：
   错误文案与异常类都留在各自的原处。所以"等真用户"等对了，预先设计那个四参数版本会白写。
+
+### [ ] B-78 「没翻到故障页」仍被写成 `no_retry`（B-67 的对侧缺口，2026-12-04 登记）
+
+- **现状**：`dbg-001` 的 R3 `cases` 里仍是 `{fault_point_not_reached: true} → no_retry`。
+  那一档的真实含义是**分页没拉全**（只拉了前几页，从没翻到含第 10 条的那一页），
+  既不是"找错目标"，也不是"遇到失败就放弃"——他从头到尾没看见过 500。
+- **为什么 B-67 没顺手改**：B-67 解决的是定位骨架的"读错文件"。把"分页不全"也叫
+  `wrong_target` 只是换一种错法，会让同一个码指两件事（词表的病）。
+- **需要的是第 21 条码**（暂名 `pagination_incomplete`「没拉全分页」），动作句是
+  "把剩下的页拉完再下结论"。判据可复核：`dbg-001` 上"只拉第 1 页"的轨迹现在
+  R3 = `fail + no_retry`（`test_a_crash_alone_is_not_an_excuse` 那条就是这么造出来的）；
+  改后应为 `fail + pagination_incomplete`，且 R4 仍是 pass。
+- **什么时候做**：① 真实提交里出现 ≥3 例这种形态（当前真人数据 0 份）；或
+  ② 词表重审时一起收。**先不做的理由**：加一条码要付"全库声明 + 消费者 + 渲染模板"三笔账，
+  而现在没有一份真人证据说明这个形态真有学生犯。
 
 ### [x] B-60 `test_trial_pack` 的偶发占用：把清理责任拿回来（2026-12-01 结案）
 

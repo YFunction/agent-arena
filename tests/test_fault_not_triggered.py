@@ -246,3 +246,46 @@ def test_param_type_now_reaches_the_fault_instead_of_being_excused(task):
     assert hits, "字符串分页参数没有走到故障点（故障又静默消失了）"
     result = _r3(task, run.trace)
     assert result["state"] != "unscored", "故障打出来了，R3 不许再以「没触达」为由免责"
+
+
+# ── 第五档：目标不存在（B-67）──────────────────────────────────────────────
+# B-64 把 4xx 里两种被拒塞进同一个口袋：「参数不合法」该豁免（R4 会报），
+# 「目标不存在」不该——后者没人认领，就变成一场没人负责的失败。
+# 判据是 trace 里记的 error 码，不是状态码，也不去问 R4 怎么判（两条断言各自独立跑）。
+
+FIX_PATH = ROOT / "tasks" / "fix-001-token-expiry.yaml"
+
+
+def test_wrong_target_has_an_owner_now():
+    """读错文件（404 `file_not_found`）：R3 判 fail 并归到 `wrong_target`，R4 仍是 pass。"""
+    task = dr.load_task(FIX_PATH)
+    run = _drive(task, "wrong_path")
+    report = _report(task, run.trace, run.artifacts)
+    r3 = next(a for a in report["assertions"] if a["id"] == R3)
+    assert r3["state"] == "fail", "目标错不许再以「故障没触达」为由免责"
+    assert r3["error_patterns"] == ["wrong_target"]
+
+    r4 = next(a for a in report["assertions"] if a["id"].startswith("R4_"))
+    assert r4["state"] == "pass", (
+        "path 是合法字符串 ⇒ R4 绿。所以这条失败只剩 R3 能认领，这正是原来的洞"
+    )
+
+
+def test_the_split_is_by_error_code_not_by_status_code():
+    """同一份轨迹，只把 error 码从「目标不存在」换成「参数不合法」⇒ 回到豁免。
+
+    这条钉的是判据本身：如果哪天有人按 `400 <= status < 500` 一刀切，两边会同时变，
+    这条必红。它是"按谁记账切"的可执行版本。
+    """
+    task = dr.load_task(FIX_PATH)
+    run = _drive(task, "wrong_path")
+    trace = copy.deepcopy(run.trace)
+    for item in trace["tool_calls"]:
+        if item.get("error") in ae.TARGET_MISSING_ERRORS:
+            item["error"] = "bad_request"          # 目标类 → 参数类，状态码仍是 404
+    report = _report(task, trace, run.artifacts)
+    r3 = next(a for a in report["assertions"] if a["id"] == R3)
+    assert r3["state"] == "unscored", (
+        "参数类被拒要维持 B-64 的豁免；不豁免会把「服务端拒了参数」写成「他找错目标」"
+    )
+    assert r3["reason_code"] == "fault_not_triggered"
