@@ -493,3 +493,62 @@ def test_call_log_continues_numbering_across_restarts(tmp_path):
     calls, artifacts = lab.read_call_log(path)
     assert [c["call_index"] for c in calls] == [1, 2]
     assert artifacts, "第二次跑的产物也要在"
+
+
+# ── 本机这条路要能走到"看见报告"（B-84）────────────────────────────────────
+# 之前 `--from-log` 只吐提交 JSON：做题做完了，人手上只有一份看不懂的 JSON，
+# 报告页只在托管路径（`/s/<token>/report`）才有。试用包让人跑一道题，
+# 跑到最后没东西可看，等于白跑。
+
+def test_from_log_ends_in_a_report_page(logged, tmp_path):
+    """判据：一条命令 → 一份能直接打开的报告页，且结构是那四层。"""
+    base, log_path, _task = logged
+    _post(base, "fetch_orders", {"offset": 0, "limit": 5})
+    _post(base, "write_report", {"path": "/workspace/report.json", "content": "{}"})
+    out = tmp_path / "report.html"
+    code = lab.main(["--from-log", str(log_path), "--task", "dbg-001-order-report",
+                     "--report", str(out), "--catalog", str(TASKS)])
+    assert code == 0
+    page = out.read_text(encoding="utf-8")
+
+    assert "这道题这次拿到的分" in page, "没有总分"
+    assert "逐项看" in page, "没有分组"
+    assert "<script" not in page.lower(), "报告页必须零脚本"
+    assert "http://" not in page and "https://" not in page, "报告页不许有外链（要能离线打开）"
+
+
+def test_report_defaults_to_sitting_next_to_the_log(logged, tmp_path):
+    """不给 --report 也要出报告：默认落在日志旁边，别让人猜文件去哪了。"""
+    base, log_path, _task = logged
+    _post(base, "fetch_orders", {"offset": 0, "limit": 5})
+    code = lab.main(["--from-log", str(log_path), "--task", "dbg-001-order-report",
+                     "--catalog", str(TASKS)])
+    assert code == 0
+    assert (log_path.parent / "report.html").exists()
+
+
+def test_no_report_still_converts_to_plain_json(logged, tmp_path):
+    """`--no-report` 保留"只转格式"的老行为：不是所有调用方都想判分。"""
+    base, log_path, _task = logged
+    _post(base, "fetch_orders", {"offset": 0, "limit": 5})
+    out = tmp_path / "submission.json"
+    code = lab.main(["--from-log", str(log_path), "--task", "dbg-001-order-report",
+                     "--out", str(out), "--no-report", "--catalog", str(TASKS)])
+    assert code == 0 and out.exists()
+    assert not (log_path.parent / "report.html").exists(), "--no-report 还是生成了报告"
+
+
+def test_grading_failure_says_so_instead_of_pretending(logged, tmp_path, capsys, monkeypatch):
+    """判分挂了必须说清楚并给非零退出码——静默降级成"只给 JSON"会让人以为已经评过了。"""
+    base, log_path, _task = logged
+    _post(base, "fetch_orders", {"offset": 0, "limit": 5})
+
+    def boom(*_a, **_k):
+        raise lab.ReportError("任务版本对不上")
+
+    monkeypatch.setattr(lab, "grade_and_render", boom)
+    code = lab.main(["--from-log", str(log_path), "--task", "dbg-001-order-report",
+                     "--report", str(tmp_path / "r.html"), "--catalog", str(TASKS)])
+    assert code == 2
+    assert "判分没走通" in capsys.readouterr().out
+    assert not (tmp_path / "r.html").exists(), "判分失败还写出了报告"
