@@ -30,38 +30,46 @@
 TOKENS = """
 :root {
   color-scheme: light;
-  --ink: #1f2937;            /* 正文 */
-  --ink-soft: #4b5563;       /* 正文里更淡的一层（提示句） */
-  --ink-strong: #111827;     /* 标题 */
-  --muted: #6b7280;          /* 次要说明 */
-  --line: #e5e7eb;           /* 卡片边框 */
-  --line-soft: #eef0f2;      /* 表格分隔线 */
-  --line-input: #d6d9dd;     /* 输入框边框 */
-  --bg: #f6f7f9;             /* 页面底色 */
+
+  /* 色值取的是外部视觉参考（PR #2 的 tokens.css）的**决策**，不是它的框架：
+     近黑正文、#f5f5f7 底、#0071e3 主色、大圆角、极轻的卡片投影。
+     我们只在 Python 侧换值，结构一行不动，页面仍是零脚本单文件。 */
+
+  --ink: #1d1d1f;            /* 正文：近黑。纯黑在浅底上发硬 */
+  --ink-soft: #6e6e73;       /* 更淡的一层（提示句） */
+  --ink-strong: #1d1d1f;     /* 标题：与正文同色，层级靠字号与字重 */
+  --muted: #86868b;          /* 次要说明 */
+  --line: #e8e8ed;           /* 卡片边框 */
+  --line-soft: #f0f0f2;      /* 表格 / 组内分隔线 */
+  --line-input: #d2d2d7;
+  --bg: #f5f5f7;             /* 页面底色 */
   --card: #fff;
   --on-brand: #fff;          /* 主色上的文字 */
-  --brand: #1d4ed8;          /* 链接 / 主操作 */
-  --brand-soft: #bfdbfe;
-  --code-bg: #f3f4f6;        /* 行内代码底 */
-  --chip-bg: #f1f2f4;
-  --pre-bg: #0f172a;         /* 代码块 */
-  --pre-ink: #e2e8f0;
-  --radius: 12px;
-  --radius-sm: 8px;
-  --measure: 720px;          /* 版心；空会话页单独覆盖成 560 */
-  --font: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
-  --lh: 1.65;
+  --brand: #0071e3;          /* 链接 / 主操作 */
+  --brand-soft: #9fcef5;
+  --code-bg: #f0f0f2;
+  --chip-bg: #f0f0f2;
+  --pre-bg: #1d1d1f;         /* 代码块 */
+  --pre-ink: #f5f5f7;
+  --radius: 20px;            /* 卡片（参考里 card 20 / lg 24） */
+  --radius-sm: 12px;         /* 按钮、输入框、代码块 */
+  --measure: 720px;          /* 版心；报告页覆盖成 1080，空会话页 560 */
+  --font: -apple-system, "SF Pro Text", "Helvetica Neue", "Segoe UI",
+          "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: "SF Mono", ui-monospace, Consolas, monospace;
+  --lh: 1.65;                /* 参考是 1.5；1080 宽的单栏中文长行用 1.5 会挤 */
+  --tracking: -0.012em;      /* 标题的紧字距 */
+  --shadow: 0 2px 8px rgba(0, 0, 0, 0.03), 0 4px 24px rgba(0, 0, 0, 0.06);
 
   /* 四态：B-79。ok/bad 是"判过了"，另两个是"没判"，但原因不同，不能共用一个身份。
      blocked = 他没跑完流程（没产物 / 崩了 / 超时）→ 蓝灰，下一步是"把流程跑完整"
      unscored = 我们没有证据（trace 截断 / 未上报）→ 中性灰，不许归因于他
      两个灰的**亮度也不同**（深蓝灰 vs 浅中灰），灰度打印仍可分，不只靠色相。 */
-  --ok-bg: #e8f5ec;        --ok-ink: #1f7a3d;
-  --bad-bg: #fdeaea;       --bad-ink: #b3261e;
+  --ok-bg: #e6f4ee;        --ok-ink: #188363;
+  --bad-bg: #fbeaeb;       --bad-ink: #cc4148;
   --blocked-bg: #eef2f7;   --blocked-ink: #334155;
   --unscored-bg: #f3f4f6;  --unscored-ink: #4b5563;
-  --warn-bg: #fdf3e2;      --warn-ink: #8a5a00;   /* 非断言态的提示 */
+  --warn-bg: #f9f0e4;      --warn-ink: #a66a19;   /* 非断言态的提示 */
 }
 """
 
@@ -75,9 +83,12 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 main { max-width: var(--measure); margin: 0 auto; }
-h1 { font-size: 22px; margin: 0 0 6px; color: var(--ink-strong); }
-h2 { font-size: 16px; margin: 26px 0 10px; color: var(--ink-strong); }
-h3 { font-size: 15px; margin: 18px 0 6px; }
+/* 标题的层级靠字号 + 字重 + 紧字距，不靠换颜色（参考里的做法） */
+h1 { font-size: 25px; font-weight: 700; letter-spacing: var(--tracking);
+     margin: 0 0 6px; color: var(--ink-strong); }
+h2 { font-size: 17px; font-weight: 600; letter-spacing: var(--tracking);
+     margin: 28px 0 10px; color: var(--ink-strong); }
+h3 { font-size: 15px; font-weight: 600; margin: 18px 0 6px; }
 a { color: var(--brand); }
 .sub { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
 .muted { color: var(--muted); font-size: 13px; }
@@ -86,8 +97,10 @@ a { color: var(--brand); }
 .fact { margin: 4px 0; }
 .ttl { font-weight: 600; margin: 2px 0 6px; }
 .foot { color: var(--muted); font-size: 12px; margin-top: 26px; }
-.card { background: var(--card); border: 1px solid var(--line);
-        border-radius: var(--radius); padding: 14px 16px; margin: 10px 0; }
+/* 卡片：白底 + 极轻投影，不描边——描边加投影会显得脏（参考里也是只留投影） */
+.card { background: var(--card); border: 0;
+        border-radius: var(--radius); padding: 16px 18px; margin: 12px 0;
+        box-shadow: var(--shadow); }
 ul { margin: 6px 0; padding-left: 20px; }
 li { margin: 3px 0; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -130,8 +143,8 @@ REPORT = """
 .verdict.voided { background: var(--warn-bg); color: var(--warn-ink); }
 
 /* 分组：原生 <details>，不需要脚本；通过组默认收起（简报到 L1 的要求） */
-.group { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card);
-         margin: 10px 0; padding: 0 16px; }
+.group { border: 0; border-radius: var(--radius); background: var(--card);
+         margin: 12px 0; padding: 0 20px; box-shadow: var(--shadow); }
 .group > summary { cursor: pointer; padding: 13px 2px; font-weight: 600;
                    color: var(--ink-strong); list-style: none; }
 .group > summary::-webkit-details-marker { display: none; }
@@ -145,19 +158,19 @@ REPORT = """
 .group .card:last-of-type { border-bottom: 0; }
 
 .score { display: flex; align-items: baseline; gap: 10px; }
-.score b { font-size: 34px; line-height: 1; }
+.score b { font-size: 36px; line-height: 1; letter-spacing: var(--tracking); }
 .score span { color: var(--muted); font-size: 13px; }
 .chips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px;
         background: var(--chip-bg); color: var(--ink-soft); }
 .q { margin: 10px 0 4px; font-weight: 600; }
 textarea { width: 100%; min-height: 120px; padding: 10px 12px; font: inherit; font-size: 15px;
-           border: 1px solid var(--line-input); border-radius: 10px; resize: vertical;
+           border: 1px solid var(--line-input); border-radius: var(--radius-sm); resize: vertical;
            background: var(--card); }
 .submit-row { margin-top: 10px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-radius: 9px;
+button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-radius: var(--radius-sm);
          background: var(--brand); color: var(--on-brand); cursor: pointer; }
-.saved { background: var(--ok-bg); color: var(--ok-ink); border-radius: 10px;
+.saved { background: var(--ok-bg); color: var(--ok-ink); border-radius: var(--radius-sm);
          padding: 10px 12px; font-size: 14px; margin: 0 0 10px; }
 """
 
