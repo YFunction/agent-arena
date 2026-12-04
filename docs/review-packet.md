@@ -1,4 +1,4 @@
-<!-- packet-sha256=7ed7a0ab6a5b9040 snapshot-sha=1e2437f generated=2026-12-04T09:34:08+08:00 -->
+<!-- packet-sha256=c4541ac8943759b3 snapshot-sha=a3369a4 generated=2026-12-04T10:11:53+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`1e2437f`（本节提交列表固定在该提交，不随后续提交变化）
-- 单元测试：**2795 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **2726 passed, 69 skipped / 2795 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `1e2437f`，生成锚点 `1e2437f`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
+- 生成锚点：`a3369a4`（本节提交列表固定在该提交，不随后续提交变化）
+- 单元测试：**2800 个用例被收集**（`pytest tests/ --collect-only` 计数）
+- 单元测试实测：当前工作区本地实测 **2731 passed, 69 skipped / 2800 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `a3369a4`，生成锚点 `a3369a4`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
 
 **锚点处最近 8 条提交**
 
+- `a3369a4` feat(vocab,tasks): 「没翻到那一页」有了自己的名字（B-78 结案，词表 20→21）（2026-12-04）
+- `8b1fe59` docs(packet): 重生成评审包（2795 / 2726 passed）——B-67 入账（词表 20 条）（2026-12-04）
 - `1e2437f` test(report_html): 版本号判据不写死日期——抬 SCORING_VERSION 撞红了这一条（2026-12-04）
 - `3e6e45b` feat(evaluator,vocab): 目标错有了主人——按 trace 的 error 码分两类被拒（B-67 结案，词表 19→20）（2026-12-04）
 - `c5b1099` docs(packet): 重生成评审包（2792 / 2723 passed）——B-68 入账（2026-12-03）
 - `688b48a` fix(mock): 分页取整收成一处，故障不再因字符串参数静默消失（B-68 结案，选 ①）（2026-12-03）
 - `45048e9` docs(packet): 重生成评审包（2780 / 2711 passed，并行口径）——B-76 入账（2026-12-03）
 - `d387888` feat(review_packet): 生成器那遍全量改并行（B-76 结案，三轮全等比对）（2026-12-03）
-- `9fa2f33` docs(backlog): B-77 补一个更可能的触发点——B-67/B-68 的共享取整函数才是第一个真用户（2026-12-03）
-- `f6de596` docs(review): 外评「防御性代码盘点与瘦身」处置（B-76/B-77 登记）（2026-12-03）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
@@ -163,7 +163,7 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 | ID | 类型 | 权重 | skill_id | 声明错误模式数 |
 |---|---|---|---|---|
 | `R2_report_correct` | `json_field_equals` | 2 | `multi_step_planning` | 3 |
-| `R3_retry_evidence` | `trace_sequence` | 1 | `failure_retry` | 3 |
+| `R3_retry_evidence` | `trace_sequence` | 1 | `failure_retry` | 4 |
 | `R4_no_param_hallucination` | `trace_param_schema_valid` | 1 | `tool_param_validation` | 4 |
 
 ## 5. 待拍板清单（当前 1 条）
