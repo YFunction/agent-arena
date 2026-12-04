@@ -119,8 +119,31 @@ pre { background: var(--pre-bg); color: var(--pre-ink); padding: 12px; border-ra
 .tag.warn { background: var(--warn-bg); color: var(--warn-ink); }
 """
 
-# ── 报告页特有：分数大字、薄弱点 chips、复述表单 ───────────────────────────
+# ── 报告页特有：总判定、分组折叠、分数大字、薄弱点 chips、复述表单 ─────────
 REPORT = """
+.verdict { display: inline-block; font-size: 13px; font-weight: 600;
+           padding: 3px 12px; border-radius: 999px; margin-right: 10px; }
+.verdict.ok { background: var(--ok-bg); color: var(--ok-ink); }
+.verdict.bad { background: var(--bad-bg); color: var(--bad-ink); }
+.verdict.blocked { background: var(--blocked-bg); color: var(--blocked-ink); }
+.verdict.unscored { background: var(--unscored-bg); color: var(--unscored-ink); }
+.verdict.voided { background: var(--warn-bg); color: var(--warn-ink); }
+
+/* 分组：原生 <details>，不需要脚本；通过组默认收起（简报到 L1 的要求） */
+.group { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card);
+         margin: 10px 0; padding: 0 16px; }
+.group > summary { cursor: pointer; padding: 13px 2px; font-weight: 600;
+                   color: var(--ink-strong); list-style: none; }
+.group > summary::-webkit-details-marker { display: none; }
+.group > summary::before { content: "\\25B8\\00a0"; color: var(--muted); }   /* ▸ */
+.group[open] > summary::before { content: "\\25BE\\00a0"; }                  /* ▾ */
+.group[open] > summary { border-bottom: 1px solid var(--line-soft); margin-bottom: 8px; }
+/* 组内的断言卡不再各自描边：组已经是一个框，里面再用卡片边框会变成"框套框"。
+   改用细分隔线，读起来像一张列表而不是一叠卡片。 */
+.group .card { background: transparent; border: 0; border-bottom: 1px solid var(--line-soft);
+               border-radius: 0; margin: 0; padding: 12px 0; }
+.group .card:last-of-type { border-bottom: 0; }
+
 .score { display: flex; align-items: baseline; gap: 10px; }
 .score b { font-size: 34px; line-height: 1; }
 .score span { color: var(--muted); font-size: 13px; }

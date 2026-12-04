@@ -62,23 +62,81 @@ def _label(mapping: dict, key: str) -> str:
     return str(mapping.get(key) or key)
 
 
+def _verdict(report: dict) -> tuple[str, str]:
+    """一句话总判定 + 它的视觉档（前端简报 L0）。
+
+    四种，与四态**同名但不是四态本身**：总判定是「这份提交整体怎么样」，
+    四态是「每一条断言各自怎么样」。两者不能互相推导——全过必须有 fail=0 且无 blocked；
+    而"没判出来"不是"有缺陷"，它是"我们（或他）没给出足够证据"，措辞不能借失败的词。
+    """
+    score = report.get("score") or {}
+    if score.get("voided"):
+        # 按旧版本规则算的：重交一次就好，不是他的问题
+        return "本次不算数", "voided"
+    if score.get("disqualified"):
+        # 硬性要求没过 = 这份提交整体不合格，与"有缺陷"同属红色一档
+        # （它比单条 fail 更重，但视觉上不该另起一套颜色，否则四档变五档）
+        return "硬性要求没过", "bad"
+    by = score.get("by_state") or {}
+    if int(by.get("fail") or 0):
+        return "有缺陷", "bad"
+    if int(by.get("blocked") or 0) or int(by.get("unscored") or 0):
+        return "没判出来", "unscored"
+    if int(by.get("pass") or 0):
+        return "全过", "ok"
+    return "还没判", "blocked"
+
+
+# 分组的顺序就是优先级：**失败置顶**，其次两种"没判"，最后才是通过。
+# 通过组默认收起（简报 L1），但整份全是 pass 时展开——那时没有噪音要压，
+# 收起来反而让人多点一次才看到"我过了"。
+_GROUP_ORDER = ("fail", "blocked", "unscored", "pass")
+
+
+def _grouped_assertions(report: dict) -> str:
+    assertions = report.get("assertions") or []
+    if not assertions:
+        return ""
+    buckets: dict[str, list[dict]] = {}
+    for assertion in assertions:
+        buckets.setdefault(str(assertion.get("state") or "unscored"), []).append(assertion)
+    # 未知状态不许静默丢：单列一组放最后，宁可显示得难看，也不能让一条断言消失
+    extra = [k for k in buckets if k not in _GROUP_ORDER]
+    all_pass = set(buckets) == {"pass"}
+
+    out = ["<h2>逐项看</h2>"]
+    for state in _GROUP_ORDER + tuple(extra):
+        rows = buckets.get(state) or []
+        if not rows:
+            continue
+        opened = " open" if (state != "pass" or all_pass) else ""
+        out.append(f'<details class="group"{opened}>')
+        out.append(
+            f"<summary>{_esc(STATE_LABEL.get(state, state))} {len(rows)} 项</summary>"
+        )
+        out.extend(_assertion_card(a) for a in rows)
+        out.append("</details>")
+    return "".join(out)
+
+
 def _score_block(report: dict) -> str:
     score = report.get("score") or {}
     ratio = float(score.get("ratio") or 0.0)
     by_state = score.get("by_state") or {}
+    verdict, tone = _verdict(report)
     pieces = [
         f'<div class="score"><b>{ratio * 100:.0f}%</b>'
         f'<span>这道题这次拿到的分</span></div>'
     ]
-    chips = []
+    # 总判定排在四个计数前面：先回答"整体怎么样"，再给"各几条"
+    chips = [f'<span class="verdict {tone}">{_esc(verdict)}</span>']
     for state in ("pass", "fail", "blocked", "unscored"):
         count = int(by_state.get(state) or 0)
         if count:
             chips.append(f'<span class="chip">{_esc(STATE_LABEL[state])} {count} 项</span>')
     if score.get("voided"):
-        chips.append('<span class="chip">本次不算数（按旧版本交的，需重交）</span>')
-    if score.get("disqualified"):
-        chips.append('<span class="chip">有一项硬性要求没过</span>')
+        # 徽标已经说了「本次不算数」，这里补的是**为什么**（按旧版本规则算的），不是重复结论
+        chips.append('<span class="chip">按旧版本规则算的，重交一次即可</span>')
     if chips:
         pieces.append('<div class="chips">' + "".join(chips) + "</div>")
     return '<div class="card">' + "".join(pieces) + "</div>"
@@ -367,22 +425,25 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
     submission = report.get("submission") or {}
     tid = task_id or str(submission.get("task_id") or "")
     title = task_title or "这次提交的诊断报告"
+    # 提交时间（简报 L0 要求）：只取到分钟，时区保留原样不猜
+    evaluated = str(submission.get("evaluated_at") or "").strip()
+    when = f" · {_esc(evaluated[:16].replace('T', ' '))}" if evaluated else ""
 
     parts = [
         "<!DOCTYPE html>",
         '<html lang="zh-CN"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>{_esc(title)}</title>",
-        f"<style>{_CSS}</style>",
+        # 版心走令牌：报告页比做题页宽（1080），但仍是单栏——
+        # 双栏会让"期望 vs 实际"从面贴面变成上下堆叠，那是 L2 要守的东西。
+        f"<style>{_CSS}main{{--measure:1080px;}}</style>",
         "</head><body><main>",
         f"<h1>{_esc(title)}</h1>",
-        f'<p class="sub">题目 <code>{_esc(tid)}</code> 的诊断结果 · 这份文件可以离线打开</p>',
+        f'<p class="sub">题目 <code>{_esc(tid)}</code> 的诊断结果 · 这份文件可以离线打开{when}</p>',
         _score_block(report),
         _all_pass_block(report),
-        "<h2>逐项看</h2>",
+        _grouped_assertions(report),
     ]
-    for assertion in report.get("assertions") or []:
-        parts.append(_assertion_card(assertion))
     parts.append(_skill_block(report))
     parts.append(_no_skill_block(report))
     parts.append(_trace_block(report))
