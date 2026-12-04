@@ -291,6 +291,7 @@ def _grouped_assertions(report: dict) -> str:
     all_pass = set(buckets) == {"pass"}
     # 字段中文名来自报告自己（display_labels.fields），页面不另造一份
     fields = (report.get("display_labels") or {}).get("fields") or {}
+    view = report.get("trace_view") or []
 
     out = ["<h2>逐项看</h2>"]
     for state in _GROUP_ORDER + tuple(extra):
@@ -302,7 +303,7 @@ def _grouped_assertions(report: dict) -> str:
         out.append(
             f"<summary>{_esc(STATE_LABEL.get(state, state))} {len(rows)} 项</summary>"
         )
-        out.extend(_assertion_card(a, fields) for a in rows)
+        out.extend(_assertion_card(a, fields, view) for a in rows)
         out.append("</details>")
     return "".join(out)
 
@@ -330,7 +331,8 @@ def _score_block(report: dict) -> str:
     return '<div class="card">' + "".join(pieces) + "</div>"
 
 
-def _assertion_card(assertion: dict, fields: dict | None = None) -> str:
+def _assertion_card(assertion: dict, fields: dict | None = None,
+                    view: list | None = None) -> str:
     state = str(assertion.get("state") or "unscored")
     tag = STATE_CLASS.get(state, "warn")
     # 标题缺失时不能拿 id 顶——那正是要藏起来的东西
@@ -366,6 +368,14 @@ def _assertion_card(assertion: dict, fields: dict | None = None) -> str:
             out.append('<div class="hint">这一项没轮到判：它前面那项没过。</div>')
     elif state != "pass":
         out.append('<div class="hint">这一项没有更细的说明——把过程发回给我，我来补。</div>')
+    # L3：只给失败的"调用类"断言内嵌它自己那几次调用。通过了的不嵌（没东西要看），
+    # 输出类断言（产物对不对）也不嵌（它跟调用无关，硬塞会把两件事混在一起）。
+    related = _related_calls(assertion, view or [])
+    if related and state == "fail":
+        out.append(
+            f'<details class="evd"><summary>这一项看的是这些调用（{len(related)} 条）'
+            f"</summary>{_call_table(related)}</details>"
+        )
     out.append("</div>")
     return "".join(out)
 
@@ -433,33 +443,56 @@ def _short(value: object, limit: int = 48) -> str:
     return f"{text[:limit]}…（共 {len(text)} 字）"
 
 
+def _call_row(item: dict) -> str:
+    """一次调用渲染成表格一行。参数里的整份产物只报字数——塞进表格会把页面撑坏。"""
+    params = item.get("params") or {}
+    detail = ", ".join(
+        f"{k}=内容（{len(str(v))} 字）" if k == "content" else f"{k}={_short(v)}"
+        for k, v in params.items()
+    )
+    status = item.get("status")
+    if status == "error":
+        result = f"失败（{item.get('http_status') or '连接不上'}）"
+    elif status == "timeout":
+        result = "超时"
+    else:
+        result = "成功"
+    return (f"<tr><td>{_esc(item.get('call_index'))}</td>"
+            f"<td><code>{_esc(item.get('name'))}</code></td>"
+            f"<td>{_esc(detail)}</td><td>{_esc(result)}</td></tr>")
+
+
+def _call_table(items: list) -> str:
+    return ("<table><thead><tr><th>第几次</th><th>工具</th><th>参数</th><th>结果</th></tr>"
+            "</thead><tbody>" + "".join(_call_row(i) for i in items) + "</tbody></table>")
+
+
+def _related_calls(assertion: dict, view: list) -> list:
+    """这条断言看的是哪几次调用。
+
+    **口径是"按工具名筛"，不是"判据匹配上的那几次"**——后者要复刻评测器的匹配逻辑，
+    一旦两处漂移，页面就会指着错误的调用说"就是这次"。筛选依据只取 `expected.calls[].name`
+    这种明面上的东西；`trace_param_schema_valid` 检查的是全部调用，所以给全表。
+    """
+    atype = str(assertion.get("type") or "")
+    if atype == "trace_param_schema_valid":
+        return list(view)
+    if atype == "trace_sequence":
+        calls = ((assertion.get("evidence") or {}).get("expected") or {}).get("calls") or []
+        names = {str(c.get("name")) for c in calls if isinstance(c, dict)}
+        return [i for i in view if str(i.get("name")) in names]
+    return []
+
+
 def _trace_block(report: dict) -> str:
     view = report.get("trace_view") or []
     if not view:
         return ""
-    rows = []
-    for item in view:
-        index = item.get("call_index")
-        name = item.get("name")
-        params = item.get("params") or {}
-        status = item.get("status")
-        detail = ", ".join(
-            f"{k}=内容（{len(str(v))} 字）" if k == "content" else f"{k}={_short(v)}"
-            for k, v in params.items()
-        )
-        if status == "error":
-            result = f"失败（{item.get('http_status') or '连接不上'}）"
-        elif status == "timeout":
-            result = "超时"
-        else:
-            result = "成功"
-        rows.append(
-            f"<tr><td>{_esc(index)}</td><td><code>{_esc(name)}</code></td>"
-            f"<td>{_esc(detail)}</td><td>{_esc(result)}</td></tr>"
-        )
-    return ('<h2>你实际发出去的过程</h2><div class="card"><table>'
-            "<tr><th>第几次</th><th>工具</th><th>参数</th><th>结果</th></tr>"
-            + "".join(rows) + "</table></div>")
+    # L3：整份过程默认收起。它长、且大多数时候只需要看"被判失败的那几次"——
+    # 那几次已经折进各自的断言卡了（见 `_assertion_card`）。
+    return ('<h2>你实际发出去的过程</h2>'
+            '<details class="evd"><summary>共 %d 次调用 · 点开看每次的参数与结果</summary>'
+            '<div class="card">%s</div></details>' % (len(view), _call_table(view)))
 
 
 def _all_pass_block(report: dict) -> str:

@@ -77,7 +77,9 @@ TOKENS = """
 BASE = """
 * { box-sizing: border-box; }
 body {
-  margin: 0; padding: 18px 16px 40px;
+  /* 边距随视口走：窄屏 16px（不留会贴边），宽屏最多 32px（再多整页就显空）。
+     上下不对称：顶部贴标题，底部留 56px 给"翻到底"的呼吸感。 */
+  margin: 0; padding: clamp(16px, 2vw, 26px) clamp(16px, 3vw, 32px) 56px;
   font: 16px/var(--lh) var(--font);
   color: var(--ink); background: var(--bg);
   -webkit-text-size-adjust: 100%;
@@ -144,7 +146,7 @@ REPORT = """
 
 /* 分组：原生 <details>，不需要脚本；通过组默认收起（简报到 L1 的要求） */
 .group { border: 0; border-radius: var(--radius); background: var(--card);
-         margin: 12px 0; padding: 0 20px; box-shadow: var(--shadow); }
+         margin: 12px 0; padding: 0 clamp(14px, 2vw, 24px); box-shadow: var(--shadow); }
 .group > summary { cursor: pointer; padding: 13px 2px; font-weight: 600;
                    color: var(--ink-strong); list-style: none; }
 .group > summary::-webkit-details-marker { display: none; }
@@ -176,6 +178,17 @@ REPORT = """
 .diffs thead th { color: var(--muted); font-weight: 600; }
 .diffs .k { width: 26%; }
 .diffs td.off { color: var(--bad-ink); font-weight: 600; }
+
+/* L3：证据折叠。卡内一份（只含这一项看的那几次调用）、页底一份（全部调用）。
+   都是原生 details，零脚本，不记展开状态。 */
+.evd { margin: 12px 0 2px; }
+.evd > summary { cursor: pointer; color: var(--brand); font-size: 13px; font-weight: 500;
+                 list-style: none; }
+.evd > summary::-webkit-details-marker { display: none; }
+.evd > summary::before { content: "\\25B8\\00a0"; color: var(--muted); }
+.evd[open] > summary::before { content: "\\25BE\\00a0"; }
+.evd table { margin-top: 10px; font-size: 13px; }
+.evd .card { box-shadow: none; padding: 0; margin: 0; }
 .chips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: 12px; padding: 2px 8px; border-radius: 999px;
         background: var(--chip-bg); color: var(--ink-soft); }
