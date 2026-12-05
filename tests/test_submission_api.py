@@ -165,6 +165,26 @@ def test_post_returns_report_that_passes_schema(live):
     assert body["score"]["ratio"] == 1.0
 
 
+def test_a_machine_without_git_still_gets_a_usable_report(live, monkeypatch):
+    """读不到仓库版本时，**学生的卷子照样要能判**（B-88）。
+
+    这条是被一次真人走查撞出来的：服务端进程读不到 `git`（PATH 里没有、或根本不在仓里跑），
+    `repo_head()` 按契约回 `unknown`，而 schema 只认十六进制 —— 于是**做完题的人在交卷时**
+    拿到 422「报告不符合 schema」。看起来像他交错了东西，其实是**生产方与契约互相矛盾**：
+    代码注释写着"取不到就给 unknown 而不是编一个"，schema 却把这个诚实值判成非法。
+
+    判据两层：① 交卷成功、报告过 schema；② 那个值确实是 `unknown`——
+    不许为了过校验去造一个哈希（造了就等于把"这是哪版任务"记成假的）。
+    """
+    monkeypatch.setattr(api, "repo_head", lambda: "unknown")
+    payload = _payload(_fixture("raw-perfect"))
+    payload.pop("task_git_hash", None)      # 走"提交里没带 → 现场取"那条路
+    status, body = live.call("POST", "/submissions", payload)
+    assert status == 201, body
+    dr.validate_report(body)
+    assert body["submission"]["task_git_hash"] == "unknown"
+
+
 def test_get_reads_back_the_same_report(live):
     raw = _fixture("raw-perfect")
     _, posted = live.call("POST", "/submissions", _payload(raw))
