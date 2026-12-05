@@ -142,6 +142,33 @@ def test_the_empty_explanation_is_written_once_not_once_per_skill(env):
     assert "做过带这个技能的题" not in page, "行内那半句删掉后又被加回来了"
 
 
+def test_a_mastery_row_with_evidence_is_wrapped_like_an_empty_one(env):
+    """**有证据**的技能行同样要套 `.skill-row`，而且整页的 div 必须开闭平衡。
+
+    这里漏过一次，症状不是"少一条线"而是**整页结构塌掉**：有证据那一支只写了
+    `<div class="top">` 开头、末尾却收 `</div></div>`，每行平白多一个闭合标签，
+    第一行结束就把外层 `.card` 关掉了。于是第三行落到卡片外面、铺满整页宽、
+    连左栏都盖住（用户截图原话「下面那一条太宽了，显得突兀」）。
+
+    上面那条空用户的用例抓不到它——空用户走 `p is None` 的分支，那一支本来就对。
+    平衡断言是最硬的判据：把开标签删掉，它立刻红。
+    """
+    token = _submit(env, "u-1", pages=1, content={"valid_count": 9})
+    status, page = env.call("GET", f"/s/{token}/progress")
+    assert status == 200
+    conn = env.conn()
+    try:
+        rows = hosting.mastery_of(conn, "u-1")
+        with_evidence = [row for row in rows if row["p"] is not None]
+    finally:
+        conn.close()
+    assert with_evidence, "这个用户应该有证据，否则用例测的还是空分支"
+    body = page.split("<main>", 1)[1].split("</main>", 1)[0]
+    assert body.count('<div class="skill-row">') == len(rows), "技能行数与数据不符"
+    assert body.count("<div") == body.count("</div>"), \
+        "div 开闭不平衡——多余的 </div> 会提前关掉外层卡片，后面的行就铺到整页宽"
+
+
 def test_the_mastery_page_keeps_its_rules_in_one_place(env):
     """「用户须知」必须真讲清四条：数怎么来的、为什么会掉、空着是什么、没有排名。
 

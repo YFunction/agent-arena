@@ -1109,7 +1109,12 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
             )
             continue
         width = max(0, min(100, round(p * 100)))
-        lines = [f'<div class="top"><span>{html.escape(str(row["skill"]))}</span>'
+        # 开标签必须给 `.skill-row`：只写 `.top` 再把 `</div></div>` 收尾，等于每行多一个
+        # 闭合标签，第一行末尾就把外层 `.card` 关掉了——后面的行直接铺到整页宽、连左栏都盖住
+        # （用户截图原话「下面那一条太宽了，显得突兀」）。`p is None` 的分支一直是对的，
+        # 只有有证据的这一支漏了，所以空用户那条用例看不出来。
+        lines = [f'<div class="skill-row"><div class="top">'
+                 f'<span>{html.escape(str(row["skill"]))}</span>'
                  f'<span class="p">{p:.2f}</span></div>',
                  f'<div class="bar"><span style="width:{width}%"></span></div>',
                  '<div class="note">'
