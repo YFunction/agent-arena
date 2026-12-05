@@ -211,9 +211,12 @@ REPORT = """
 .group[open] > summary::before { content: "\\25BE\\00a0"; }                  /* ▾ */
 .group[open] > summary { border-bottom: 1px solid var(--line-soft); margin-bottom: 8px; }
 /* 组内的断言卡不再各自描边：组已经是一个框，里面再用卡片边框会变成"框套框"。
-   改用细分隔线，读起来像一张列表而不是一叠卡片。 */
+   改用细分隔线，读起来像一张列表而不是一叠卡片。
+   **左右要留 10px**（用户原话「让这几个字往右边移动一点」）：之前是 `12px 0`，
+   文字直接顶着组的左内边，标题看起来像贴在框线上。border-bottom 画在 padding 之外，
+   所以线仍然从框的左边通到右边，只是文字退进来一点。 */
 .group .card { background: transparent; border: 0; border-bottom: 1px solid var(--line-soft);
-               border-radius: 0; margin: 0; padding: 12px 0; }
+               border-radius: 0; margin: 0; padding: 12px 10px; }
 .group .card:last-of-type { border-bottom: 0; }
 
 .score { display: flex; align-items: baseline; gap: 10px; }
