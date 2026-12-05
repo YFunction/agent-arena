@@ -55,6 +55,7 @@ python /abs/path/to/agent-arena/tools/mutations/mutate_locate.py   # 绝对路�
 | `mutate_smoke.py` | 上线自检退化（报告页不看 L2 / 失败不带进度 / 报错不说是哪个地址 / 最后一步悄悄不跑 / `detail` 恒空）（5 组） | B-85 |
 | `mutate_landing.py` | 做题页三栏（标号错序 / 预告泄期望值 / 题面压成一段 / 忘了判已交卷 / 窄屏不回落 / 分栏挪进共享层）（6 组） | B-86 |
 | `mutate_pages.py` | 掌握度/复习页/导航（没证据写 0 / 页面自己重算 P / 折旧编数 / 今天与后面几天重叠 / 当前页做成链接 / 导出报告塞导航）（6 组） | B-87 |
+| `mutate_gitfallback.py` | 版本锚点兜底（契约只认十六进制 / 兜底时造哈希）（2 组） | B-88 |
 
 > **判定只有一处实现（2026-11-18 / round-102 统一）**：所有脚本的 `DETECTED` / `MISSED` / `INVALID`
 > 都由 `tools/mutations/_runner.py` 的 `judge()` 给，各脚本里只剩「变异长什么样」。
