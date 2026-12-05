@@ -561,3 +561,23 @@ def series_for_lambdas(
         lam: replay(evidence, user_id=user_id, skill_id=skill_id, lam=lam, p0=p0)
         for lam in lambdas
     }
+
+
+def trend_text(series: MasterySeries) -> str:
+    """趋势的**唯一**说法：一步不给箭头（一步看不出趋势），多步给 首 → 末。
+
+    为什么放在这里而不是各页面自己拼：掌握度页与 `scripts/mastery_scorecard.py` 都要这一句。
+    两处各写一份，改口径时必然只改一处——而"这次是涨还是跌"是学生最先看的那一眼。
+    """
+    if not series.steps:
+        return "还没有可用的证据"
+    if len(series.steps) == 1:
+        return "首次观测"
+    first, last = series.steps[0].p_after, series.steps[-1].p_after
+    if last > first:
+        arrow = "↑"
+    elif last < first:
+        arrow = "↓"
+    else:
+        arrow = "→"
+    return f"{arrow} {first:.2f} → {last:.2f}"

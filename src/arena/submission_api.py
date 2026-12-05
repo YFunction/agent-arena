@@ -1043,6 +1043,10 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
 
+        if len(parts) == 3 and parts[2] in ("progress", "review"):
+            self._send_personal_page(session, parts[2])
+            return
+
         if len(parts) == 2:
             task = sessions.task(session["task_id"])
             # 复习项与"已交卷"状态都在库里：这一页是学习者唯一会自己回访的地方，
@@ -1183,6 +1187,31 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
+    def _send_personal_page(self, session: dict, what: str) -> None:
+        """`/s/<token>/progress`（掌握度）与 `/s/<token>/review`（复习）。
+
+        **两条路都只认 token，不认 submission_id**：掌握度与复习都是"这个人"的属性，
+        而这个人是谁由手上那条链接决定。所以没交卷也能看（全空的表本身就是一句回答：
+        "还没有证据"），不需要先交一份才允许看自己。
+
+        **只有查看，没有写**：复习项的「做完了」仍走既有的 `/s/<token>/review/<id>/done`
+        （B-08c），这里不给新写入口——一个 GET 页面能改状态，就会被浏览器预抓触发。
+        """
+        root = f"/s/{session['token']}"
+        conn = self.ctx["conn_factory"]()
+        try:
+            at = _utcnow()          # 本模块统一的时刻口径（`Z` 结尾的 UTC）
+            if what == "progress":
+                rows = hosting.mastery_of(conn, session["user_id"], as_of=at)
+                page = hosting.render_mastery_page(session["user_id"], rows,
+                                                   root=root, as_of=at)
+            else:
+                data = hosting.review_page_of(conn, session["user_id"], at=at)
+                page = hosting.render_review_page(session["user_id"], data, root=root)
+        finally:
+            conn.close()
+        self._send_html(200, page)
+
     def _send_report_html(self, submission_id: str, *, token: str | None = None,
                           recall_flash: str | None = None) -> None:
         """把报告渲染成一页 HTML 直接返回——浏览器打开就能看，不用先存文件再跑命令。
@@ -1219,6 +1248,9 @@ class _Handler(BaseHTTPRequestHandler):
             report, task_title=title, task=task,
             recall_action=(f"/s/{token}/report/recall" if token else None),
             recall=recall, recall_flash=recall_flash,
+            # 导航只在"从链接进来的这一路"给：助教按 id 抽查那一页和导出的单文件
+            # 都没有"做题/复习"可跳，摆上去就是三个 404
+            nav=(hosting.nav_html(f"/s/{token}", "report") if token else None),
         ))
 
     def _send_reappraisals(self, submission_id: str) -> None:

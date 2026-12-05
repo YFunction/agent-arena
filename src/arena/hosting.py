@@ -998,6 +998,272 @@ main { --measure: 1180px; }
 """
 
 
+# ── 四页导航（做题 / 报告 / 掌握度 / 复习）──────────────────────────────────
+
+_NAV_ITEMS = (("today", "做题", ""), ("report", "我的报告", "/report"),
+              ("progress", "掌握度", "/progress"), ("review", "复习", "/review"))
+
+
+def nav_html(root: str, current: str) -> str:
+    """四页导航。`root` 是 `/s/<token>`——**只有路径，不带主机**。
+
+    不带主机是刻意的：报告页会被学生单独存下来，也可能经反向代理换个域名访问；
+    写死 `http://<host>` 会在换端口、换域名那天全部失效，而只写路径在任何入口都成立。
+    """
+    parts = []
+    for key, label, suffix in _NAV_ITEMS:
+        text = html.escape(label)
+        if key == current:
+            parts.append(f'<span aria-current="page">{text}</span>')
+        else:
+            parts.append(f'<a href="{html.escape(f"{root}{suffix}")}">{text}</a>')
+    return '<nav class="nav">' + "".join(parts) + "</nav>"
+
+
+# 掌握度 / 复习两页共用的一小层样式：条形与列表。住在这里而不是 `ui.py`，
+# 因为它们只属于这两屏；共享层放的是"四个页面都有"的东西（导航就在那里）。
+_PAGES_CSS = """
+main { --measure: 900px; }
+.bar { height: 8px; border-radius: 999px; background: var(--line-soft); overflow: hidden;
+       margin: 6px 0 4px; }
+.bar > span { display: block; height: 100%; background: var(--brand); border-radius: 999px; }
+.skill-row { border-bottom: 1px solid var(--line-soft); padding: 12px 0; }
+.skill-row:last-child { border-bottom: 0; }
+.skill-row .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.skill-row .p { font-weight: 700; font-size: 18px; }
+.queue-row { padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+.queue-row:last-child { border-bottom: 0; }
+.recall-item { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.recall-item:last-child { border-bottom: 0; }
+"""
+
+
+def mastery_of(conn, user_id: str, *, as_of: str | None = None) -> list[dict]:
+    """这个人每个技能的掌握度。**没有证据的技能 `p` 是 `None`，不是 0**。
+
+    为什么两页要分开：掌握度回答"我会不会"，复习回答"我现在该做什么"。
+    合成一屏的前提是两边的口径一致，而它们的口径本来就不一致（P 是累计量，
+    队列是当日截断），合在一起迟早出现"表上 0.2 却说今天没事做"。
+
+    三件事都不在这里算：
+    - P 与序列：`mastery.build_series`（从 submissions 重放）；
+    - 衰减：`mastery.decayed_at`（无卡不衰减、时间倒流报错）；
+    - 趋势文案：`mastery.trend_text`。
+    这一层只把结果摆到行里——重算一遍就是给自己造第二真相源。
+    """
+    from . import mastery as m
+    from .diagnosis_report import load_skill_labels
+
+    labels = load_skill_labels()          # 中文名只许一个来源；页面绝不露英文 id
+    rows: list[dict] = []
+    for skill_id, label in labels.items():
+        series = m.build_series(conn, user_id, skill_id)
+        row = {
+            "skill_id": skill_id,
+            "skill": label,
+            "p": series.p,
+            "observations": len(series.steps),
+            "trend": m.trend_text(series),
+            "decayed": None,
+            "decay_note": "",
+            "gate_bad": sum(1 for step in series.steps if step.gate_status != "ok"),
+            "last_at": series.steps[-1].at if series.steps else "",
+        }
+        if series.p is not None and as_of:
+            try:
+                _series, dec = m.decayed_at(conn, user_id, skill_id, as_of=as_of)
+                if dec.applied:
+                    row["decayed"] = dec.p_effective
+                else:
+                    # 没有卡 / 时间倒流等：如实说原因，不给一个看着像衰减过的数
+                    row["decay_note"] = dec.reason
+            except Exception as exc:                      # noqa: BLE001 - 见上：宁可少一行
+                row["decay_note"] = str(exc)
+        rows.append(row)
+    return rows
+
+
+def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
+                        as_of: str | None = None) -> str:
+    """掌握度页。**不排名、不出现别人的数、不出现机器码**（技能名走词表）。"""
+    blocks = []
+    for row in rows:
+        p = row["p"]
+        if p is None:
+            blocks.append(
+                '<div class="skill-row"><div class="top">'
+                f'<span>{html.escape(str(row["skill"]))}</span>'
+                '<span class="muted">还没有可用的证据</span></div>'
+                '<div class="note">做过带这个技能的题之后，这里才会有数——'
+                "空着不是 0 分，是还没看到。</div></div>"
+            )
+            continue
+        width = max(0, min(100, round(p * 100)))
+        lines = [f'<div class="top"><span>{html.escape(str(row["skill"]))}</span>'
+                 f'<span class="p">{p:.2f}</span></div>',
+                 f'<div class="bar"><span style="width:{width}%"></span></div>',
+                 '<div class="note">'
+                 f'{html.escape(str(row["observations"]))} 次观察　'
+                 f'{html.escape(str(row["trend"]))}']
+        if row["decayed"] is not None:
+            lines.append(f'　按今天算已降到 {row["decayed"]:.2f}')
+        if row["decay_note"]:
+            lines.append(f'　（没按时间折旧：{html.escape(str(row["decay_note"]))}）')
+        if row["gate_bad"]:
+            lines.append(f'　· 其中 {row["gate_bad"]} 份整份不合格，证据仍计入')
+        lines.append("</div></div>")
+        blocks.append("".join(lines))
+
+    empty = ('<div class="card muted">你还没有交过卷——掌握度不猜，'
+             "等你做完第一道题。</div>") if not any(
+        row["p"] is not None for row in rows) else ""
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>掌握度</title>
+<style>{ui.STYLE}{_PAGES_CSS}</style></head>
+<body><main>
+{nav_html(root, "progress")}
+<h1>掌握度</h1>
+<div class="sub">按技能分开记：每个技能只看它自己的证据，不看别人的。{html.escape(user_label(as_of))}</div>
+{empty}
+<div class="card">{"".join(blocks) or '<div class="muted">还没有技能记录。</div>'}</div>
+<h2>这张表怎么读</h2>
+<div class="card muted">
+每次交卷都会给"这个技能"加一条证据：过得多、分数高，数往上走；错了往下走，但不会一跳到底。
+时间久了会自然往下掉（所以旁边还写着"按今天算"的值）——那是遗忘，不是你退步。
+<b>这里没有排名</b>：别人做到多少，这张表不显示，也不参与任何评比。
+</div>
+</main></body></html>
+"""
+
+
+def user_label(as_of: str | None) -> str:
+    """页面上那句时刻说明。**没有 as_of 就不提时间**（不提比写错强）。"""
+    return f"掌握度截至 {as_of[:16].replace('T', ' ')}。" if as_of else ""
+
+
+def review_page_of(conn, user_id: str, *, at: str) -> dict:
+    """复习页的三块：今天该复习、后面几天、复述历史。
+
+    三块各有各的来源，**一块都不在这里重算**：
+    - 今天：`review_of`（内部走 `reminder.build_reminder` → `scheduler.take_daily`，
+      排序与每日上限只有那一处实现）；
+    - 后面几天：同表里还没到期的 pending 项，只做展示排序（按解析后的时刻，不按字符串）；
+    - 复述：`recalls_of`（"满分却没讲"必须出现在表里）。
+    """
+    from . import mastery as m
+    from . import reminder
+
+    review = review_of(conn, user_id, at=at)
+    now = m.parse_instant(at)
+    names = {row["skill_id"]: row["name"]
+             for row in conn.execute("SELECT skill_id, name FROM skills")}
+    titles = {row["task_id"]: row["title"]
+              for row in conn.execute("SELECT task_id, title FROM tasks")}
+    shown = {str(row.get("review_id")) for row in (review or {}).get("today") or []}
+    upcoming: list[dict] = []
+    for item in store.list_review_items(conn, user_id, status="pending"):
+        if str(item["review_id"]) in shown:
+            continue
+        try:
+            due = m.parse_instant(str(item["due"]))
+        except m.MasteryError:
+            continue                    # 认不出时刻的项不猜、不显示（同 trend 的规矩）
+        upcoming.append({
+            "review_id": str(item["review_id"]),
+            "skill": names.get(item["skill_id"], ""),
+            "kind_label": reminder.KIND_LABELS.get(str(item["kind"]), "练习"),
+            "task_title": titles.get(str(item["task_id"] or ""), ""),
+            "due": due,
+            "due_text": _due_text(due, now),
+        })
+    upcoming.sort(key=lambda row: (row["due"], row["review_id"]))
+    return {"review": review, "upcoming": upcoming,
+            "recalls": recalls_of(conn, user_id, limit=10)}
+
+
+def _due_text(due, now) -> str:
+    """还没到期的那几项怎么说。**不用"逾期"那套词**——它们还没到期。
+
+    只有日期不够：今天的项和"今天晚些时候"的项打印出来都是 `12-05`，
+    读起来像"今天有、但今天又没有"（`review_of` 只算 due<=now 的）。所以按天差说人话。
+    """
+    days = (due.date() - now.date()).days
+    if days <= 0:
+        return "今天晚些时候"
+    if days == 1:
+        return "明天"
+    return f"{due.month}月{due.day}日"
+
+
+def render_review_page(user_id: str, data: dict, *, root: str) -> str:
+    """复习页。今天那一块直接复用做题页的实现（同一句话、同一个「做完了」按钮）。"""
+    today = _review_block(data.get("review"), root=root)
+
+    upcoming_rows = []
+    for row in data.get("upcoming") or []:
+        title = f"（{row['task_title']}）" if row["task_title"] else ""
+        upcoming_rows.append(
+            f'<div class="queue-row">{html.escape(row["skill"])}　'
+            f'{html.escape(row["kind_label"])}{html.escape(title)}　'
+            f'<span class="muted">{html.escape(row["due_text"])}</span></div>'
+        )
+    upcoming = (
+        '<h2>后面几天</h2><div class="card">'
+        f'{"".join(upcoming_rows)}'
+        '<div class="note">这些还没到期，今天不推你。它们不会丢——'
+        "到期那天会出现在上面那一块。</div></div>"
+    ) if upcoming_rows else ""
+
+    told = sum(1 for row in data.get("recalls") or [] if row["text"])
+    silent_perfect = [row for row in data.get("recalls") or []
+                      if not row["text"] and (row["ratio"] or 0) >= 1.0]
+    recall_rows = []
+    for row in data.get("recalls") or []:
+        score = "—" if row["ratio"] is None else f"{row['ratio']:.2f}"
+        when = str(row["at"])[:16].replace("T", " ")
+        if row["text"]:
+            body = (
+                f'<details class="evd"><summary>讲过（{len(row["text"])} 字）· 点开看原文'
+                f'</summary><div class="note">{html.escape(str(row["text"]))}</div></details>'
+            )
+            state = ""
+        elif (row["ratio"] or 0) >= 1.0:
+            state = '<span class="tag warn">满分却没讲</span>'
+            body = '<div class="note">这一份全对，但还没讲过——先问它一句"你是怎么做的"。</div>'
+        else:
+            state = '<span class="tag unscored">没讲</span>'
+            body = ""
+        recall_rows.append(
+            f'<div class="recall-item"><div class="top">{when}　{html.escape(row["task_id"])}'
+            f'　<b>{score}</b>　{state}</div>{body}</div>'
+        )
+    recalls = (
+        '<h2>讲过的与没讲的</h2><div class="card">'
+        f'{"".join(recall_rows)}'
+        f'<div class="note">最近 {len(data.get("recalls") or [])} 份提交里讲过 {told} 份。'
+        + (f"其中 {len(silent_perfect)} 份是满分却没讲。" if silent_perfect else "")
+        + "</div></div>"
+    ) if recall_rows else '<h2>讲过的与没讲的</h2><div class="card muted">还没有提交记录。</div>'
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>复习</title>
+<style>{ui.STYLE}{_PAGES_CSS}</style></head>
+<body><main>
+{nav_html(root, "review")}
+<h1>复习</h1>
+<div class="sub">今天做什么、以后几天有什么、哪些题你讲得出来。</div>
+{today or '<div class="card">今天没有要复习的。</div>'}
+{upcoming}
+{recalls}
+</main></body></html>
+"""
+
+
 def render_landing(session: dict, public_task: dict, base_url: str, *,
                    review: dict | None = None, report_url: str | None = None,
                    since_last: dict | None = None, just_marked: bool = False,
@@ -1027,6 +1293,9 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
     """
     token = session["token"]
     root = f"{base_url.rstrip('/')}/s/{token}"
+    # 导航用**只有路径**的根：站点可能换端口、经反向代理换域名，
+    # 而 `root` 那份绝对地址是给"贴给助手的那段话"用的（助手需要一个能直接打的地址）。
+    path_root = f"/s/{token}"
     title = html.escape(str(public_task.get("title") or session["task_id"]))
     # 题面先保持原样：`relay` 整段会在模板里被 `html.escape` 一次。
     # 在这里先转一次会变成 `&amp;lt;`——学习者看到的是一串实体，而不是题面。
@@ -1133,6 +1402,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 <title>{title}</title>
 <style>{ui.STYLE}{_LANDING_CSS}</style></head>
 <body><main>
+{nav_html(path_root, "today")}
 <h1>{title}</h1>
 <div class="muted">{subtitle}</div>
 {head}
@@ -1140,6 +1410,6 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 {marked}
 {_progress_block(since_last)}
 {_others_block(others, base_url=base_url)}
-{_review_block(review, root=root)}
+{_review_block(review, root=path_root)}
 </main></body></html>
 """

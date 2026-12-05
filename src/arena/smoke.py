@@ -283,6 +283,20 @@ def _walk(client: _Client, admin_token: str, task_id: str, steps: list[Step]) ->
             fail(title, f"报告页缺 {what}（找不到 {need!r}）")
     ok(title, "L0 总判定 / L1 分组 / L2 对照 / L3 证据，零脚本零外链")
 
+    # ── 12a. 掌握度 / 复习：学生侧最后两屏，四条路由都得活着 ─────────────
+    # 这两屏只读"这个人"的属性，所以没交卷也打得开；但它们各自要读一个真库
+    # （重放 P / 读复习队列表），坏起来是 500 而不是空页——自检必须替人先撞一次。
+    title = "掌握度与复习页"
+    for suffix, mark in (("/progress", "掌握度"), ("/review", "复习")):
+        status, _head, page = client.request("GET", f"/s/{token}{suffix}")
+        _expect_status(f"{title}（{suffix}）", 200, status, page)
+        _script_free(f"{title}（{suffix}）", page)
+        if f'<nav class="nav">' not in page:
+            fail(title, f"{suffix} 没有四页导航——从这一屏回不到做题和报告")
+        if f'aria-current="page">{mark}<' not in page:
+            fail(title, f"{suffix} 的导航没标出当前页")
+    ok(title, "两屏都活着、都带导航，且零脚本")
+
     # ── 12. 回访：交过卷的页面先给报告 ───────────────────────────────────
     title = "回访时先给报告入口"
     status, _head, page = client.request("GET", f"/s/{token}")

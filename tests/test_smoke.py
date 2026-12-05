@@ -46,12 +46,12 @@ def live(tmp_path_factory):
 
 
 def test_the_whole_path_from_link_to_report_is_walked(live):
-    """15 步一个不少——少一步就等于少一块"上线前真的验过"的地方。"""
+    """16 步一个不少——少一步就等于少一块"上线前真的验过"的地方。"""
     host, port = live
     steps = smoke.run(host, port, ADMIN)
     titles = [step.title for step in steps]
 
-    assert len(steps) == 15, f"自检步骤数变了（{len(steps)}）：{titles}"
+    assert len(steps) == 16, f"自检步骤数变了（{len(steps)}）：{titles}"
     for must in (
         "服务探活 /healthz",
         "没口令开不了会话",
@@ -63,6 +63,7 @@ def test_the_whole_path_from_link_to_report_is_walked(live):
         "交卷判分",
         "重复交卷不重判",
         "报告页四层结构",
+        "掌握度与复习页",
         "回访时先给报告入口",
     ):
         assert must in titles, f"少走了这一步：{must}"

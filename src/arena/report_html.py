@@ -639,13 +639,16 @@ def _recall_block(report: dict, task: dict, *, action: str | None = None,
 def render_html(report: dict, *, task_title: str = "", task_id: str = "",
                 task: dict | None = None, catalog_path: str | None = None,
                 recall_action: str | None = None, recall: dict | None = None,
-                recall_flash: str | None = None) -> str:
+                recall_flash: str | None = None, nav: str | None = None) -> str:
     """报告 dict → 完整 HTML 字符串。**不读磁盘、不联网**，纯函数好测。
 
     三个可选参数只为复述那一格服务（B-58）：`recall_action` 给了就把输入框包进表单，
     `recall` 是他上次讲过的那版（预填、并说明可以改），`recall_flash` 是刚交完的回执
     （`saved` = 收下了 / `empty` = 什么都没写，所以什么都没存）。
     不给这三个参数时，输出与"导出成 .html 自己看"那条路完全一致。
+
+    `nav` 是服务端那一路的页头导航（B-87）。**默认不给**：离线导出的单文件没有"做题/复习"
+    可跳——那几页在导出形态里根本不存在，摆一个点了 404 的链接比没有更糟。
     """
     submission = report.get("submission") or {}
     tid = task_id or str(submission.get("task_id") or "")
@@ -663,6 +666,7 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
         # 双栏会让"期望 vs 实际"从面贴面变成上下堆叠，那是 L2 要守的东西。
         f"<style>{_CSS}main{{--measure:1080px;}}</style>",
         "</head><body><main>",
+        nav or "",
         f"<h1>{_esc(title)}</h1>",
         f'<p class="sub">题目 <code>{_esc(tid)}</code> 的诊断结果 · 这份文件可以离线打开{when}</p>',
         _score_block(report),

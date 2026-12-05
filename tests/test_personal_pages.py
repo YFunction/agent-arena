@@ -1,0 +1,280 @@
+"""掌握度页 / 复习页 / 四页导航的判据（B-87）。
+
+学生侧最后一屏要回答两个不同的问题，所以是两页不是一页：
+**掌握度**回答"我会不会"（累计量），**复习**回答"我现在该做什么"（当日截断）。
+合屏的前提是两边口径一致，而它们本来就不一致——合在一起迟早出现"表上 0.2 却说今天没事做"。
+
+五条边界，每条都对应一种会悄悄错掉的实现：
+
+1. **没有证据就是没有，不是 0**。0 分是"做了但没做到"，与"还没看到"是两件事；
+   写 0 会让刚注册的人一上来就"三门不及格"。
+2. **不排名、不露别人的数、不露英文 id**。技能名只从词表取；同班水平不显示。
+3. **折旧只读、不编**。读不出来（时间倒流 / 没有卡）就写原因，不给一个看着像折旧过的数。
+4. **复习页的"今天"和"后面几天"不重不漏**：今天走 `reminder`（含每日上限），
+   剩下的是同表里还没到期的项，两边不许同一项都出现。
+5. **导航四页都在，当前页不是链接**。无脚本页面里"当前页"只剩样式一条线索，
+   所以当前页必须是 `<span aria-current="page">`（不可点、加粗），不能是一个指向自己的 `<a>`。
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from arena import diagnosis_report as dr  # noqa: E402
+from arena import hosting  # noqa: E402
+from arena import mastery as m  # noqa: E402
+from arena import store  # noqa: E402
+from arena import submission_api as api  # noqa: E402
+
+TASK_ID = "dbg-001-order-report"
+ADMIN = "k-pages"
+SKILL = "multi_step_planning"
+NAV_LABELS = ["做题", "我的报告", "掌握度", "复习"]
+
+
+# ── 夹具 ─────────────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def env(tmp_path):
+    db = tmp_path / "pages.db"
+    registry = api.TaskRegistry(ROOT / "tasks")
+    api.bootstrap(db, registry)
+    srv = api.make_server(db, port=0, quiet=True, admin_token=ADMIN)
+    host, port = srv.server_address[:2]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    sessions = hosting.SessionRegistry(ROOT / "tasks", conn_factory=lambda: store.connect(db))
+
+    def call(method: str, path: str, *, admin: bool = False):
+        conn = http.client.HTTPConnection(host, port, timeout=20)
+        headers = {"X-Admin-Token": ADMIN} if admin else {}
+        conn.request(method, path, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8")
+        conn.close()
+        return resp.status, body
+
+    def conn():
+        return store.connect(db)
+
+    try:
+        yield SimpleNamespace(call=call, conn=conn, sessions=sessions,
+                              submit=lambda p: api.submit(
+                                  p, registry=registry,
+                                  conn_factory=lambda: store.connect(db)))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def _submit(env, user_id: str, *, pages: int, content: dict, retry: bool = True) -> str:
+    """做一份卷子并交卷。
+
+    `pages` 是翻到第几页（1 = 只拉首页）；`retry` 决定踩到 500 之后要不要回到那一页——
+    不重试就拿不到 R3，"满分却没讲"那一格也就造不出来。故障页（offset=10）只在 pages>=2 时踩到。
+    """
+    token = env.sessions.create(TASK_ID, user_id=user_id)["token"]
+    offsets = list(range(0, pages * 10, 10))
+    if retry and 10 in offsets:
+        offsets.insert(offsets.index(10) + 1, 10)
+    for offset in offsets:
+        env.sessions.call(token, "fetch_orders", {"offset": offset, "limit": 10})
+    env.sessions.call(token, "write_report",
+                      {"path": "/workspace/report.json", "content": json.dumps(content)})
+    env.sessions.grade(token, env.submit)
+    return token
+
+
+def _visible(page: str) -> str:
+    return re.sub(r"<[^>]+>", " ", page)
+
+
+# ── 1. 没有证据就是没有 ──────────────────────────────────────────────────────
+
+def test_empty_learner_gets_none_not_zero(env):
+    """一条提交都没有时，每个技能的 `p` 是 `None`，页面上写"还没有可用的证据"。"""
+    token = env.sessions.create(TASK_ID, user_id="u-new")["token"]
+    conn = env.conn()
+    try:
+        rows = hosting.mastery_of(conn, "u-new")
+    finally:
+        conn.close()
+    assert rows, "技能词表为空？"
+    assert all(row["p"] is None for row in rows)
+    assert all(row["observations"] == 0 for row in rows)
+
+    status, page = env.call("GET", f"/s/{token}/progress")
+    assert status == 200
+    assert "还没有可用的证据" in page
+    assert "0.00" not in page, "把'还没看到'画成了 0 分"
+    assert "你还没有交过卷" in page
+
+
+def test_mastery_is_the_replayed_value_not_a_second_guess(env):
+    """页面上的数必须等于 `mastery.build_series` 的值——页面不重算。
+
+    **必须有两份、且一好一坏**：只有一份时 P 就等于那一份的 c，"重放"和
+    "取平均"给的是同一个数，判据看着绿、其实什么都没测（变异 M2 抓到的就是这个洞）。
+    两份满分→失败的 P 是 0.7（EMA），平均值是 0.5——这两个数不同，才分得开。
+    """
+    _submit(env, "u-1", pages=2, content={"valid_count": 17, "total_amount": 1837.99})
+    _submit(env, "u-1", pages=1, content={"valid_count": 9, "total_amount": 100.0},
+            retry=False)
+    conn = env.conn()
+    try:
+        rows = {row["skill_id"]: row for row in hosting.mastery_of(conn, "u-1")}
+        for skill_id, row in rows.items():
+            series = m.build_series(conn, "u-1", skill_id)
+            assert row["p"] == series.p, f"{skill_id} 的 P 与重放不一致"
+            assert row["observations"] == len(series.steps)
+            assert row["trend"] == m.trend_text(series)
+    finally:
+        conn.close()
+    got = rows[SKILL]
+    assert got["observations"] == 2
+    mean = sum(s.c for s in m.build_series(
+        env.conn(), "u-1", SKILL).steps) / 2
+    assert got["p"] != mean, "P 与'证据取平均'相等——这个用例分不开两种算法"
+
+
+# ── 2. 不排名 / 不露英文 id ──────────────────────────────────────────────────
+
+def test_pages_show_chinese_skill_names_and_no_ranking(env):
+    token = _submit(env, "u-1", pages=1, content={"valid_count": 9})
+    status, page = env.call("GET", f"/s/{token}/progress")
+    assert status == 200
+    for skill_id in dr.load_skill_labels():
+        assert skill_id not in page, f"页面上出现了机器码 {skill_id}"
+    assert "这里没有排名" in page
+    for word in ("平均分", "同班", "百分位", "排名第"):
+        assert word not in _visible(page), f"页面上出现了比较口径 {word}"
+
+
+# ── 3. 折旧只读、不编 ────────────────────────────────────────────────────────
+
+def test_decay_is_read_or_explained_never_invented(env):
+    """时间倒着用（as_of 早于最后一步）时写清原因、不给数；读取失败不许编一个值。"""
+    _submit(env, "u-1", pages=1, content={"valid_count": 9})
+    conn = env.conn()
+    try:
+        early = "2000-01-01T00:00:00Z"
+        rows = {row["skill_id"]: row for row in hosting.mastery_of(conn, "u-1", as_of=early)}
+        row = rows[SKILL]
+        assert row["p"] is not None
+        assert row["decayed"] is None, "时间倒着用还给出了折旧值"
+        assert row["decay_note"], "既没给数也没说原因"
+    finally:
+        conn.close()
+
+
+# ── 4. 复习页：今天与"后面几天"不重不漏 ─────────────────────────────────────
+
+def test_review_page_separates_today_from_later(env):
+    token = _submit(env, "u-1", pages=1, content={"valid_count": 9})
+    conn = env.conn()
+    try:
+        # 补一条**已到期**的项：新交的卷排出来的是"明天到期"，今天那一块本来就是空的，
+        # 而「做完了」只出现在今天那一块——不补这一条，测的就是"空队列页长什么样"。
+        store.ensure_user(conn, "u-1")
+        store.save_review_items(conn, [{
+            "review_id": "r-due", "user_id": "u-1", "skill_id": SKILL, "kind": "variant",
+            "task_id": None, "source_submission_id": None,
+            "due": "2026-11-20T00:00:00Z", "status": "pending"}])
+        pending = store.list_review_items(conn, "u-1", status="pending")
+        assert pending, "低分提交应排出复习项"
+        data = hosting.review_page_of(conn, "u-1", at="2026-12-05T12:00:00Z")
+    finally:
+        conn.close()
+
+    today_ids = {row["review_id"] for row in (data["review"] or {}).get("today") or []}
+    later_ids = {row["review_id"] for row in data["upcoming"]}
+    assert not (today_ids & later_ids), "同一项既在'今天'又在'后面几天'"
+    # 每日上限会截断今天那一块，剩下的必须出现在"后面几天"里（不能凭空消失）
+    assert today_ids | later_ids == {row["review_id"] for row in pending}
+
+    status, page = env.call("GET", f"/s/{token}/review")
+    assert status == 200
+    assert "/review/r-due/done" in page, "「做完了」的入口没出现，队列清不掉"
+    assert "讲过的与没讲的" in page
+
+
+def test_review_page_flags_a_perfect_paper_that_was_never_explained(env):
+    """满分却没讲：这一行必须出现——它是这套工具最该问的那一格。"""
+    # 两份满分、都没讲过：'满分却没讲'要看的是**最新那份也讲不出话**
+    _submit(env, "u-1", pages=2, content={"valid_count": 17, "total_amount": 1837.99})
+    token = _submit(env, "u-1", pages=2, content={"valid_count": 17, "total_amount": 1837.99})
+    status, page = env.call("GET", f"/s/{token}/review")
+    assert status == 200
+    assert "满分却没讲" in page
+    assert "先问它一句" in page
+
+
+# ── 5. 导航四页 / 当前页不是链接 ────────────────────────────────────────────
+
+@pytest.mark.parametrize("path,current", [
+    ("", "做题"), ("/report", "我的报告"), ("/progress", "掌握度"), ("/review", "复习"),
+])
+def test_all_four_pages_carry_the_same_nav(env, path, current):
+    token = _submit(env, "u-1", pages=2, content={"valid_count": 17, "total_amount": 1837.99})
+    status, page = env.call("GET", f"/s/{token}{path}")
+    assert status == 200, page[:200]
+
+    nav = re.search(r'<nav class="nav">(.*?)</nav>', page, flags=re.S)
+    assert nav, "这一页没有导航"
+    labels = re.findall(r"<(?:a|span)[^>]*>([^<]+)</(?:a|span)>", nav.group(1))
+    assert labels == NAV_LABELS, labels
+    current_mark = re.search(r'<span aria-current="page">([^<]+)</span>', nav.group(1))
+    assert current_mark and current_mark.group(1) == current
+    # 当前页不许是一个指向自己的链接
+    assert not re.search(rf'<a href="[^"]*{re.escape(path)}"[^>]*>{current}<', nav.group(1))
+    assert "<script" not in page.lower()
+
+
+def test_pages_are_reachable_by_token_only(env):
+    """两条路都只认 token：拼错的给 404，没这串的给 404，不是 500。"""
+    token = env.sessions.create(TASK_ID, user_id="u-1")["token"]
+    for path in ("/progress", "/review"):
+        status, _ = env.call("GET", f"/s/{token}{path}")
+        assert status == 200, path
+        status, _ = env.call("GET", f"/s/nope-nope{path}")
+        assert status == 404, f"{path} 对不存在的会话应 404"
+    # 只拼错一段（`/progressx`）也不该落到"这页不存在"以外的地方
+    status, _ = env.call("GET", f"/s/{token}/progressx")
+    assert status == 404
+
+
+def test_the_exported_report_has_no_nav(env):
+    """离线导出的报告没有"做题/复习"可跳，摆一个点了 404 的导航比没有更糟。
+
+    两条路都要查：渲染器不给 `nav` 时的**纯函数**输出，以及助教按 id 抽查那条
+    **真路由**——只查前一条时，"路由自己硬塞一个 nav"动不了它（变异 M6 抓到的就是这个洞）。
+    """
+    token = _submit(env, "u-1", pages=2, content={"valid_count": 17, "total_amount": 1837.99})
+    status, page = env.call("GET", f"/s/{token}/report")
+    assert status == 200 and '<nav class="nav">' in page
+
+    from arena import report_html
+    from arena.trace_pipeline import run_fixture
+    exported = report_html.render_html(run_fixture("raw-perfect"))
+    assert '<nav class="nav">' not in exported, "纯函数默认输出里带了导航"
+
+    conn = env.conn()
+    try:
+        sid = conn.execute(
+            "SELECT submission_id FROM sessions WHERE token = ?", (token,)
+        ).fetchone()["submission_id"]
+    finally:
+        conn.close()
+    status,抽查 = env.call("GET", f"/submissions/{sid}/report.html", admin=True)
+    assert status == 200, 抽查[:200]
+    assert '<nav class="nav">' not in 抽查, "按 id 抽查那一页也塞了导航（那三个链接没有上下文）"

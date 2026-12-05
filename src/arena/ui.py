@@ -119,6 +119,16 @@ pre { background: var(--pre-bg); color: var(--pre-ink); padding: 12px; border-ra
 .done { color: var(--brand); text-decoration: none;
         border-bottom: 1px solid var(--brand-soft); white-space: nowrap; }
 
+/* 四页导航（做题 / 报告 / 掌握度 / 复习）。放共享层，因为四个页面都要一份。
+   当前页是 <span aria-current="page">：**不靠颜色单独区分**——无脚本页面里
+   "当前页"只剩样式这一条线索，一旦只给颜色，灰度打印或色盲就分不出来；
+   所以它同时是"不可点的纯文字 + 加粗 + 淡一档"。 */
+.nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px;
+       margin: 10px 0 18px; font-size: 14px; }
+.nav a { text-decoration: none; }
+.nav a:hover { text-decoration: underline; }
+.nav span[aria-current] { color: var(--muted); font-weight: 600; }
+
 /* 状态标签：符号 + 文案，两样都不靠颜色（灰度打印、色盲都要能分） */
 .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px;
        margin-bottom: 6px; font-weight: 600; }
