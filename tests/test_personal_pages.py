@@ -190,6 +190,13 @@ def test_review_page_separates_today_from_later(env):
             "review_id": "r-due", "user_id": "u-1", "skill_id": SKILL, "kind": "variant",
             "task_id": None, "source_submission_id": None,
             "due": "2026-11-20T00:00:00Z", "status": "pending"}])
+        # 交卷排出来的项 due 是"此刻"，跟路由那一秒的时钟比会有毫秒级赛跑：
+        # 把这几项一起挪到明确已过期的时刻，判据才可复现（不是放宽，是去掉抖动）。
+        # **要提交**：路由那条路是新开的连接，看不到未提交的改动——
+        # 第一版就漏了 commit，页面上那两项还是"此刻到期"，判据看起来像代码错了。
+        with store.atomic(conn):
+            conn.execute("UPDATE review_items SET due = '2026-11-25T00:00:00Z' "
+                         "WHERE user_id = 'u-1' AND review_id != 'r-due'")
         pending = store.list_review_items(conn, "u-1", status="pending")
         assert pending, "低分提交应排出复习项"
         data = hosting.review_page_of(conn, "u-1", at="2026-12-05T12:00:00Z")
@@ -199,13 +206,20 @@ def test_review_page_separates_today_from_later(env):
     today_ids = {row["review_id"] for row in (data["review"] or {}).get("today") or []}
     later_ids = {row["review_id"] for row in data["upcoming"]}
     assert not (today_ids & later_ids), "同一项既在'今天'又在'后面几天'"
-    # 每日上限会截断今天那一块，剩下的必须出现在"后面几天"里（不能凭空消失）
-    assert today_ids | later_ids == {row["review_id"] for row in pending}
-
+    assert all(row["due"] > m.parse_instant("2026-12-05T12:00:00Z")
+               for row in data["upcoming"]), "后面几天里混进了已经到期的项"
     status, page = env.call("GET", f"/s/{token}/review")
     assert status == 200
     assert "/review/r-due/done" in page, "「做完了」的入口没出现，队列清不掉"
     assert "讲过的与没讲的" in page
+
+    # 已到期却因每日上限被截掉的那几项，走的是"另有 N 项排到明天"那句，
+    # 不许悄悄消失、也不许挂到"还没到期"那一块里。
+    due_now = [row for row in pending
+               if m.parse_instant(row["due"]) <= m.parse_instant("2026-12-05T12:00:00Z")]
+    deferred = len(due_now) - len(today_ids)
+    if deferred:
+        assert f"另有 {deferred} 项" in page, "被每日上限截掉的项没有任何交代"
 
 
 def test_review_page_flags_a_perfect_paper_that_was_never_explained(env):

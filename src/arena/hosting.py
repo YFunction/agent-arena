@@ -1162,15 +1162,21 @@ def review_page_of(conn, user_id: str, *, at: str) -> dict:
              for row in conn.execute("SELECT skill_id, name FROM skills")}
     titles = {row["task_id"]: row["title"]
               for row in conn.execute("SELECT task_id, title FROM tasks")}
-    shown = {str(row.get("review_id")) for row in (review or {}).get("today") or []}
     upcoming: list[dict] = []
     for item in store.list_review_items(conn, user_id, status="pending"):
-        if str(item["review_id"]) in shown:
-            continue
         try:
             due = m.parse_instant(str(item["due"]))
         except m.MasteryError:
             continue                    # 认不出时刻的项不猜、不显示（同 trend 的规矩）
+        if due <= now:
+            # 已经到期的项只可能因为**每日上限**没进今天那一块（`take_daily` 截断），
+            # 它们由那句"另有 N 项排到明天"交代。放进"还没到点"会得到
+            # "今天晚些时候"这种自相矛盾的标签——那一条本来就不是"还没到点"。
+            #
+            # **这一行就是"不重"的全部实现**：今天那一块只放 `due <= now` 的项，
+            # 这里只放 `due > now` 的项，两个集合按时刻互斥，不需要再拿 id 去重
+            # （以前这里还有一层 `shown` 去重，是够不到的死代码，已删）。
+            continue
         upcoming.append({
             "review_id": str(item["review_id"]),
             "skill": names.get(item["skill_id"], ""),
@@ -1210,11 +1216,13 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
             f'{html.escape(row["kind_label"])}{html.escape(title)}　'
             f'<span class="muted">{html.escape(row["due_text"])}</span></div>'
         )
+    # 标题说的是"还没到点"，不是"后面几天"：一份刚交的卷排出来的项可能几分钟后到期，
+    # 写成"后面几天"再标"今天晚些时候"，两句话自己在打架。
     upcoming = (
-        '<h2>后面几天</h2><div class="card">'
+        '<h2>还没到点</h2><div class="card">'
         f'{"".join(upcoming_rows)}'
-        '<div class="note">这些还没到期，今天不推你。它们不会丢——'
-        "到期那天会出现在上面那一块。</div></div>"
+        '<div class="note">这些还没到点，今天不推你。到点会出现在上面今天那一块；'
+        "若那时撞上每日上限，会排到明天，不会丢。</div></div>"
     ) if upcoming_rows else ""
 
     told = sum(1 for row in data.get("recalls") or [] if row["text"])

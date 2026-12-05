@@ -49,10 +49,10 @@ MUTATIONS = [
      '                row["decayed"] = row["p"] * 0.9',
      f"{T}::test_decay_is_read_or_explained_never_invented"),
 
-    ("M4 今天那一块也列出没到期的项（两份清单重叠）",
+    ("M4 已到期的项也塞进「还没到点」（两份清单重叠）",
      HS,
-     "        if str(item[\"review_id\"]) in shown:\n            continue",
-     "        if False:  # 变异：今天与后面几天不再互斥\n            continue",
+     "        if due <= now:",
+     "        if False:  # 变异：今天与还没到点不再按时刻互斥",
      f"{T}::test_review_page_separates_today_from_later"),
 
     ("M5 当前页也做成链接（只剩颜色区分我在哪）",
