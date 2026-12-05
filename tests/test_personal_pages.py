@@ -41,7 +41,7 @@ from arena import ui  # noqa: E402
 TASK_ID = "dbg-001-order-report"
 ADMIN = "k-pages"
 SKILL = "multi_step_planning"
-NAV_LABELS = ["做题", "我的报告", "掌握度", "复习"]
+NAV_LABELS = ["做题", "我的报告", "掌握度", "复习", "用户须知"]
 
 
 # ── 夹具 ─────────────────────────────────────────────────────────────────────
@@ -305,15 +305,17 @@ def test_review_page_flags_a_perfect_paper_that_was_never_explained(env):
     status, page = env.call("GET", f"/s/{token}/review")
     assert status == 200
     assert "满分却没讲" in page
-    assert "先问它一句" in page
+    # 解释句删掉了（B-95）：徽标已经把事实说完，再说一遍"先问它一句"就是复述
+    assert "先问它一句" not in page, "解释句又被加回来了"
 
 
 # ── 5. 导航四页 / 当前页不是链接 ────────────────────────────────────────────
 
 @pytest.mark.parametrize("path,current", [
     ("", "做题"), ("/report", "我的报告"), ("/progress", "掌握度"), ("/review", "复习"),
+    ("/guide", "用户须知"),
 ])
-def test_all_four_pages_carry_the_same_nav(env, path, current):
+def test_all_five_pages_carry_the_same_nav(env, path, current):
     token = _submit(env, "u-1", pages=2, content={"valid_count": 17, "total_amount": 1837.99})
     status, page = env.call("GET", f"/s/{token}{path}")
     assert status == 200, page[:200]
@@ -332,7 +334,7 @@ def test_all_four_pages_carry_the_same_nav(env, path, current):
 def test_pages_are_reachable_by_token_only(env):
     """两条路都只认 token：拼错的给 404，没这串的给 404，不是 500。"""
     token = env.sessions.create(TASK_ID, user_id="u-1")["token"]
-    for path in ("/progress", "/review"):
+    for path in ("/progress", "/review", "/guide"):
         status, _ = env.call("GET", f"/s/{token}{path}")
         assert status == 200, path
         status, _ = env.call("GET", f"/s/nope-nope{path}")

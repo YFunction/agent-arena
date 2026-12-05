@@ -1043,7 +1043,7 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
 
-        if len(parts) == 3 and parts[2] in ("progress", "review"):
+        if len(parts) == 3 and parts[2] in ("progress", "review", "guide"):
             self._send_personal_page(session, parts[2])
             return
 
@@ -1198,6 +1198,11 @@ class _Handler(BaseHTTPRequestHandler):
         （B-08c），这里不给新写入口——一个 GET 页面能改状态，就会被浏览器预抓触发。
         """
         root = f"/s/{session['token']}"
+        if what == "guide":
+            # 用户须知不读库：它讲的是"怎么用"，与这个人做到哪一步无关。
+            # 走 token 这一路只是为了侧栏的相对路径（`root`）能拼对。
+            self._send_html(200, hosting.render_guide_page(root=root))
+            return
         conn = self.ctx["conn_factory"]()
         try:
             at = _utcnow()          # 本模块统一的时刻口径（`Z` 结尾的 UTC）

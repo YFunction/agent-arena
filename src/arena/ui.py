@@ -44,25 +44,27 @@ TOKENS = """
   color-scheme: light;
 
   /* 色值取的是外部视觉参考（PR #2 的 tokens.css）的**决策**，不是它的框架：
-     近黑正文、#f5f5f7 底、#0071e3 主色、大圆角、极轻的卡片投影。
-     我们只在 Python 侧换值，结构一行不动，页面仍是零脚本单文件。 */
+     近黑正文、浅底、单主色、大圆角、极轻的卡片投影。
+     **B-95 起有两套皮肤**（蓝白 / 粉白），另一套在下面的 `:root[data-theme="pink"]` 里。
+     这里默认是蓝白：底色带一点点蓝，卡片仍是纯白，所以"白"那一半还在——
+     用户原话「我挺喜欢蓝白配色或者粉白配色」，不是要一个满屏蓝的界面。 */
 
-  --ink: #1d1d1f;            /* 正文：近黑。纯黑在浅底上发硬 */
-  --ink-soft: #6e6e73;       /* 更淡的一层（提示句） */
-  --ink-strong: #1d1d1f;     /* 标题：与正文同色，层级靠字号与字重 */
-  --muted: #86868b;          /* 次要说明 */
-  --line: #e8e8ed;           /* 卡片边框 */
-  --line-soft: #f0f0f2;      /* 表格 / 组内分隔线 */
-  --line-input: #d2d2d7;
-  --bg: #f5f5f7;             /* 页面底色 */
+  --ink: #17233a;            /* 正文：带一点蓝的近黑。纯黑在浅底上发硬 */
+  --ink-soft: #5a6b86;       /* 更淡的一层（提示句） */
+  --ink-strong: #10203a;     /* 标题：比正文再深一档，层级靠字号与字重 */
+  --muted: #7d8aa3;          /* 次要说明 */
+  --line: #e2eaf7;           /* 卡片边框 */
+  --line-soft: #eef4fc;      /* 表格 / 组内分隔线 */
+  --line-input: #cfdcf0;
+  --bg: #f2f6fd;             /* 页面底色：白里透蓝，不是蓝底 */
   --card: #fff;
   --on-brand: #fff;          /* 主色上的文字 */
-  --brand: #0071e3;          /* 链接 / 主操作 */
-  --brand-soft: #9fcef5;
-  --code-bg: #f0f0f2;
-  --chip-bg: #f0f0f2;
-  --pre-bg: #1d1d1f;         /* 代码块 */
-  --pre-ink: #f5f5f7;
+  --brand: #2f6bed;          /* 链接 / 主操作 */
+  --brand-soft: #b9d2fb;
+  --code-bg: #eef3fb;
+  --chip-bg: #e9f0fc;
+  --pre-bg: #17233a;         /* 代码块 */
+  --pre-ink: #f2f6fd;
   --radius: 20px;            /* 卡片（参考里 card 20 / lg 24） */
   --radius-sm: 12px;         /* 按钮、输入框、代码块 */
   --measure: 720px;          /* 版心；报告页覆盖成 1080，空会话页 560 */
@@ -82,6 +84,31 @@ TOKENS = """
   --blocked-bg: #eef2f7;   --blocked-ink: #334155;
   --unscored-bg: #f3f4f6;  --unscored-ink: #4b5563;
   --warn-bg: #f9f0e4;      --warn-ink: #a66a19;   /* 非断言态的提示 */
+}
+
+/* ── 皮肤二：粉白 ────────────────────────────────────────────────────────
+   只换颜色，结构与字号一个字节都不动。**四态色（ok / bad / blocked / unscored）
+   故意不跟着换**：它们表达的是"判过了 / 没判 / 为什么没判"，换配色把"失败"染成
+   粉色，"失败"就读不出来了。灰度打印时两套也仍然分得开（亮度差没变）。
+
+   怎么切：`<html data-theme="pink">`，由侧栏那段脚本写在 `<html>` 上并记在
+   localStorage；没有脚本的浏览器（含离线导出的报告）永远是默认的蓝白。 */
+:root[data-theme="pink"] {
+  --ink: #3a2028;
+  --ink-soft: #7c5a66;
+  --ink-strong: #2e1620;
+  --muted: #9d8490;
+  --line: #f6e2ea;
+  --line-soft: #fceff4;
+  --line-input: #eccfd9;
+  --bg: #fdf3f6;
+  --card: #fff;
+  --brand: #b8446f;
+  --brand-soft: #f0bdd0;
+  --code-bg: #fbeef3;
+  --chip-bg: #fbeaf0;
+  --pre-bg: #3a2028;
+  --pre-ink: #fdf3f6;
 }
 """
 
@@ -147,7 +174,9 @@ pre { background: var(--pre-bg); color: var(--pre-ink); padding: 12px; border-ra
          align-items: start; }
 .shell > main { max-width: none; margin: 0; }
 .side { position: sticky; top: 20px; align-self: start; }
-.side-toggle { display: none; margin: 10px 0 0 12px; padding: 6px 10px; font: inherit;
+/* 两个按钮同一套外观：都只在脚本跑起来之后出现（没脚本点了没用），
+   都放在侧栏底下——上面是"去哪"，下面是"这页怎么显示"。 */
+.side-toggle, .theme-toggle { display: none; margin: 10px 0 0 12px; padding: 6px 10px; font: inherit;
                font-size: 13px; border: 0; border-radius: 10px; cursor: pointer;
                background: var(--chip-bg); color: var(--ink-soft); }
 .side-open { display: none; position: fixed; left: 14px; top: 14px; z-index: 10;
@@ -156,6 +185,7 @@ pre { background: var(--pre-bg); color: var(--pre-ink); padding: 12px; border-ra
              color: var(--ink); box-shadow: var(--shadow); }
 /* 脚本跑起来之后才显示"收起"——没脚本的浏览器里不给一个点了没反应的按钮 */
 html.js .side-toggle { display: inline-block; }
+html.js .theme-toggle { display: inline-block; }
 body[data-side="off"] .side { display: none; }
 body[data-side="off"] .shell { grid-template-columns: minmax(0, 1fr); }
 body[data-side="off"] .side-open { display: inline-block; }
@@ -268,15 +298,20 @@ button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-r
 STYLE = TOKENS + BASE + REPORT
 
 
-# ── 左侧栏：四页共用的唯一导航实现 ────────────────────────────────────────
+# ── 左侧栏：五页共用的唯一导航实现 ────────────────────────────────────────
 
+# "用户须知"排最后：它是查手册，不是日常动作，放前面会把四页的操作路径挤开一位。
 NAV_ITEMS = (("today", "做题", ""), ("report", "我的报告", "/report"),
-             ("progress", "掌握度", "/progress"), ("review", "复习", "/review"))
+             ("progress", "掌握度", "/progress"), ("review", "复习", "/review"),
+             ("guide", "用户须知", "/guide"))
 
 
-# 侧栏的收起/展开脚本。**全站唯一的一段脚本**，所以它必须一直这么小：
-# 只做三件事（读记忆、点击切换、Ctrl+B），不取任何外部资源，发不出任何请求。
-# 离线导出的报告没有侧栏、也没有这一段（`report_html.render_html` 不给 nav）。
+# 侧栏的收起/展开 + 配色切换。**全站唯一的一段脚本**，所以它必须一直这么小：
+# 只做四件事（收起、Ctrl+B、换配色、把两个选择记在 localStorage），
+# 不取任何外部资源，发不出任何请求。
+# 离线导出的报告没有侧栏、也没有这一段（`report_html.render_html` 不给 nav）——
+# 所以导出版永远是默认的蓝白，用户选的粉白不会跟过去。那是对的：
+# 一份要能断网双击打开的单文件，不该依赖浏览器里存过什么。
 SIDEBAR_SCRIPT = """
 <script>
 (function () {
@@ -296,11 +331,33 @@ SIDEBAR_SCRIPT = """
     try { localStorage.setItem(KEY, off ? "off" : "on"); } catch (e) {}
   }
   function toggle() { var off = body.getAttribute("data-side") === "off"; apply(!off); save(!off); }
+
+  /* 配色：写在 <html data-theme>，两套 CSS 变量按它取值（见 TOKENS）。
+     记在 localStorage；取不到就当蓝白——隐私模式下 localStorage 会抛，不能让它连累收起。 */
+  var TKEY = "arena.theme";
+  var themeBtn = document.getElementById("theme-toggle");
+  function applyTheme(name) {
+    document.documentElement.setAttribute("data-theme", name);
+    if (themeBtn) themeBtn.setAttribute("aria-pressed", name === "pink" ? "true" : "false");
+  }
+  function readTheme() {
+    try { return localStorage.getItem(TKEY) === "pink" ? "pink" : "blue"; } catch (e) { return "blue"; }
+  }
+  function saveTheme(name) {
+    try { localStorage.setItem(TKEY, name); } catch (e) {}
+  }
+
   document.documentElement.className += " js";
   apply(read());
+  applyTheme(readTheme());
   for (var i = 0; i < toggles.length; i++) {
     if (toggles[i]) toggles[i].addEventListener("click", toggle);
   }
+  if (themeBtn) themeBtn.addEventListener("click", function () {
+    var next = document.documentElement.getAttribute("data-theme") === "pink" ? "blue" : "pink";
+    applyTheme(next);
+    saveTheme(next);
+  });
   document.addEventListener("keydown", function (e) {
     if ((e.ctrlKey || e.metaKey) && (e.key === "b" || e.key === "B")) {
       e.preventDefault();
@@ -345,6 +402,8 @@ def sidebar(root: str, current: str) -> str:
         '<button type="button" class="side-toggle" id="side-toggle"'
         ' aria-controls="side" aria-expanded="true"'
         ' title="收起侧栏（Ctrl+B）">收起</button>'
+        '<button type="button" class="theme-toggle" id="theme-toggle"'
+        ' aria-pressed="false" title="换配色（蓝白 / 粉白）">换配色</button>'
         "</aside>"
         '<button type="button" class="side-open" id="side-open"'
         ' aria-controls="side" aria-expanded="false"'

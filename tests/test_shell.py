@@ -67,6 +67,7 @@ def served(task):
         "exported": report_html.render_html(report, task_title="标题", task=None),
         "progress": hosting.render_mastery_page("u-shell", [], root=root),
         "review": hosting.render_review_page("u-shell", {}, root=root),
+        "guide": hosting.render_guide_page(root=root),
     }
 
 
@@ -85,9 +86,9 @@ def test_the_exported_report_still_has_no_script(served):
 
 # ── 2. 服务端页只许那一段 ────────────────────────────────────────────────
 
-@pytest.mark.parametrize("key", ["landing", "report", "progress", "review"])
+@pytest.mark.parametrize("key", ["landing", "report", "progress", "review", "guide"])
 def test_served_pages_carry_exactly_the_sidebar_script(served, key):
-    """四页都只许这一段：不是"少于两段"，是"内容必须等于那个常量"。"""
+    """五页都只许这一段：不是"少于两段"，是"内容必须等于那个常量"。"""
     page = served[key]
     scripts = re.findall(r"<script>(.*?)</script>", page, flags=re.S)
     assert len(scripts) == 1, f"{key} 有 {len(scripts)} 段内联脚本"
@@ -147,3 +148,46 @@ def test_the_choice_is_remembered_locally_and_safely():
     assert 'localStorage.getItem(KEY)' in body and "localStorage.setItem" in body
     assert "try {" in body, "localStorage 在隐私模式下会抛异常，不包 try 会让整段脚本死掉"
     assert 'var KEY = "arena.side"' in body
+
+
+# ── 5. 配色切换（B-95） ─────────────────────────────────────────────────
+
+def test_the_theme_switch_exists_and_stays_offline(served):
+    """两套皮肤 + 一个切换按钮，而且仍然一个请求都发不出去。
+
+    **两套变量都要真的定义**：只写 `data-theme` 不写第二套值，点了什么都不会变——
+    那种"开关装好了但没接线"的做法在这仓里出现过，判据得盯着值本身，
+    不能只盯 `aria-pressed` 有没有翻。
+    """
+    body = ui.SIDEBAR_SCRIPT
+    assert "arena.theme" in body and "data-theme" in body
+    assert "localStorage.getItem(TKEY)" in body and "localStorage.setItem(TKEY" in body
+    # 取不到就回蓝白：不许留一个"没选过所以没配色"的空档
+    assert '"blue"' in body and '"pink"' in body
+
+    tokens = ui.TOKENS
+    # 用带 `{` 的整行当初点：`TOKENS` 的注释里也提到了这个选择器名，
+    # 只按选择器切会把注释和上半段一起当成"粉白皮肤"，然后判出各种假红。
+    marker = ':root[data-theme="pink"] {'
+    assert marker in tokens, "粉白皮肤没定义"
+    pink = tokens.split(marker, 1)[1]
+    for var in ("--bg", "--brand", "--ink", "--card", "--line"):
+        assert var in pink, f"粉白皮肤缺 {var}"
+    # 四态色**故意不跟着换**：它们表达"判过了 / 没判 / 为什么没判"，
+    # 换个皮肤把"失败"染成粉色，失败就读不出来了。灰度打印也要仍分得开。
+    for var in ("--ok-bg", "--ok-ink", "--bad-bg", "--bad-ink",
+                "--blocked-bg", "--unscored-bg"):
+        assert var not in pink, f"{var} 跟着皮肤变了"
+
+
+def test_the_theme_button_is_announced_and_hidden_without_script(served):
+    """按钮要能被读屏软件说清状态（aria-pressed），且没脚本时不出现。"""
+    page = served["landing"]
+    m = re.search(r'<button[^>]*id="theme-toggle"[^>]*>', page)
+    assert m, "没有换配色按钮"
+    tag = m.group(0)
+    assert 'type="button"' in tag, "按钮没有 type，表单里会变成提交按钮"
+    assert 'aria-pressed="false"' in tag, "读屏软件听不出当前是哪套配色"
+    css = page.split("<style>", 1)[1].split("</style>", 1)[0]
+    assert "html.js .theme-toggle { display: inline-block; }" in css, \
+        "没脚本的浏览器里会给一个点了没反应的按钮"

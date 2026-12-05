@@ -1157,6 +1157,60 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
 """
 
 
+def render_guide_page(*, root: str) -> str:
+    """用户须知（B-95）：把"怎么用"从各屏的小字里收出来，单独一页挂在侧栏上。
+
+    为什么单独一页：解释句挂在操作旁边时要跳着读，而且做完一次就不再看第二遍；
+    收成一页之后侧栏里永远找得到，各页也就能把复述性的句子删干净（用户原话
+    "你可以将一些操作内容写到一个文档里，这个文档可以加到侧边栏"）。
+
+    **这一页只写操作与判读，不写承诺**：进不进档案、算不算成绩是产品口径，
+    口径一改，这段文字就会第一个变成假话。所以"没有排名"照写（它是页面行为），
+    但"结果进不进成绩"一个字都不提。
+    """
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用户须知</title>
+<style>{ui.STYLE}{_PAGES_CSS}</style></head>
+<body><div class="shell">
+{nav_html(root, "guide")}
+<main>
+<h1>用户须知</h1>
+
+<h2>这条链接</h2>
+<div class="card">
+<p>它就是你的编号：不用注册，不用登录，打开就能做题，关掉下次还能回来。</p>
+<p>谁拿到这条链接，谁就是"你"。别转发给同学——你们的记录会混在一起。</p>
+</div>
+
+<h2>做一道题的顺序</h2>
+<div class="card">
+<p><b>1　看题面</b>　在"做题"页。要查的数都在"有哪些工具"里，调用由服务器记账，
+你不用自己保存过程。</p>
+<p><b>2　交卷</b>　点"交卷"就判。同一份答卷只判一次，再点看到的还是同一份报告。</p>
+<p><b>3　看报告</b>　四块：逐项看（哪条过、哪条没过、期望与实际差多少）、这次暴露的薄弱点、
+你实际发出去的过程、接下来练什么。</p>
+<p><b>4　讲一遍</b>　报告页底下那一栏，用自己的话说清你是怎么做的。这一步不计分，
+但"满分却没讲"会一直标在复习页上。</p>
+</div>
+
+<h2>另外三页</h2>
+<div class="card">
+<p><b>掌握度</b>　每项技能现在大概什么水平。空着表示还没做过，不是 0 分。</p>
+<p><b>复习</b>　今天该复习什么、后面几天有什么。做完一项点"做完了"，它就排到下一次。</p>
+<p><b>我的报告</b>　最近一次交卷的报告入口。</p>
+</div>
+
+<h2>这里没有的东西</h2>
+<div class="card">
+<p>没有排名：别人做到什么程度，这些页面都不显示。</p>
+<p>没有"写得好不好"：判的是与判据一致不一致（条数算对没、金额算对没），不是文笔。</p>
+</div>
+</main></div></body></html>
+"""
+
+
 def user_label(as_of: str | None) -> str:
     """页面上那句时刻说明。**没有 as_of 就不提时间**（不提比写错强）。"""
     return f"掌握度截至 {as_of[:16].replace('T', ' ')}。" if as_of else ""
@@ -1242,9 +1296,6 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
         "</div>"
     ) if upcoming_rows else ""
 
-    told = sum(1 for row in data.get("recalls") or [] if row["text"])
-    silent_perfect = [row for row in data.get("recalls") or []
-                      if not row["text"] and (row["ratio"] or 0) >= 1.0]
     recall_rows = []
     for row in data.get("recalls") or []:
         score = "—" if row["ratio"] is None else f"{row['ratio']:.2f}"
@@ -1257,7 +1308,9 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
             state = ""
         elif (row["ratio"] or 0) >= 1.0:
             state = '<span class="tag warn">满分却没讲</span>'
-            body = '<div class="note">这一份全对，但还没讲过——先问它一句"你是怎么做的"。</div>'
+            # 解释句删掉了（B-95）：徽标"满分却没讲"已经把事实说完，再说一遍
+            # "这一份全对，但还没讲过——先问它一句"就是复述（用户原话"这里的小字可以删掉"）。
+            body = ""
         else:
             state = '<span class="tag unscored">没讲</span>'
             body = ""
@@ -1267,10 +1320,7 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
         )
     recalls = (
         '<h2>讲过的与没讲的</h2><div class="card">'
-        f'{"".join(recall_rows)}'
-        f'<div class="note">最近 {len(data.get("recalls") or [])} 份提交里讲过 {told} 份。'
-        + (f"其中 {len(silent_perfect)} 份是满分却没讲。" if silent_perfect else "")
-        + "</div></div>"
+        f'{"".join(recall_rows)}</div>'
     ) if recall_rows else '<h2>讲过的与没讲的</h2><div class="card muted">还没有提交记录。</div>'
 
     return f"""<!DOCTYPE html>
