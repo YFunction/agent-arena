@@ -142,10 +142,13 @@ def test_report_page_is_single_column_and_wider():
     flat = re.sub(r"@media[^{]*\{", "", re.sub(r"/\*.*?\*/", "", css, flags=re.S))
     columns = [sel.strip() for sel, body in re.findall(r"([^{}]+)\{([^}]*)\}", flat)
                if "grid-template-columns" in body]
-    assert columns and set(columns) == {".cmp", ".shell"}, \
-        f"只有对照块与外壳可以分栏，这些规则也分了：{columns}"
+    assert columns, "对照块与外壳的分栏都不见了"
     assert columns.count(".cmp") == 2, "对照块应有两条：默认两栏 + 窄屏一栏"
-    assert columns.count(".shell") == 2, "外壳应有两条：桌面左侧栏 + 窄屏一栏"
+    # 外壳有三条：桌面左侧栏、窄屏一栏、收起后主区占满（B-91）。
+    # 收起那条的选择器是 `body[data-side="off"] .shell`，所以按"允许的集合"判，不按字面相等。
+    allowed = {".cmp", ".shell", 'body[data-side="off"] .shell'}
+    assert set(columns) <= allowed, f"这些规则也分栏了：{set(columns) - allowed}"
+    assert ".cmp" in columns and ".shell" in columns, "对照块或外壳的分栏不见了"
 
 
 # ── 对照块不铺灰底、训练单不堆小字（B-90）────────────────────────────────

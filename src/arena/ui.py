@@ -22,8 +22,18 @@
 
 ## 为什么是 CSS 变量而不是生成 class
 
-页面要能**离线打开、无外链、无脚本**（`report_html.py` 头部的硬规则，`hosting.py:1004` 同一条）。
+页面要能**离线打开、无外链**（`report_html.py` 头部的硬规则）。
 变量在同一个 `<style>` 里展开，导出的 .html 仍是自包含单文件，断网双击就能看。
+
+## 脚本：全站只有一段，而且只做侧栏收起（B-91）
+
+到 B-90 为止四页都是零脚本。B-91 加了"侧栏可收起 + Ctrl+B"，这两件事零脚本做不到，
+于是**把红线收窄成一条明确的边界**，而不是悄悄放开：
+
+- 侧栏那一段脚本是 `SIDEBAR_SCRIPT`，内容固定、可审计，**发不出任何请求**；
+- 它只由 `sidebar()` 输出，所以**离线导出的报告没有它**，导出版仍是严格零脚本；
+- 判据 `tests/test_shell.py` + `smoke._script_free` 都按"先摘掉这一段，再查 `<script`"来判：
+  多写一段照样红。
 """
 
 import html
@@ -94,13 +104,15 @@ h2 { font-size: 17px; font-weight: 600; letter-spacing: var(--tracking);
      margin: 28px 0 10px; color: var(--ink-strong); }
 h3 { font-size: 15px; font-weight: 600; margin: 18px 0 6px; }
 a { color: var(--brand); }
-.sub { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
-.muted { color: var(--muted); font-size: 13px; }
-.note { color: var(--muted); font-size: 13px; }
-.hint { color: var(--ink-soft); font-size: 14px; }
+/* 没有"灰色小字"这一层了（B-91）：.muted / .note / .hint / .sub / .foot 一律是
+   正文色 + 15px。这些类名还留着，是因为它们在各页标记"这一段是说明"，
+   但**不再有更小更淡的第二套排版**——用户原话"灰色小字都太别扭了"。
+   要恢复一层次要文字，得先想清楚哪些内容只该"顺带一提"，再加回来。 */
+.sub, .muted, .note, .hint, .foot { color: var(--ink); font-size: 15px; }
+.sub { margin: 0 0 18px; }
 .fact { margin: 4px 0; }
 .ttl { font-weight: 600; margin: 2px 0 6px; }
-.foot { color: var(--muted); font-size: 12px; margin-top: 26px; }
+.foot { margin-top: 26px; }
 /* 卡片：白底 + 极轻投影，不描边——描边加投影会显得脏（参考里也是只留投影） */
 .card { background: var(--card); border: 0;
         border-radius: var(--radius); padding: 16px 18px; margin: 12px 0;
@@ -135,9 +147,21 @@ pre { background: var(--pre-bg); color: var(--pre-ink); padding: 12px; border-ra
          align-items: start; }
 .shell > main { max-width: none; margin: 0; }
 .side { position: sticky; top: 20px; align-self: start; }
+.side-toggle { display: none; margin: 10px 0 0 12px; padding: 6px 10px; font: inherit;
+               font-size: 13px; border: 0; border-radius: 10px; cursor: pointer;
+               background: var(--chip-bg); color: var(--ink-soft); }
+.side-open { display: none; position: fixed; left: 14px; top: 14px; z-index: 10;
+             padding: 8px 12px; font: inherit; font-size: 14px; border: 0;
+             border-radius: 10px; cursor: pointer; background: var(--card);
+             color: var(--ink); box-shadow: var(--shadow); }
+/* 脚本跑起来之后才显示"收起"——没脚本的浏览器里不给一个点了没反应的按钮 */
+html.js .side-toggle { display: inline-block; }
+body[data-side="off"] .side { display: none; }
+body[data-side="off"] .shell { grid-template-columns: minmax(0, 1fr); }
+body[data-side="off"] .side-open { display: inline-block; }
 .brand { font-weight: 700; font-size: 15px; letter-spacing: var(--tracking);
          color: var(--ink-strong); margin: 6px 0 14px; padding: 0 12px; }
-.brand span { display: block; font-weight: 400; font-size: 12px; color: var(--muted);
+.brand span { display: block; font-weight: 400; font-size: 13px; color: var(--ink-soft);
               letter-spacing: 0; margin-top: 3px; }
 .nav { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px; font-size: 15px; }
 .nav a, .nav span[aria-current] { display: block; padding: 9px 12px; border-radius: 10px;
@@ -194,22 +218,22 @@ REPORT = """
 
 .score { display: flex; align-items: baseline; gap: 10px; }
 .score b { font-size: 36px; line-height: 1; letter-spacing: var(--tracking); }
-.score span { color: var(--muted); font-size: 13px; }
+.score span { color: var(--ink-soft); font-size: 14px; }
 
 /* L2：期望 vs 实际。**并排是硬要求**——上下堆叠时人要来回扫行，对照就失效了。
    只有窄屏（<640）才落成一栏，那时宽度本来就不够两栏。
    **不给灰底**（B-90）：灰块每块自带 padding，字号又小，读起来像被挤在格子里；
    现在只留小标签 + 正常字号，两列之间靠间距分开。 */
 .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 28px; margin: 12px 0 4px; }
-.cmp h4 { margin: 0 0 5px; font-size: 12px; font-weight: 600;
-          color: var(--muted); letter-spacing: 0; }
+.cmp h4 { margin: 0 0 5px; font-size: 13px; font-weight: 600;
+          color: var(--ink-soft); letter-spacing: 0; }
 .cmp .v { font-size: 15px; line-height: 1.6; }
 @media (max-width: 640px) { .cmp { grid-template-columns: 1fr; gap: 12px; } }
 
 /* 逐字段对照：字段名窄、两个数值宽；差异只标"实际"那一格，
    红色指差异不指人（判据本身可能写错，页面不给判据背书） */
 .diffs { margin: 12px 0 6px; }
-.diffs thead th { color: var(--muted); font-weight: 600; }
+.diffs thead th { color: var(--ink-soft); font-weight: 600; }
 .diffs .k { width: 26%; }
 .diffs td.off { color: var(--bad-ink); font-weight: 600; }
 
@@ -247,13 +271,62 @@ NAV_ITEMS = (("today", "做题", ""), ("report", "我的报告", "/report"),
              ("progress", "掌握度", "/progress"), ("review", "复习", "/review"))
 
 
-def sidebar(root: str, current: str) -> str:
-    """左侧栏（导航 + 品牌）。`root` 是 `/s/<token>`——**只有路径，不带主机**。
+# 侧栏的收起/展开脚本。**全站唯一的一段脚本**，所以它必须一直这么小：
+# 只做三件事（读记忆、点击切换、Ctrl+B），不取任何外部资源，发不出任何请求。
+# 离线导出的报告没有侧栏、也没有这一段（`report_html.render_html` 不给 nav）。
+SIDEBAR_SCRIPT = """
+<script>
+(function () {
+  var KEY = "arena.side";
+  var body = document.body;
+  var toggles = [document.getElementById("side-toggle"), document.getElementById("side-open")];
+  function apply(off) {
+    body.setAttribute("data-side", off ? "off" : "on");
+    for (var i = 0; i < toggles.length; i++) {
+      if (toggles[i]) toggles[i].setAttribute("aria-expanded", off ? "false" : "true");
+    }
+  }
+  function read() {
+    try { return localStorage.getItem(KEY) === "off"; } catch (e) { return false; }
+  }
+  function save(off) {
+    try { localStorage.setItem(KEY, off ? "off" : "on"); } catch (e) {}
+  }
+  function toggle() { var off = body.getAttribute("data-side") === "off"; apply(!off); save(!off); }
+  document.documentElement.className += " js";
+  apply(read());
+  for (var i = 0; i < toggles.length; i++) {
+    if (toggles[i]) toggles[i].addEventListener("click", toggle);
+  }
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "b" || e.key === "B")) {
+      e.preventDefault();
+      toggle();
+    }
+  });
+})();
+</script>
+"""
 
+
+def strip_sidebar_script(page: str) -> str:
+    """摘掉侧栏那一段脚本后的页面。
+
+    判据里那句"这一页不许有脚本"要跟着 B-91 收窄：侧栏那一段是**白名单里的唯一一段**，
+    摘掉它之后剩下的部分必须仍然是零脚本。这样"多写一段"照样红，
+    而不用在每个测试里重复一遍"允许侧栏脚本"的例外。
+    """
+    return page.replace(SIDEBAR_SCRIPT, "")
+
+
+def sidebar(root: str, current: str) -> str:
+    """左侧栏（导航 + 品牌 + 收起按钮）。
+
+    `root` 是 `/s/<token>`——**只有路径，不带主机**。
     不带主机是刻意的：报告页会被学生单独存下来，也可能经反向代理换个域名访问；
     写死 `http://<host>` 会在换端口、换域名那天全部失效，而只写路径在任何入口都成立。
 
-    `<nav>` 只包链接，品牌在外——把标题也算进导航列表，"当前页"那条断言就会跟着变。
+    `<nav>` 只包链接，品牌与按钮在外——把标题也算进导航列表，"当前页"那条断言就会跟着变。
     """
     links = []
     for key, label, suffix in NAV_ITEMS:
@@ -263,8 +336,15 @@ def sidebar(root: str, current: str) -> str:
         else:
             links.append(f'<a href="{html.escape(f"{root}{suffix}")}">{text}</a>')
     return (
-        '<aside class="side">'
+        '<aside class="side" id="side">'
         '<div class="brand">练习台<span>这条链接就是你的编号</span></div>'
         f'<nav class="nav">{"".join(links)}</nav>'
+        '<button type="button" class="side-toggle" id="side-toggle"'
+        ' aria-controls="side" aria-expanded="true"'
+        ' title="收起侧栏（Ctrl+B）">收起</button>'
         "</aside>"
+        '<button type="button" class="side-open" id="side-open"'
+        ' aria-controls="side" aria-expanded="false"'
+        ' title="展开侧栏（Ctrl+B）">菜单</button>'
+        + SIDEBAR_SCRIPT
     )

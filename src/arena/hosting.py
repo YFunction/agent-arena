@@ -1137,7 +1137,6 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
 {nav_html(root, "progress")}
 <main>
 <h1>掌握度</h1>
-<div class="sub">每个技能只看它自己的证据。{html.escape(user_label(as_of))}</div>
 {empty}
 <div class="card">{"".join(blocks) or '<div class="muted">还没有技能记录。</div>'}</div>
 <details class="guide"><summary>用户须知：这张表怎么读</summary>
@@ -1235,8 +1234,7 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
     upcoming = (
         '<h2>还没到点</h2><div class="card">'
         f'{"".join(upcoming_rows)}'
-        '<div class="note">这些还没到点，今天不推你。到点会出现在上面今天那一块；'
-        "若那时撞上每日上限，会排到明天，不会丢。</div></div>"
+        "</div>"
     ) if upcoming_rows else ""
 
     told = sum(1 for row in data.get("recalls") or [] if row["text"])
@@ -1359,7 +1357,6 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
         head = (
             '<h2>你这次已经交过卷</h2><div class="card">'
             f'<a class="cta" href="{html.escape(str(report_url))}">打开我的报告</a>'
-            '<div class="muted">报告里有：哪一步没做到、证据是什么、下一步练什么、下一道做什么题。</div>'
             "</div>"
             '<div class="card muted">这条链接已经用过了（同一份提交只判一次，不会因为再点而重判）。'
             "想再做一遍，找老师要一条新的链接。</div>"
@@ -1390,7 +1387,6 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             "</section>"
             '<section class="block">'
             '<h2><span class="num">2</span>交给你的助手</h2>'
-            '<div class="hint">它打不开这个网页，所以这一段是完整的（题面也在里面）。</div>'
             f"<pre>{html.escape(relay)}</pre>"
             f'<div class="meta"><span>地址前缀 <code>{html.escape(root)}/tools/</code></span>'
             f"<span>已调用 {session['used']} 次（上限 {session['max_calls']}）</span></div>"
@@ -1403,14 +1399,10 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             '<section class="block">'
             '<h2><span class="num">4</span>交卷</h2>'
             f'<a class="cta" href="{html.escape(root)}/submit">交卷，看我的报告</a>'
-            '<div class="muted">同一份提交只会判一次；再点开还是这一份。</div>'
             "</section>"
             '<section class="block">'
             '<h2><span class="num">5</span>判分预告</h2>'
-            '<div class="hint">不评"写得好不好"：</div>'
             f"{judge_body}"
-            '<div class="muted">每次调用（含失败）都会被记下，这是判分依据；'
-            "报告里不出现你的姓名学号。</div>"
             "</section>"
             "</div>"
         )
@@ -1420,7 +1412,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
     # 学习者的第一反应是"我的复习项丢了"。所以回一句，并说清它不产生成绩。
     marked = (
         '<div class="card"><b>记下了</b>：这一条不会再提醒。'
-        '<div class="muted">点这个按钮不产生成绩——下一轮的排期按你下次交的卷子算。</div></div>'
+        "<p>点这个按钮不产生成绩，下一轮排期按你下次交的卷子算。</p></div>"
         if just_marked else ""
     )
 

@@ -36,6 +36,7 @@ from arena import hosting  # noqa: E402
 from arena import mastery as m  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
+from arena import ui  # noqa: E402
 
 TASK_ID = "dbg-001-order-report"
 ADMIN = "k-pages"
@@ -153,7 +154,7 @@ def test_the_mastery_page_keeps_its_rules_in_one_place(env):
     guide = page.split('<details class="guide">', 1)[1]
     for must in ("数是怎么来的", "为什么会往下掉", "空着是什么意思", "没有排名"):
         assert must in guide, f"用户须知缺了一条：{must}"
-    assert "<script" not in page, "须知是 details，不该靠脚本"
+    assert "<script" not in ui.strip_sidebar_script(page), "须知是 details，不该靠脚本"
 
 
 def test_the_review_page_does_not_repeat_a_subtitle_line(env):
@@ -298,7 +299,7 @@ def test_all_four_pages_carry_the_same_nav(env, path, current):
     assert current_mark and current_mark.group(1) == current
     # 当前页不许是一个指向自己的链接
     assert not re.search(rf'<a href="[^"]*{re.escape(path)}"[^>]*>{current}<', nav.group(1))
-    assert "<script" not in page.lower()
+    assert "<script" not in ui.strip_sidebar_script(page).lower()
 
 
 def test_pages_are_reachable_by_token_only(env):

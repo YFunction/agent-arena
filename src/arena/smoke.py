@@ -43,6 +43,8 @@ from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
 
+from . import ui
+
 TASK = "dbg-001-order-report"
 ADMIN = "smoke-admin-token"
 DEFAULT_TASK = TASK
@@ -115,16 +117,22 @@ def _expect_status(what: str, want: int | tuple[int, ...], status: int, body: st
 
 
 def _script_free(what: str, html: str) -> None:
-    """三条红线：零脚本、无外链资源、单文件。任何一条破了，这一页就不再"离线可打开、可审计"。
+    """红线：**除了侧栏那一段，不许有别的脚本**；也不许外链资源；单文件。
+
+    B-91 起侧栏可以收起（还带 Ctrl+B），那需要一段内联脚本——零脚本做不到快捷键。
+    收窄的做法是把它钉成常量：先把 `ui.SIDEBAR_SCRIPT` 从页面里摘掉，再查 `<script`。
+    这样"多写一段脚本"照样红，而侧栏那一段是**白名单里的唯一一段**。
+
+    离线导出的报告没有这段（`render_html` 不给 nav），所以导出版仍然严格零脚本。
 
     **查的是"取资源"的写法，不是"出现网址"**：做题页上那段话里就有它自己的绝对地址
     （`http://<host>/s/<token>/tools/`，要贴给助手的那一行），那是给人用的文字，
     不是页面去拉的东西。按 `http://` 一刀切会把正常页面判成外链——
     判据要盯住真正的那件事。
     """
-    low = html.lower()
+    low = html.replace(ui.SIDEBAR_SCRIPT, "").lower()
     for bad, why in (
-        ("<script", "页面里有脚本"),
+        ("<script", "页面里有侧栏之外的脚本"),
         ("<link ", "页面外挂了样式表/字体"),
         ("@import", "CSS 里引了外部样式"),
         ("url(http", "样式里引了网络资源"),
@@ -199,7 +207,7 @@ def _walk(client: _Client, admin_token: str, task_id: str, steps: list[Step]) ->
     for leak in ("rubric", "expected", "1837.99", "fault_injection"):
         if leak in page:
             fail(title, f"做题页泄露了 {leak!r}（白名单题面被绕过）")
-    ok(title, "地址 + 两个工具 + 零脚本，且没有期望值与故障配置")
+    ok(title, "地址 + 两个工具 + 侧栏之外无脚本，且没有期望值与故障配置")
 
     # ── 5. 没交卷就看报告：说清楚，不装成 404 ────────────────────────────
     title = "没交卷时看报告给 409"
@@ -268,7 +276,7 @@ def _walk(client: _Client, admin_token: str, task_id: str, steps: list[Step]) ->
         fail(title, f"第二次给了新的 submission_id：{payload.get('submission_id')} ≠ {sid}")
     ok(title, f"还是 {sid}")
 
-    # ── 11. 报告页：四层都在，且零脚本 ───────────────────────────────────
+    # ── 11. 报告页：四层都在，且侧栏之外无脚本 ─────────────────────────
     title = "报告页四层结构"
     status, _head, page = client.request("GET", f"/s/{token}/report")
     _expect_status(title, 200, status, page)
@@ -281,7 +289,7 @@ def _walk(client: _Client, admin_token: str, task_id: str, steps: list[Step]) ->
     ):
         if need not in page:
             fail(title, f"报告页缺 {what}（找不到 {need!r}）")
-    ok(title, "L0 总判定 / L1 分组 / L2 对照 / L3 证据，零脚本零外链")
+    ok(title, "L0 总判定 / L1 分组 / L2 对照 / L3 证据，侧栏之外无脚本、无外链")
 
     # ── 12a. 掌握度 / 复习：学生侧最后两屏，四条路由都得活着 ─────────────
     # 这两屏只读"这个人"的属性，所以没交卷也打得开；但它们各自要读一个真库
@@ -295,7 +303,7 @@ def _walk(client: _Client, admin_token: str, task_id: str, steps: list[Step]) ->
             fail(title, f"{suffix} 没有四页导航——从这一屏回不到做题和报告")
         if f'aria-current="page">{mark}<' not in page:
             fail(title, f"{suffix} 的导航没标出当前页")
-    ok(title, "两屏都活着、都带导航，且零脚本")
+    ok(title, "两屏都活着、都带侧栏导航，且侧栏之外无脚本")
 
     # ── 12. 回访：交过卷的页面先给报告 ───────────────────────────────────
     title = "回访时先给报告入口"
@@ -336,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
         server = None
         tmp = None
     else:
-        from . import submission_api
+        from . import ui, submission_api
 
         tmp = tempfile.TemporaryDirectory(prefix="arena-smoke-")
         db = Path(args.db) if args.db else Path(tmp.name) / "smoke.db"

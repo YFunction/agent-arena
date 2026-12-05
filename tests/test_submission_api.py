@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from arena import diagnosis_report as dr  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
+from arena import ui  # noqa: E402
 from arena import trace_pipeline as tp  # noqa: E402
 
 TASK_PATH = ROOT / "tasks" / "dbg-001-order-report.yaml"
@@ -818,7 +819,7 @@ def test_the_landing_page_holds_the_address_and_no_answers(hosted):
     assert "fetch_orders" in page and "write_report" in page
     for leaked in ("rubric", "expected", "fault_injection", "1837.99"):
         assert leaked not in page, f"页面上出现了 {leaked}"
-    assert "<script" not in page.lower()
+    assert "<script" not in ui.strip_sidebar_script(page).lower()
 
 
 def test_tool_calls_pass_the_real_status_through(roomy):
@@ -975,7 +976,7 @@ def test_the_report_page_offers_a_form_and_stops_promising_nothing_is_uploaded(r
     assert status == 200 and ctype.startswith("text/html")
     assert f'action="/s/{token}/report/recall"' in page
     assert 'name="text"' in page, "表单里得有个能装字的字段"
-    assert "<script" not in page.lower(), "这页仍然不许有脚本"
+    assert "<script" not in ui.strip_sidebar_script(page).lower(), "侧栏之外仍不许有脚本"
     assert "不会上传任何东西" not in page, "这一页会把他写的话交回服务器"
     assert "不打分" in page
 

