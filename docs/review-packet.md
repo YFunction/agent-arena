@@ -1,4 +1,4 @@
-<!-- packet-sha256=c93e1cd152445291 snapshot-sha=6d6a6e2 generated=2026-12-05T12:39:45+08:00 -->
+<!-- packet-sha256=9c352ee2832413e6 snapshot-sha=96bcab3 generated=2026-12-05T14:26:03+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`6d6a6e2`（本节提交列表固定在该提交，不随后续提交变化）
-- 单元测试：**2886 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **2817 passed, 69 skipped / 2886 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `6d6a6e2`，生成锚点 `6d6a6e2`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
+- 生成锚点：`96bcab3`（本节提交列表固定在该提交，不随后续提交变化）
+- 单元测试：**2891 个用例被收集**（`pytest tests/ --collect-only` 计数）
+- 单元测试实测：当前工作区本地实测 **2822 passed, 69 skipped / 2891 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `96bcab3`，生成锚点 `96bcab3`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
 
 **锚点处最近 8 条提交**
 
+- `96bcab3` fix(ui): 三屏分层——中栏分小节、解释收进用户须知、复习页删副标题（B-89）（2026-12-05）
+- `5e46d94` docs(walkthrough): 全篇改用可用变量拼绝对路径，每个代码块单独可执行（2026-12-05）
+- `0ad432c` docs(walkthrough): 真人走查清单——起服务 / mint / 两种打法 / 四页看什么 / 记哪四行（2026-12-05）
+- `5d0f7de` docs(packet): 重生成评审包（2886 / 2817 passed，0 failed）——B-88 入账，锚点 6d6a6e2（2026-12-05）
 - `6d6a6e2` docs(backlog): B-88 登记（unknown 锚点），队列改为'下一步是真人走查'（2026-12-05）
 - `ea0d96b` fix(schema): 版本锚点读不到时写 unknown，契约得允许它（B-88）（2026-12-05）
 - `83e87fa` copy(pages): 复习页副标题跟着改，不再说'以后几天'（2026-12-05）
 - `7781d69` docs(packet): 重生成评审包（2884 / 2815 passed，0 failed）——锚点 5222cb1（2026-12-05）
-- `5222cb1` fix(pages): 「还没到点」只放真的没到点的项，删掉够不到的去重（2026-12-05）
-- `54f1176` docs(packet): 重生成评审包（2884 / 2815 passed，0 failed）——B-87 入账（2026-12-05）
-- `d0ad9de` feat(pages): 掌握度 / 复习两页 + 四页导航（B-87）（2026-12-05）
-- `c6faf50` docs(packet): 重生成评审包（2871 / 2802 passed，0 failed）——B-85/B-86 入账（2026-12-05）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
