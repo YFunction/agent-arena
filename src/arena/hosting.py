@@ -1264,7 +1264,7 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
 <body><main>
 {nav_html(root, "review")}
 <h1>复习</h1>
-<div class="sub">今天做什么、以后几天有什么、哪些题你讲得出来。</div>
+<div class="sub">今天做什么、还有哪些在排队、哪些题你讲得出来。</div>
 {today or '<div class="card">今天没有要复习的。</div>'}
 {upcoming}
 {recalls}
