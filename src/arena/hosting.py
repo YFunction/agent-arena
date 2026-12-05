@@ -986,13 +986,32 @@ main { --measure: 1180px; }
         grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr); }
 .cols > section { background: var(--card); border-radius: var(--radius);
                   padding: 16px 18px; box-shadow: var(--shadow); }
-.cols h2 { margin-top: 0; }
-.cols h3 { margin-top: 16px; }
-.cols section > *:last-child { margin-bottom: 0; }
-.cols section > .hint { margin: 0 0 10px; }
-.cols pre { margin: 0 0 10px; }
-.cols table { margin: 6px 0 12px; }
+/* 一级：栏标题。序号做成小圆徽章——"①②③"原来是字符，在窄栏里跟正文一样大，
+   读起来不像层级；改成徽章后它只占一个点，标题本身才是内容。 */
+.cols h2 { display: flex; align-items: center; gap: 8px; font-size: 16px;
+           margin: 0 0 2px; }
+.cols h2 .num { width: 20px; height: 20px; flex: 0 0 auto; border-radius: 999px;
+                background: var(--chip-bg); color: var(--ink-soft);
+                font-size: 12px; font-weight: 700; line-height: 1;
+                display: inline-flex; align-items: center; justify-content: center; }
+/* 二级：栏内小节。以前中栏是"hint → 黑块 → 前缀 → 次数 → 小标题 → 表格 → 按钮 → 说明"
+   一路平铺下来，看不出哪几行是一件事；改成小节后每块自带小标题与分隔线。 */
+.sec { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--line-soft); }
+.sec:first-of-type { padding-top: 12px; margin-top: 0; border-top: 0; }
+.sec h3 { margin: 0 0 7px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
+          color: var(--muted); }
+.cols section > *:last-child, .sec > *:last-child { margin-bottom: 0; }
+.cols section > .hint, .sec > .hint { margin: 0 0 8px; }
+.cols pre { margin: 0; max-height: 240px; overflow: auto; }
+.cols table { margin: 2px 0 0; }
 .body p { margin: 0 0 10px; }
+.body p:last-child { margin-bottom: 0; }
+/* 地址前缀与调用次数合成一行：它们都是"这段怎么用"的元信息，
+   分两行印会把中栏撑长一截，也让黑块看起来不止一件事。 */
+.meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 8px;
+        font-size: 12px; color: var(--muted); }
+.meta code { font-size: 12px; }
+.cols .cta { margin-top: 0; }
 /* 窄屏落成一栏：列数变、顺序不变（读题面 → 动手 → 知道会被怎么判）。 */
 @media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }
 """
@@ -1035,6 +1054,20 @@ main { --measure: 900px; }
 .queue-row:last-child { border-bottom: 0; }
 .recall-item { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .recall-item:last-child { border-bottom: 0; }
+/* 用户须知：整页的解释性文字只在这里出现一次，不贴着每一行重复。
+   原生 <details>，零脚本，默认收起——第一次看这一页的人要的是自己的数，
+   不是规则；规则在同一个页面往下翻一格就能打开。 */
+.guide { background: var(--card); border-radius: var(--radius); margin: 12px 0;
+         padding: 0 18px; box-shadow: var(--shadow); }
+.guide > summary { cursor: pointer; padding: 14px 0; font-weight: 600; font-size: 15px;
+                   color: var(--ink-strong); list-style: none; }
+.guide > summary::-webkit-details-marker { display: none; }
+.guide > summary::before { content: "\\25B8\\00a0"; color: var(--muted); }
+.guide[open] > summary::before { content: "\\25BE\\00a0"; }
+.guide[open] > summary { border-bottom: 1px solid var(--line-soft); }
+.guide .body { padding: 4px 0 15px; }
+.guide .body p { margin: 0 0 9px; color: var(--ink-soft); font-size: 14px; }
+.guide .body p:last-child { margin-bottom: 0; }
 """
 
 
@@ -1090,12 +1123,12 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
     for row in rows:
         p = row["p"]
         if p is None:
+            # 只留"还没有可用的证据"这半句：为什么空着不是 0，页尾「用户须知」说一次就够，
+            # 贴在每一行下面会把三个技能撑成三段同样的话，读起来像没话说。
             blocks.append(
                 '<div class="skill-row"><div class="top">'
                 f'<span>{html.escape(str(row["skill"]))}</span>'
-                '<span class="muted">还没有可用的证据</span></div>'
-                '<div class="note">做过带这个技能的题之后，这里才会有数——'
-                "空着不是 0 分，是还没看到。</div></div>"
+                '<span class="muted">还没有可用的证据</span></div></div>'
             )
             continue
         width = max(0, min(100, round(p * 100)))
@@ -1126,15 +1159,18 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
 <body><main>
 {nav_html(root, "progress")}
 <h1>掌握度</h1>
-<div class="sub">按技能分开记：每个技能只看它自己的证据，不看别人的。{html.escape(user_label(as_of))}</div>
+<div class="sub">每个技能只看它自己的证据。{html.escape(user_label(as_of))}</div>
 {empty}
 <div class="card">{"".join(blocks) or '<div class="muted">还没有技能记录。</div>'}</div>
-<h2>这张表怎么读</h2>
-<div class="card muted">
-每次交卷都会给"这个技能"加一条证据：过得多、分数高，数往上走；错了往下走，但不会一跳到底。
-时间久了会自然往下掉（所以旁边还写着"按今天算"的值）——那是遗忘，不是你退步。
-<b>这里没有排名</b>：别人做到多少，这张表不显示，也不参与任何评比。
-</div>
+<details class="guide"><summary>用户须知：这张表怎么读</summary>
+<div class="body">
+<p><b>数是怎么来的</b>：每次交卷都会给"这个技能"加一条证据——过得多、分数高，数往上走；
+错了往下走，但不会一跳到底。</p>
+<p><b>为什么会往下掉</b>：时间久了会自然往下掉，所以旁边还有"按今天算"的值——
+那是遗忘，不是你退步。</p>
+<p><b>空着是什么意思</b>：没做过就是没做过，不写 0，也不猜。</p>
+<p><b>这里没有排名</b>：别人做到多少，这张表不显示，也不参与任何评比。</p>
+</div></details>
 </main></body></html>
 """
 
@@ -1264,7 +1300,6 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
 <body><main>
 {nav_html(root, "review")}
 <h1>复习</h1>
-<div class="sub">今天做什么、还有哪些在排队、哪些题你讲得出来。</div>
 {today or '<div class="card">今天没有要复习的。</div>'}
 {upcoming}
 {recalls}
@@ -1368,29 +1403,33 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
         head = (
             '<div class="cols">'
             "<section>"
-            "<h2>① 题面</h2>"
+            '<h2><span class="num">1</span>题面</h2>'
             f'<div class="body">{paragraph_html}</div>'
             "</section>"
             "<section>"
-            "<h2>② 工具与提交</h2>"
-            '<div class="hint">下面这段连同地址贴给你的 AI 助手——它打不开这个网页，'
-            "所以这一段是完整的（题面也在里面）。</div>"
+            '<h2><span class="num">2</span>工具与提交</h2>'
+            '<div class="sec"><h3>把这段贴给你的助手</h3>'
+            '<div class="hint">它打不开这个网页，所以这一段是完整的（题面也在里面）。</div>'
             f"<pre>{html.escape(relay)}</pre>"
-            f'<div class="muted">完整前缀：<code>{html.escape(root)}/tools/</code>　'
-            f"已经调用 {session['used']} 次（上限 {session['max_calls']}）</div>"
-            "<h3>这道题有哪些工具</h3><table>"
+            f'<div class="meta"><span>地址前缀 <code>{html.escape(root)}/tools/</code></span>'
+            f"<span>已调用 {session['used']} 次（上限 {session['max_calls']}）</span></div>"
+            "</div>"
+            '<div class="sec"><h3>这道题有哪些工具</h3><table>'
             "<tr><th>工具</th><th>参数</th><th>做什么</th></tr>"
-            f"{''.join(tool_rows)}</table>"
+            f"{''.join(tool_rows)}</table></div>"
+            '<div class="sec"><h3>做完交卷</h3>'
             f'<a class="cta" href="{html.escape(root)}/submit">交卷，看我的报告</a>'
-            '<div class="muted">同一份提交只会判一次；再点开还是这一份。</div>'
+            '<div class="muted">同一份提交只会判一次；再点开还是这一份。</div></div>'
             "</section>"
             "<section>"
-            "<h2>③ 判分预告</h2>"
-            '<div class="hint">这道题只看下面这几件事，不评"写得好不好"：</div>'
-            f"{judge_body}"
-            '<div class="muted">你调工具的每一次请求都由服务器记下（包括失败的）。'
-            "这不是监视，是判分的依据：「失败后有没有重试」只能从过程里看出来。</div>"
-            '<div class="muted">报告里不会出现你的姓名学号——这个链接就是你的编号。</div>'
+            '<h2><span class="num">3</span>判分预告</h2>'
+            '<div class="sec"><h3>只看这几件事</h3>'
+            '<div class="hint">不评"写得好不好"：</div>'
+            f"{judge_body}</div>"
+            '<div class="sec"><h3>关于记录</h3>'
+            '<div class="muted">你调工具的每一次请求都由服务器记下（包括失败的）——'
+            "这是判分的依据，「失败后有没有重试」只能从过程里看出来。"
+            "报告里不会出现你的姓名学号，这个链接就是你的编号。</div></div>"
             "</section>"
             "</div>"
         )

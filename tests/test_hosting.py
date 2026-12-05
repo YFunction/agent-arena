@@ -791,4 +791,4 @@ def test_the_learner_page_asks_him_to_retell_when_he_has_not(env):
     blank = hosting.render_landing(sessions.create(TASK_ID, user_id="u-fresh"),
                                    base, "http://x", retell_pending=False)
     assert "还差一步" not in blank
-    assert "① 题面" in blank and "交卷，看我的报告" in blank, "这一页不是没交卷的那一屏"
+    assert "交卷，看我的报告" in blank and "<h1>" in blank, "这一页不是没交卷的那一屏"

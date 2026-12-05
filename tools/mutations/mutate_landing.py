@@ -13,7 +13,9 @@
 - M3 题面压成一段：1/2/3 步的结构没了，读起来是一坨要求；
 - M4 忘了判"已交卷"：回访的人看到的是"你还没做"的三栏，报告入口被挤到下面；
 - M5 窄屏不回落：手机上三栏挤成竖排残片；
-- M6 分栏挪进共享层：报告页跟着变三栏，"期望 vs 实际"从面贴面变成上下堆叠。
+- M6 分栏挪进共享层：报告页跟着变三栏，"期望 vs 实际"从面贴面变成上下堆叠；
+- M7 中栏不分节：黑块、地址、次数、表格、按钮一路平铺，看不出哪几行是一件事（B-89）；
+- M8 栏标题去掉序号徽章：编号退回正文大小，一屏三块读不出先后。
 """
 
 from __future__ import annotations
@@ -34,8 +36,8 @@ T = "tests/test_landing_columns.py"
 MUTATIONS = [
     ("M1 栏目标号写错（三栏顺序不再是读的顺序）",
      HS,
-     '"<h2>① 题面</h2>"',
-     '"<h2>② 题面</h2>"',
+     "'<h2><span class=\"num\">1</span>题面</h2>'",
+     "'<h2><span class=\"num\">2</span>题面</h2>'",
      f"{T}::test_three_columns_in_reading_order"),
 
     ("M2 判分预告顺手把期望值写进去（最像好意的一次泄题）",
@@ -67,6 +69,18 @@ MUTATIONS = [
      "* { box-sizing: border-box; }",
      "* { box-sizing: border-box; }\n.cols { display: grid; }",
      f"{T}::test_the_columns_rule_lives_in_the_landing_page_not_the_shared_layer"),
+
+    ("M7 中栏不分节（黑块、前缀、次数、表格、按钮一路平铺）",
+     HS,
+     "'<div class=\"sec\"><h3>这道题有哪些工具</h3><table>'",
+     "'<div><h3>这道题有哪些工具</h3><table>'",
+     f"{T}::test_the_middle_column_is_split_into_labelled_sections"),
+
+    ("M8 栏标题去掉序号徽章（层级退回成正文大小）",
+     HS,
+     "'<h2><span class=\"num\">3</span>判分预告</h2>'",
+     "'<h2>判分预告</h2>'",
+     f"{T}::test_three_columns_in_reading_order"),
 ]
 
 

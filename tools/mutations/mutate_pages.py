@@ -13,7 +13,10 @@
 - M3 折旧读不出来时编一个值：时间倒着用也画出一条"在下降"的曲线；
 - M4 今天那一块也列出没到期的项：「今天」与「后面几天」两份清单重了；
 - M5 当前页也做成链接：无脚本页面里"我在哪一页"就只剩颜色一条线索；
-- M6 导出的报告也塞导航：点了三个 404。
+- M6 导出的报告也塞导航：点了三个 404；
+- M7 每行底下再加回那句解释：三个技能就是三段一模一样的话（B-89 用户原话"小字太多，冗余"）；
+- M8 复习页副标题加回来：标题下一行把标题复述一遍；
+- M9 用户须知整块丢掉：规则没了，"空着不是 0"这件事只能靠人自己猜。
 """
 
 from __future__ import annotations
@@ -67,6 +70,25 @@ MUTATIONS = [
      '            nav=(hosting.nav_html(f"/s/{token}", "report") if token else None),',
      '            nav=hosting.nav_html(f"/s/{token or \'\'}", "report"),',
      f"{T}::test_the_exported_report_has_no_nav"),
+
+    ("M7 每行底下再加回那句解释（三个技能三段同样的话）",
+     HS,
+     "                '<span class=\"muted\">还没有可用的证据</span></div></div>'",
+     "                '<span class=\"muted\">还没有可用的证据</span></div>'\n"
+     "                '<div class=\"note\">做过带这个技能的题之后，这里才会有数——空着不是 0 分。</div></div>'",
+     f"{T}::test_the_empty_explanation_is_written_once_not_once_per_skill"),
+
+    ("M8 复习页副标题加回来（标题下一行复述标题）",
+     HS,
+     '<h1>复习</h1>\n{today or',
+     '<h1>复习</h1>\n<div class="sub">今天做什么、还有哪些在排队、哪些题你讲得出来。</div>\n{today or',
+     f"{T}::test_the_review_page_does_not_repeat_a_subtitle_line"),
+
+    ("M9 用户须知整块丢掉（规则没了，只能自己猜）",
+     HS,
+     '<details class="guide"><summary>用户须知：这张表怎么读</summary>',
+     '<!-- 变异：须知被删-->',
+     f"{T}::test_the_mastery_page_keeps_its_rules_in_one_place"),
 ]
 
 

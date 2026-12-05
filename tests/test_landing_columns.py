@@ -57,11 +57,19 @@ def _sections(page: str) -> list[str]:
 # ── 1. 三栏在，顺序对 ────────────────────────────────────────────────────
 
 def test_three_columns_in_reading_order(rendered):
-    """题面 → 工具与提交 → 判分预告。顺序错了这一屏就在教人先看规则。"""
+    """题面 → 工具与提交 → 判分预告。顺序错了这一屏就在教人先看规则。
+
+    判的是「序号 + 标题」两样：序号告诉人这是第几步，标题告诉人这一步是什么。
+    以前这里比对整串"① 题面"——序号是字符，跟正文一样大，读不出层级（B-89 改成了徽章）。
+    """
     sections = _sections(rendered["page"])
     assert len(sections) == 3, f"应有三栏，实际 {len(sections)}"
-    heads = [re.search(r"<h2>(.*?)</h2>", s).group(1) for s in sections]
-    assert heads == ["① 题面", "② 工具与提交", "③ 判分预告"], heads
+    pair = []
+    for s in sections:
+        m = re.search(r'<span class="num">(\d)</span>([^<]*)</h2>', s)
+        assert m, f"栏标题没有序号徽章：{s[:80]}"
+        pair.append((m.group(1), m.group(2)))
+    assert pair == [("1", "题面"), ("2", "工具与提交"), ("3", "判分预告")], pair
 
 
 def test_the_scenario_column_keeps_its_line_breaks(rendered):
@@ -79,9 +87,30 @@ def test_the_middle_column_carries_the_paste_block_and_the_submit_entry(rendered
     token = rendered["session"]["token"]
     assert "<pre>" in middle, "没有可复制的那段话"
     assert f"/s/{token}/tools/" in middle, "没有完整前缀"
-    assert "已经调用 3 次" in middle, "没有已用次数（他不知道自己还能调几次）"
+    assert "已调用 3 次" in middle, "没有已用次数（他不知道自己还能调几次）"
     assert f"/s/{token}/submit" in middle, "没有交卷入口"
     assert "fetch_orders" in middle and "write_report" in middle, "工具清单不全"
+
+
+def test_the_middle_column_is_split_into_labelled_sections(rendered):
+    """中栏必须分成小节，而不是"黑块 → 前缀 → 次数 → 标题 → 表格 → 按钮"一路平铺。
+
+    判据盯的是**结构**（三个 `h3` 小节各自带标题），不是某一句话的措辞：
+    措辞会改，平铺与分层的区别不会。
+    """
+    middle = _sections(rendered["page"])[1]
+    subs = re.findall(r'<div class="sec"><h3>([^<]+)</h3>', middle)
+    assert subs == ["把这段贴给你的助手", "这道题有哪些工具", "做完交卷"], subs
+    # 每个小节是独立的一块：可贴的那段必须落在第一块里，不能跟后面的工具表挤成一块
+    first_block = middle.split('<div class="sec">')[1].split('<div class="sec">')[0]
+    assert "<pre>" in first_block, "可贴的那段没有落在第一小节里"
+
+
+def test_the_right_column_separates_the_judged_items_from_the_recording_note(rendered):
+    """"判的是哪几件事"与"我们记了什么"是两件事，分成两块说；混成一段就成一坨。"""
+    right = _sections(rendered["page"])[2]
+    subs = re.findall(r'<div class="sec"><h3>([^<]+)</h3>', right)
+    assert subs == ["只看这几件事", "关于记录"], subs
 
 
 # ── 2. 判分预告不泄题 ────────────────────────────────────────────────────

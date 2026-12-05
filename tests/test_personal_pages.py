@@ -120,7 +120,54 @@ def test_empty_learner_gets_none_not_zero(env):
     assert "你还没有交过卷" in page
 
 
+def test_the_empty_explanation_is_written_once_not_once_per_skill(env):
+    """那句"空着不是 0"是**整页的规则**，不是每个技能各说一遍。
+
+    改之前每个技能行底下一模一样一句"做过带这个技能的题之后…空着不是 0 分"，
+    三个技能就是三段同样的话（用户原话：小字太多，冗余）。现在行内只留事实
+    （"还没有可用的证据"），规则收进页尾一个「用户须知」，整页只说一次。
+    """
+    token = env.sessions.create(TASK_ID, user_id="u-new")["token"]
+    conn = env.conn()
+    try:
+        skills = hosting.mastery_of(conn, "u-new")
+    finally:
+        conn.close()
+    status, page = env.call("GET", f"/s/{token}/progress")
+    assert status == 200
+    assert page.count('<div class="skill-row">') == len(skills), "技能行数不对"
+    assert page.count("还没有可用的证据") == len(skills), "每行一次事实，不许多也不许少"
+    assert page.count("不写 0") == 1, "解释性那句重复了（应只在用户须知里出现一次）"
+    assert "做过带这个技能的题" not in page, "行内那半句删掉后又被加回来了"
+
+
+def test_the_mastery_page_keeps_its_rules_in_one_place(env):
+    """「用户须知」必须真讲清四条：数怎么来的、为什么会掉、空着是什么、没有排名。
+
+    收进折叠块不等于可以丢——四条少一条，第一次看这页的人就会自己编一个解释。
+    """
+    token = env.sessions.create(TASK_ID, user_id="u-new")["token"]
+    status, page = env.call("GET", f"/s/{token}/progress")
+    assert status == 200
+    assert '<details class="guide">' in page and "用户须知" in page
+    guide = page.split('<details class="guide">', 1)[1]
+    for must in ("数是怎么来的", "为什么会往下掉", "空着是什么意思", "没有排名"):
+        assert must in guide, f"用户须知缺了一条：{must}"
+    assert "<script" not in page, "须知是 details，不该靠脚本"
+
+
+def test_the_review_page_does_not_repeat_a_subtitle_line(env):
+    """复习页标题下那行"今天做什么、还有哪些在排队…"是复述标题，删了。"""
+    token = env.sessions.create(TASK_ID, user_id="u-new")["token"]
+    status, page = env.call("GET", f"/s/{token}/review")
+    assert status == 200
+    assert "还有哪些在排队" not in page, "副标题又被加回来了"
+    assert '<div class="sub">' not in page, "复习页不该有副标题那一行"
+
 def test_mastery_is_the_replayed_value_not_a_second_guess(env):
+
+
+
     """页面上的数必须等于 `mastery.build_series` 的值——页面不重算。
 
     **必须有两份、且一好一坏**：只有一份时 P 就等于那一份的 c，"重放"和
