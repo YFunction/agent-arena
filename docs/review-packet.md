@@ -1,4 +1,4 @@
-<!-- packet-sha256=e3ffe21f1a2eac0a snapshot-sha=42ffe2a generated=2026-12-05T18:21:54+08:00 -->
+<!-- packet-sha256=ae40a06e7d07e69e snapshot-sha=43ff227 generated=2026-12-05T22:17:12+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`42ffe2a`（本节提交列表固定在该提交，不随后续提交变化）
-- 单元测试：**2903 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **2834 passed, 69 skipped / 2903 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `42ffe2a`，生成锚点 `42ffe2a`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
+- 生成锚点：`43ff227`（本节提交列表固定在该提交，不随后续提交变化）
+- 单元测试：**2904 个用例被收集**（`pytest tests/ --collect-only` 计数）
+- 单元测试实测：当前工作区本地实测 **2835 passed, 69 skipped / 2904 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `43ff227`，生成锚点 `43ff227`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
 
 **锚点处最近 8 条提交**
 
+- `43ff227` fix(report): 组内断言卡左右留 10px，标题不再贴框线（B-94）（2026-12-05）
+- `7b2174d` fix(mastery): 有证据的技能行漏了 .skill-row 包裹，第三条铺满整页（B-94）（2026-12-05）
+- `8c3f81d` docs(backlog+readme): 登记 B-93，看成品的那一节入册（2026-12-05）
+- `5bf2f30` feat(tool): preview.bat + scripts/preview.py，双击就能在浏览器里看成品（B-93）（2026-12-05）
+- `1eccc3f` docs(backlog+readme): 登记 B-92；全量耗时按 2903 用例实测订正（2026-12-05）
+- `dd463b0` feat(tool): go.bat + scripts/one.py，改完自检收成一条命令（B-92）（2026-12-05）
+- `5cba234` docs(packet): 重生成评审包（2903 / 2834 passed，0 failed）——B-91 入账，锚点 42ffe2a（2026-12-05）
 - `42ffe2a` docs(backlog+mutations): 登记 B-91（灰字层与侧栏收起），变异表同步 11 组（2026-12-05）
-- `beccfb1` feat(shell): 灰字层去掉；侧栏可收起 + Ctrl+B（B-91）（2026-12-05）
-- `4909606` docs(packet): 重生成评审包（2893 / 2824 passed，0 failed）——B-90 入账，锚点 ae719ed（2026-12-05）
-- `ae719ed` feat(ui): 整站外壳——左侧栏 + 主区；做题页改成纵向五块（B-90）（2026-12-05）
-- `36bd4c4` docs(packet): 重生成评审包（2891 / 2822 passed，0 failed）——B-89 入账，锚点 96bcab3（2026-12-05）
-- `96bcab3` fix(ui): 三屏分层——中栏分小节、解释收进用户须知、复习页删副标题（B-89）（2026-12-05）
-- `5e46d94` docs(walkthrough): 全篇改用可用变量拼绝对路径，每个代码块单独可执行（2026-12-05）
-- `0ad432c` docs(walkthrough): 真人走查清单——起服务 / mint / 两种打法 / 四页看什么 / 记哪四行（2026-12-05）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
