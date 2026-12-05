@@ -26,6 +26,8 @@
 变量在同一个 `<style>` 里展开，导出的 .html 仍是自包含单文件，断网双击就能看。
 """
 
+import html
+
 # ── 令牌：唯一可以出现十六进制色值的地方 ──────────────────────────────────
 TOKENS = """
 :root {
@@ -123,11 +125,32 @@ pre { background: var(--pre-bg); color: var(--pre-ink); padding: 12px; border-ra
    当前页是 <span aria-current="page">：**不靠颜色单独区分**——无脚本页面里
    "当前页"只剩样式这一条线索，一旦只给颜色，灰度打印或色盲就分不出来；
    所以它同时是"不可点的纯文字 + 加粗 + 淡一档"。 */
-.nav { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px;
-       margin: 10px 0 18px; font-size: 14px; }
-.nav a { text-decoration: none; }
-.nav a:hover { text-decoration: underline; }
-.nav span[aria-current] { color: var(--muted); font-weight: 600; }
+
+/* 外壳：左侧栏 + 主区（B-90）。
+   以前导航是页面顶部一排 14px 小链接——比正文还小，又挤在标题上方，
+   用户原话"太小、不方便"。现在是一个常驻左栏，主区只放内容。
+   零脚本做不了抽屉，所以窄屏把左栏落成顶部一条（字号不缩，点击区不缩）。 */
+.shell { display: grid; grid-template-columns: 208px minmax(0, 1fr);
+         gap: clamp(20px, 3vw, 40px); max-width: 1280px; margin: 0 auto;
+         align-items: start; }
+.shell > main { max-width: none; margin: 0; }
+.side { position: sticky; top: 20px; align-self: start; }
+.brand { font-weight: 700; font-size: 15px; letter-spacing: var(--tracking);
+         color: var(--ink-strong); margin: 6px 0 14px; padding: 0 12px; }
+.brand span { display: block; font-weight: 400; font-size: 12px; color: var(--muted);
+              letter-spacing: 0; margin-top: 3px; }
+.nav { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px; font-size: 15px; }
+.nav a, .nav span[aria-current] { display: block; padding: 9px 12px; border-radius: 10px;
+                                 text-decoration: none; color: var(--ink); }
+.nav a:hover { background: var(--chip-bg); text-decoration: none; }
+.nav span[aria-current] { background: var(--chip-bg); font-weight: 600; color: var(--ink-strong); }
+@media (max-width: 1000px) {
+  .shell { grid-template-columns: 1fr; gap: 8px; }
+  .side { position: static; }
+  .brand { margin: 0 0 8px; padding: 0 2px; }
+  .nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+  .nav a, .nav span[aria-current] { padding: 8px 14px; }
+}
 
 /* 状态标签：符号 + 文案，两样都不靠颜色（灰度打印、色盲都要能分） */
 .tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px;
@@ -174,13 +197,14 @@ REPORT = """
 .score span { color: var(--muted); font-size: 13px; }
 
 /* L2：期望 vs 实际。**并排是硬要求**——上下堆叠时人要来回扫行，对照就失效了。
-   只有窄屏（<640）才落成一栏，那时宽度本来就不够两栏。 */
-.cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 6px; }
-.cmp > div { background: var(--chip-bg); border-radius: var(--radius-sm); padding: 10px 12px; }
-.cmp h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600;
+   只有窄屏（<640）才落成一栏，那时宽度本来就不够两栏。
+   **不给灰底**（B-90）：灰块每块自带 padding，字号又小，读起来像被挤在格子里；
+   现在只留小标签 + 正常字号，两列之间靠间距分开。 */
+.cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 28px; margin: 12px 0 4px; }
+.cmp h4 { margin: 0 0 5px; font-size: 12px; font-weight: 600;
           color: var(--muted); letter-spacing: 0; }
-.cmp .v { font-size: 14px; line-height: 1.55; }
-@media (max-width: 640px) { .cmp { grid-template-columns: 1fr; } }
+.cmp .v { font-size: 15px; line-height: 1.6; }
+@media (max-width: 640px) { .cmp { grid-template-columns: 1fr; gap: 12px; } }
 
 /* 逐字段对照：字段名窄、两个数值宽；差异只标"实际"那一格，
    红色指差异不指人（判据本身可能写错，页面不给判据背书） */
@@ -215,3 +239,32 @@ button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-r
 
 # 报告页直接内联这一份；其它页面按需拼 TOKENS + BASE。
 STYLE = TOKENS + BASE + REPORT
+
+
+# ── 左侧栏：四页共用的唯一导航实现 ────────────────────────────────────────
+
+NAV_ITEMS = (("today", "做题", ""), ("report", "我的报告", "/report"),
+             ("progress", "掌握度", "/progress"), ("review", "复习", "/review"))
+
+
+def sidebar(root: str, current: str) -> str:
+    """左侧栏（导航 + 品牌）。`root` 是 `/s/<token>`——**只有路径，不带主机**。
+
+    不带主机是刻意的：报告页会被学生单独存下来，也可能经反向代理换个域名访问；
+    写死 `http://<host>` 会在换端口、换域名那天全部失效，而只写路径在任何入口都成立。
+
+    `<nav>` 只包链接，品牌在外——把标题也算进导航列表，"当前页"那条断言就会跟着变。
+    """
+    links = []
+    for key, label, suffix in NAV_ITEMS:
+        text = html.escape(label)
+        if key == current:
+            links.append(f'<span aria-current="page">{text}</span>')
+        else:
+            links.append(f'<a href="{html.escape(f"{root}{suffix}")}">{text}</a>')
+    return (
+        '<aside class="side">'
+        '<div class="brand">练习台<span>这条链接就是你的编号</span></div>'
+        f'<nav class="nav">{"".join(links)}</nav>'
+        "</aside>"
+    )

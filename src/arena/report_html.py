@@ -563,19 +563,16 @@ def _training_block(report: dict, task: dict, catalog_path: str | None) -> str:
         parts.append(f'<div class="ttl">下一道：{_esc(nxt.get("title"))}{_esc(level_text)}</div>')
         asks = [a for a in (nxt.get("asks") or []) if isinstance(a, str)]
         if asks:
-            parts.append('<div class="note">它会要求你：</div><ul>')
+            # 不再写"它会要求你："——标题已经说明这是下一道题，那半句只把小字加厚一层
+            parts.append("<ul>")
             parts.extend(f"<li>{_esc(item)}</li>" for item in asks)
             parts.append("</ul>")
     else:
         parts.append('<div class="ttl">这一族你已经到最高档了</div>')
 
     if brief.get("criterion"):
-        parts.append(f'<div class="hint">什么算练会：{_esc(brief["criterion"])}</div>')
-
-    focus = [str(row.get("title") or "") for row in (brief.get("focus_assertions") or [])
-             if isinstance(row, dict) and row.get("title")]
-    if focus:
-        parts.append('<div class="note">练完回来看这份报告里的：' + _esc("、".join(focus)) + "</div>")
+        # 判据是**内容**，不是脚注：用正常字号说，不压成 13px 的灰字
+        parts.append(f'<div class="fact"><b>什么算练会</b>：{_esc(brief["criterion"])}</div>')
     parts.append("</div>")
     return "".join(parts)
 
@@ -665,8 +662,10 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
         # 版心走令牌：报告页比做题页宽（1080），但仍是单栏——
         # 双栏会让"期望 vs 实际"从面贴面变成上下堆叠，那是 L2 要守的东西。
         f"<style>{_CSS}main{{--measure:1080px;}}</style>",
-        "</head><body><main>",
-        nav or "",
+        # `nav` 是服务端那一路的左侧栏（`ui.sidebar` 的 `<aside>`）。
+        # 给它就套外壳；不给（离线导出 / 助教按 id 抽查）就还是裸 `<main>`——
+        # 那两种形态里"做题 / 复习"这几页根本不存在，摆上去是三个 404。
+        "</head><body>" + (f'<div class="shell">{nav}' if nav else "") + "<main>",
         f"<h1>{_esc(title)}</h1>",
         f'<p class="sub">题目 <code>{_esc(tid)}</code> 的诊断结果 · 这份文件可以离线打开{when}</p>',
         _score_block(report),
@@ -691,7 +690,7 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
         f"{privacy}"
         f"{_scoring_note(report)}</p>"
     )
-    parts.append("</main></body></html>")
+    parts.append("</main>" + ("</div>" if nav else "") + "</body></html>")
     return "\n".join(parts)
 
 

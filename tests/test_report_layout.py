@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 
 import pytest
+from pathlib import Path
 
 from arena import report_html
 from arena.trace_pipeline import run_fixture
@@ -128,8 +129,11 @@ def test_report_page_is_single_column_and_wider():
 
     原来这条写的是「CSS 里不出现 `grid-template-columns`」——那是个代理判据，
     L2 给对照块加了两栏之后它必然红。红的是判据，不是代码：断言卡内的两栏正是
-    L1 留宽度的目的。真正要守的是**页面容器不分栏**，所以改成"允许分栏的规则只有
-    对照块这一条"，谁把 `main` 或 `body` 改成 grid 都会红在这里。
+    L1 留宽度的目的。真正要守的是**正文容器不分栏**，所以改成"允许分栏的规则只有
+    `.cmp`（对照块）与 `.shell`（外壳：左栏 + 主区）"。
+
+    `.shell` 为什么在名单里：B-90 把四页收进"侧栏 + 主区"，它是**页面外壳**，
+    main 仍然是单栏。谁把正文、卡片列表、断言组改成分栏，仍然会红在这里。
     """
     page = report_html.render_html(run_fixture("raw-perfect"))
     css = page.split("<style>", 1)[1].split("</style>", 1)[0]
@@ -138,6 +142,42 @@ def test_report_page_is_single_column_and_wider():
     flat = re.sub(r"@media[^{]*\{", "", re.sub(r"/\*.*?\*/", "", css, flags=re.S))
     columns = [sel.strip() for sel, body in re.findall(r"([^{}]+)\{([^}]*)\}", flat)
                if "grid-template-columns" in body]
-    assert columns and set(columns) == {".cmp"}, \
-        f"只有对照块可以分栏，这些规则也分了：{columns}"
-    assert len(columns) == 2, "对照块应有两条：默认两栏 + 窄屏一栏"
+    assert columns and set(columns) == {".cmp", ".shell"}, \
+        f"只有对照块与外壳可以分栏，这些规则也分了：{columns}"
+    assert columns.count(".cmp") == 2, "对照块应有两条：默认两栏 + 窄屏一栏"
+    assert columns.count(".shell") == 2, "外壳应有两条：桌面左侧栏 + 窄屏一栏"
+
+
+# ── 对照块不铺灰底、训练单不堆小字（B-90）────────────────────────────────
+
+def test_the_compare_blocks_have_no_grey_boxes():
+    """「期望 / 实际」不铺灰底：灰块自带 padding，字号一小就像被挤在格子里。
+
+    并排（`.cmp` 两列）仍然是硬要求，去掉的只是底色与内边距——
+    对照靠标签与间距，不靠把字困在一个浅灰盒子里。
+    """
+    page = report_html.render_html(run_fixture("raw-perfect"))
+    css = page.split("<style>", 1)[1].split("</style>", 1)[0]
+    flat = re.sub(r"@media[^{]*\{", "", re.sub(r"/\*.*?\*/", "", css, flags=re.S))
+    # 单元格不该有自己的规则：底色与内边距一加，字就被挤进格子里
+    assert not re.search(r"\.cmp > div\s*\{", flat), "对照块又给单元格加底色或内边距了"
+    value = re.search(r"\.cmp \.v\s*\{([^}]*)\}", flat)
+    assert value and "font-size: 15px" in value.group(1), "对照的字号被压小了"
+
+
+def test_the_training_block_does_not_stack_explanations():
+    """训练单里不再有"它会要求你：""练完回来看这份报告里的：…"这两层小字。
+
+    列表紧跟标题就够了；判据是内容（什么算练会），不该压成 13px 的灰字。
+    """
+    page = report_html.render_html(run_fixture("raw-perfect"), task=_task())
+    assert "它会要求你" not in page, "那半句引导语又回来了"
+    assert "练完回来看这份报告里的" not in page, "重复的指路小字又回来了"
+    if "什么算练会" in page:
+        assert '<div class="hint">什么算练会' not in page, "判据被压成小字了"
+
+
+def _task():
+    from arena import submission_api as api
+    registry = api.TaskRegistry(Path(__file__).resolve().parents[1] / "tasks")
+    return registry.get("dbg-001-order-report")

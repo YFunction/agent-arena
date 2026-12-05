@@ -976,67 +976,44 @@ def _retell_block(pending: bool, report_url: str | None) -> str:
     )
 
 
-# 做题页特有：宽屏三栏（题面 / 工具与提交 / 判分预告，前端订单第 4 步）。
-# 留在这一页而不是进 `ui.py`，因为它只属于这一屏：**报告页必须单栏**
-# （"期望 vs 实际"要面贴面，见 `tests/test_report_layout.py`），共享层一分栏就会撞上那条判据。
+# 做题页特有：主区纵向分块（B-90）。外壳（侧栏 + 主区）在 `ui.py`；
+# 这一层只管"五块卡片从上面排到下面"，所以它不再碰列数——
+# 报告页必须单栏（"期望 vs 实际"要面贴面），分栏规则留在这一页也会跟着走。
 _LANDING_CSS = """
-/* 版心比报告页更宽：三栏各要能读，1180 是"每栏 360 上下"的起点。 */
-main { --measure: 1180px; }
-.cols { display: grid; align-items: start; gap: 18px;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr); }
-.cols > section { background: var(--card); border-radius: var(--radius);
-                  padding: 16px 18px; box-shadow: var(--shadow); }
-/* 一级：栏标题。序号做成小圆徽章——"①②③"原来是字符，在窄栏里跟正文一样大，
-   读起来不像层级；改成徽章后它只占一个点，标题本身才是内容。 */
-.cols h2 { display: flex; align-items: center; gap: 8px; font-size: 16px;
-           margin: 0 0 2px; }
-.cols h2 .num { width: 20px; height: 20px; flex: 0 0 auto; border-radius: 999px;
-                background: var(--chip-bg); color: var(--ink-soft);
-                font-size: 12px; font-weight: 700; line-height: 1;
-                display: inline-flex; align-items: center; justify-content: center; }
-/* 二级：栏内小节。以前中栏是"hint → 黑块 → 前缀 → 次数 → 小标题 → 表格 → 按钮 → 说明"
-   一路平铺下来，看不出哪几行是一件事；改成小节后每块自带小标题与分隔线。 */
-.sec { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--line-soft); }
-.sec:first-of-type { padding-top: 12px; margin-top: 0; border-top: 0; }
-.sec h3 { margin: 0 0 7px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
-          color: var(--muted); }
-.cols section > *:last-child, .sec > *:last-child { margin-bottom: 0; }
-.cols section > .hint, .sec > .hint { margin: 0 0 8px; }
-.cols pre { margin: 0; max-height: 240px; overflow: auto; }
-.cols table { margin: 2px 0 0; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.block { background: var(--card); border-radius: var(--radius);
+         padding: 18px 20px; box-shadow: var(--shadow); }
+/* 块标题：序号做成小圆徽章。以前"①②③"是字符，与正文同大，读不出层级。 */
+.block h2 { display: flex; align-items: center; gap: 9px; font-size: 17px;
+            margin: 0 0 10px; }
+.block h2 .num { width: 22px; height: 22px; flex: 0 0 auto; border-radius: 999px;
+                 background: var(--chip-bg); color: var(--ink-soft);
+                 font-size: 12px; font-weight: 700; line-height: 1;
+                 display: inline-flex; align-items: center; justify-content: center; }
+.block > *:last-child { margin-bottom: 0; }
+.block > .hint { margin: 0 0 10px; }
+.block pre { margin: 0; max-height: 260px; overflow: auto; }
+.block table { margin: 2px 0 0; }
+.block .cta { margin-top: 0; }
+.block .muted { margin-top: 8px; }
 .body p { margin: 0 0 10px; }
 .body p:last-child { margin-bottom: 0; }
-/* 地址前缀与调用次数合成一行：它们都是"这段怎么用"的元信息，
-   分两行印会把中栏撑长一截，也让黑块看起来不止一件事。 */
-.meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 8px;
+/* 地址前缀与调用次数合成一行：都是"这段怎么用"的元信息。 */
+.meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 9px;
         font-size: 12px; color: var(--muted); }
 .meta code { font-size: 12px; }
-.cols .cta { margin-top: 0; }
-/* 窄屏落成一栏：列数变、顺序不变（读题面 → 动手 → 知道会被怎么判）。 */
-@media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }
 """
 
 
-# ── 四页导航（做题 / 报告 / 掌握度 / 复习）──────────────────────────────────
-
-_NAV_ITEMS = (("today", "做题", ""), ("report", "我的报告", "/report"),
-              ("progress", "掌握度", "/progress"), ("review", "复习", "/review"))
-
+# ── 外壳（左侧栏 + 主区）──────────────────────────────────────────────────
 
 def nav_html(root: str, current: str) -> str:
-    """四页导航。`root` 是 `/s/<token>`——**只有路径，不带主机**。
+    """左侧栏。**实现在 `ui.sidebar`**（外壳是四页共用的，不该在这两个文件里各写一份）。
 
-    不带主机是刻意的：报告页会被学生单独存下来，也可能经反向代理换个域名访问；
-    写死 `http://<host>` 会在换端口、换域名那天全部失效，而只写路径在任何入口都成立。
+    这里留一个同名薄封装：调用点（三个页面 + 报告页路由）读起来仍然是"给我这一页的导航"，
+    而真正的结构、链接与当前页标记只有一处。
     """
-    parts = []
-    for key, label, suffix in _NAV_ITEMS:
-        text = html.escape(label)
-        if key == current:
-            parts.append(f'<span aria-current="page">{text}</span>')
-        else:
-            parts.append(f'<a href="{html.escape(f"{root}{suffix}")}">{text}</a>')
-    return '<nav class="nav">' + "".join(parts) + "</nav>"
+    return ui.sidebar(root, current)
 
 
 # 掌握度 / 复习两页共用的一小层样式：条形与列表。住在这里而不是 `ui.py`，
@@ -1156,8 +1133,9 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>掌握度</title>
 <style>{ui.STYLE}{_PAGES_CSS}</style></head>
-<body><main>
+<body><div class="shell">
 {nav_html(root, "progress")}
+<main>
 <h1>掌握度</h1>
 <div class="sub">每个技能只看它自己的证据。{html.escape(user_label(as_of))}</div>
 {empty}
@@ -1171,7 +1149,7 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
 <p><b>空着是什么意思</b>：没做过就是没做过，不写 0，也不猜。</p>
 <p><b>这里没有排名</b>：别人做到多少，这张表不显示，也不参与任何评比。</p>
 </div></details>
-</main></body></html>
+</main></div></body></html>
 """
 
 
@@ -1297,13 +1275,14 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>复习</title>
 <style>{ui.STYLE}{_PAGES_CSS}</style></head>
-<body><main>
+<body><div class="shell">
 {nav_html(root, "review")}
+<main>
 <h1>复习</h1>
 {today or '<div class="card">今天没有要复习的。</div>'}
 {upcoming}
 {recalls}
-</main></body></html>
+</main></div></body></html>
 """
 
 
@@ -1396,40 +1375,42 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
         ) or '<p class="muted">（这道题没有题面文字，按老师口头说的做）</p>'
         judge_items = "".join(f"<li>{html.escape(text)}</li>" for text in judges)
         # 一道题若没有任何"能公开说"的判分条目（类型认不出 / 没有 rubric），
-        # 右栏不许留一个空 `<ul>` —— 空列表会被读成"这题不判"。说清楚是**我们没有可公开的说法**，
+        # 末尾不许留一个空 `<ul>` —— 空列表会被读成"这题不判"。说清楚是**我们没有可公开的说法**，
         # 而不是"没有要求"（后者是编的）。
         judge_body = (f"<ul>{judge_items}</ul>" if judge_items else
                       '<p class="muted">这道题的判分条目没有可公开的说明，按题面做完即可。</p>')
+        # **从上到下一条线**（B-90）：以前是三栏并排，读的人得在三列之间跳；
+        # 现在按"读题 → 交给助手 → 看工具 → 交卷 → 知道会被怎么判"排成五块卡片，
+        # 宽度交给外壳，窄屏与宽屏是同一个顺序，不需要另一套布局。
         head = (
-            '<div class="cols">'
-            "<section>"
+            '<div class="stack">'
+            '<section class="block">'
             '<h2><span class="num">1</span>题面</h2>'
             f'<div class="body">{paragraph_html}</div>'
             "</section>"
-            "<section>"
-            '<h2><span class="num">2</span>工具与提交</h2>'
-            '<div class="sec"><h3>把这段贴给你的助手</h3>'
+            '<section class="block">'
+            '<h2><span class="num">2</span>交给你的助手</h2>'
             '<div class="hint">它打不开这个网页，所以这一段是完整的（题面也在里面）。</div>'
             f"<pre>{html.escape(relay)}</pre>"
             f'<div class="meta"><span>地址前缀 <code>{html.escape(root)}/tools/</code></span>'
             f"<span>已调用 {session['used']} 次（上限 {session['max_calls']}）</span></div>"
-            "</div>"
-            '<div class="sec"><h3>这道题有哪些工具</h3><table>'
-            "<tr><th>工具</th><th>参数</th><th>做什么</th></tr>"
-            f"{''.join(tool_rows)}</table></div>"
-            '<div class="sec"><h3>做完交卷</h3>'
-            f'<a class="cta" href="{html.escape(root)}/submit">交卷，看我的报告</a>'
-            '<div class="muted">同一份提交只会判一次；再点开还是这一份。</div></div>'
             "</section>"
-            "<section>"
-            '<h2><span class="num">3</span>判分预告</h2>'
-            '<div class="sec"><h3>只看这几件事</h3>'
+            '<section class="block">'
+            '<h2><span class="num">3</span>这道题有哪些工具</h2>'
+            "<table><tr><th>工具</th><th>参数</th><th>做什么</th></tr>"
+            f"{''.join(tool_rows)}</table>"
+            "</section>"
+            '<section class="block">'
+            '<h2><span class="num">4</span>交卷</h2>'
+            f'<a class="cta" href="{html.escape(root)}/submit">交卷，看我的报告</a>'
+            '<div class="muted">同一份提交只会判一次；再点开还是这一份。</div>'
+            "</section>"
+            '<section class="block">'
+            '<h2><span class="num">5</span>判分预告</h2>'
             '<div class="hint">不评"写得好不好"：</div>'
-            f"{judge_body}</div>"
-            '<div class="sec"><h3>关于记录</h3>'
-            '<div class="muted">你调工具的每一次请求都由服务器记下（包括失败的）——'
-            "这是判分的依据，「失败后有没有重试」只能从过程里看出来。"
-            "报告里不会出现你的姓名学号，这个链接就是你的编号。</div></div>"
+            f"{judge_body}"
+            '<div class="muted">每次调用（含失败）都会被记下，这是判分依据；'
+            "报告里不出现你的姓名学号。</div>"
             "</section>"
             "</div>"
         )
@@ -1448,8 +1429,9 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <style>{ui.STYLE}{_LANDING_CSS}</style></head>
-<body><main>
+<body><div class="shell">
 {nav_html(path_root, "today")}
+<main>
 <h1>{title}</h1>
 <div class="muted">{subtitle}</div>
 {head}
@@ -1458,5 +1440,5 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 {_progress_block(since_last)}
 {_others_block(others, base_url=base_url)}
 {_review_block(review, root=path_root)}
-</main></body></html>
+</main></div></body></html>
 """

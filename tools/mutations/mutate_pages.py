@@ -30,6 +30,7 @@ os.chdir(_ROOT)
 from _runner import run_mutations  # 同目录；判定只有一处实现
 
 HS = Path("src/arena/hosting.py")
+UI = Path("src/arena/ui.py")
 API = Path("src/arena/submission_api.py")
 T = "tests/test_personal_pages.py"
 
@@ -59,9 +60,9 @@ MUTATIONS = [
      f"{T}::test_review_page_separates_today_from_later"),
 
     ("M5 当前页也做成链接（只剩颜色区分我在哪）",
-     HS,
-     '            parts.append(f\'<span aria-current="page">{text}</span>\')',
-     '            parts.append(f\'<a href="{html.escape(f"{root}{suffix}")}" '
+     UI,
+     '            links.append(f\'<span aria-current="page">{text}</span>\')',
+     '            links.append(f\'<a href="{html.escape(f\"{root}{suffix}\")}" '
      'aria-current="page">{text}</a>\')',
      f"{T}::test_all_four_pages_carry_the_same_nav"),
 

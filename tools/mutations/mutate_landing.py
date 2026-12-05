@@ -1,4 +1,4 @@
-"""做题页三栏的变异检验（B-86）：证明那几条判据在管**这一屏的形状**，不是在管措辞。
+"""做题页版式的变异检验（B-90，接替 B-86 的「三栏」）。
 
 判定三档由 `_runner.judge()` 统一给（**只认 `rc == 1`**）：
 
@@ -8,14 +8,14 @@
 
 ## 每条变异对应一种"真会犯的错"
 
-- M1 编号写错/顺序反了：人在还不知道题目是什么的时候，先读到"会被怎么判"；
+- M1 序号写错：五块的先后乱了，人在还不知道要做什么时先读到"会被怎么判"；
 - M2 判分预告"顺手写得更有用一点"，把期望值写进去——最像好意的一次泄题；
 - M3 题面压成一段：1/2/3 步的结构没了，读起来是一坨要求；
-- M4 忘了判"已交卷"：回访的人看到的是"你还没做"的三栏，报告入口被挤到下面；
-- M5 窄屏不回落：手机上三栏挤成竖排残片；
-- M6 分栏挪进共享层：报告页跟着变三栏，"期望 vs 实际"从面贴面变成上下堆叠；
-- M7 中栏不分节：黑块、地址、次数、表格、按钮一路平铺，看不出哪几行是一件事（B-89）；
-- M8 栏标题去掉序号徽章：编号退回正文大小，一屏三块读不出先后。
+- M4 忘了判"已交卷"：回访的人看到的是"你还没做"的五块，报告入口被挤到下面；
+- M5 窄屏不把侧栏落成横条：手机上侧栏仍占一整列，正文被挤成细条；
+- M6 做题页自己再写一套列数：外壳已经做了这件事，下一屏改布局要改两处；
+- M7 五块并成四块（交卷埋进工具块）：交卷是动作，埋进说明里就找不到；
+- M8 工具表塞进"交给助手"那一块：复制的那段与查参数混成一件事。
 """
 
 from __future__ import annotations
@@ -34,11 +34,11 @@ UI = Path("src/arena/ui.py")
 T = "tests/test_landing_columns.py"
 
 MUTATIONS = [
-    ("M1 栏目标号写错（三栏顺序不再是读的顺序）",
+    ("M1 块序号写错（顺序不再是读的顺序）",
      HS,
-     "'<h2><span class=\"num\">1</span>题面</h2>'",
-     "'<h2><span class=\"num\">2</span>题面</h2>'",
-     f"{T}::test_three_columns_in_reading_order"),
+     "'<h2><span class=\"num\">4</span>交卷</h2>'",
+     "'<h2><span class=\"num\">2</span>交卷</h2>'",
+     f"{T}::test_five_blocks_in_reading_order"),
 
     ("M2 判分预告顺手把期望值写进去（最像好意的一次泄题）",
      API,
@@ -50,37 +50,37 @@ MUTATIONS = [
      HS,
      'f"<p>{html.escape(line)}</p>" for line in paragraphs',
      'f"<p>{html.escape(line)}</p>" for line in [" ".join(paragraphs)]',
-     f"{T}::test_the_scenario_column_keeps_its_line_breaks"),
+     f"{T}::test_the_scenario_block_keeps_its_line_breaks"),
 
-    ("M4 忘了判「已交卷」（回访的人先看到「你还没做」的三栏）",
+    ("M4 忘了判「已交卷」（回访的人先看到「你还没做」的五块）",
      HS,
      "    submitted = bool(report_url)",
      "    submitted = False",
-     f"{T}::test_the_revisited_page_has_no_three_columns"),
+     f"{T}::test_the_revisited_page_has_no_five_blocks"),
 
-    ("M5 窄屏不回落（手机上三栏挤成竖排残片）",
-     HS,
-     "@media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }",
-     "/* 变异：窄屏不再回落 */",
-     f"{T}::test_narrow_screens_fall_back_to_one_column"),
-
-    ("M6 分栏挪进共享层（报告页跟着变三栏）",
+    ("M5 窄屏不把侧栏落成横条（正文被挤成细条）",
      UI,
-     "* { box-sizing: border-box; }",
-     "* { box-sizing: border-box; }\n.cols { display: grid; }",
-     f"{T}::test_the_columns_rule_lives_in_the_landing_page_not_the_shared_layer"),
+     "  .nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }",
+     "  /* 变异：窄屏不落成横条 */",
+     f"{T}::test_narrow_screens_put_the_sidebar_on_top"),
 
-    ("M7 中栏不分节（黑块、前缀、次数、表格、按钮一路平铺）",
+    ("M6 做题页自己再写一套列数（外壳已经做了这件事）",
      HS,
-     "'<div class=\"sec\"><h3>这道题有哪些工具</h3><table>'",
-     "'<div><h3>这道题有哪些工具</h3><table>'",
-     f"{T}::test_the_middle_column_is_split_into_labelled_sections"),
+     ".stack { display: flex; flex-direction: column; gap: 16px; }",
+     ".stack { display: grid; grid-template-columns: 1fr 1fr; }",
+     f"{T}::test_only_the_shell_declares_columns"),
 
-    ("M8 栏标题去掉序号徽章（层级退回成正文大小）",
+    ("M7 交卷并进工具块（五块变四块，动作藏进说明里）",
      HS,
-     "'<h2><span class=\"num\">3</span>判分预告</h2>'",
-     "'<h2>判分预告</h2>'",
-     f"{T}::test_three_columns_in_reading_order"),
+     'f"{\'\'.join(tool_rows)}</table>"\n            "</section>"\n            \'<section class="block">\'\n            \'<h2><span class="num">4</span>交卷</h2>\'',
+     'f"{\'\'.join(tool_rows)}</table>"\n            \'<h2><span class="num">4</span>交卷</h2>\'',
+     f"{T}::test_the_submit_entry_has_its_own_block"),
+
+    ("M8 工具表塞进「交给你的助手」那一块",
+     HS,
+     "'<section class=\"block\">'\n            '<h2><span class=\"num\">3</span>这道题有哪些工具</h2>'",
+     "'<h2><span class=\"num\">3</span>这道题有哪些工具</h2>'",
+     f"{T}::test_the_tool_table_is_its_own_block"),
 ]
 
 

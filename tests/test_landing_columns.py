@@ -1,18 +1,16 @@
-"""做题页三栏的判据（前端订单第 4 步 / B-86）。
+"""做题页的版式判据：**主区从上到下五个分块 + 左侧栏**（B-90，接替 B-86 的三栏）。
 
-这一屏要回答的问题是「我现在该干什么」，所以三栏的顺序本身就是判据：
-**先读题面，再动手，最后知道会被怎么判**。窄屏落成一栏时顺序不变——列数变、顺序不变，
-否则手机上先看到的是"判分预告"，人在还不知道题目是什么的时候先读到规则。
+这一屏要回答的问题是「我现在该干什么」，所以块的顺序本身就是判据：
+**先读题面 → 交给助手 → 看工具 → 交卷 → 知道会被怎么判**。
+窄屏与宽屏是同一个顺序（没有另一套布局），因为主区本来就是单列。
 
 四条边界：
 
-1. **三栏在，且顺序对**（不是"页面上有三个 div"，是"三个 section 按 A/B/C 排"）。
-2. **判分预告不泄题**：只说类型级的维度，不出现期望值、断言 id、权重、故障配置。
-   这条是 `public_task` 白名单的延伸——白名单漏一个字段就是一次泄露，所以单独钉。
-3. **已交卷的回访页不分栏**：那一屏要回答的是"我上次怎么样"，三栏（题面/工具/预告）
-   全是"你还没做"时的内容，摆上去等于让他重读一遍说明。
-4. **分栏不许进共享层**：报告页必须单栏（`tests/test_report_layout.py` 那条），
-   一旦把 `.cols` 挪进 `ui.py`，两页会一起分栏——所以这里盯的是"规则只在这一页的样式里"。
+1. **五块在，且顺序对**（不是"页面上有五个 div"，是"五个 `.block` 按 1..5 排"）。
+2. **每块只装一件事**：贴给助手的那段不能与工具表混在一块，交卷入口必须自己在第 4 块。
+3. **已交卷的回访页不出这五块**：那一屏要回答"我上次怎么样"。
+4. **分栏只允许外壳一处**：`.shell`（左栏 + 主区）在共享层，做题页自己的样式
+   不许再 `grid-template-columns`——否则换个布局又得三页一起改。
 """
 
 from __future__ import annotations
@@ -49,68 +47,63 @@ def rendered():
     }
 
 
-def _sections(page: str) -> list[str]:
-    cols = page.split('<div class="cols">', 1)[1].split("</main>", 1)[0]
-    return re.findall(r"<section>(.*?)</section>", cols, flags=re.S)
+def _blocks(page: str) -> list[str]:
+    stack = page.split('<div class="stack">', 1)[1].split("</main>", 1)[0]
+    return re.findall(r'<section class="block">(.*?)</section>', stack, flags=re.S)
 
 
-# ── 1. 三栏在，顺序对 ────────────────────────────────────────────────────
-
-def test_three_columns_in_reading_order(rendered):
-    """题面 → 工具与提交 → 判分预告。顺序错了这一屏就在教人先看规则。
-
-    判的是「序号 + 标题」两样：序号告诉人这是第几步，标题告诉人这一步是什么。
-    以前这里比对整串"① 题面"——序号是字符，跟正文一样大，读不出层级（B-89 改成了徽章）。
-    """
-    sections = _sections(rendered["page"])
-    assert len(sections) == 3, f"应有三栏，实际 {len(sections)}"
-    pair = []
-    for s in sections:
-        m = re.search(r'<span class="num">(\d)</span>([^<]*)</h2>', s)
-        assert m, f"栏标题没有序号徽章：{s[:80]}"
-        pair.append((m.group(1), m.group(2)))
-    assert pair == [("1", "题面"), ("2", "工具与提交"), ("3", "判分预告")], pair
+def _title(block: str) -> tuple[str, str]:
+    m = re.search(r'<span class="num">(\d)</span>([^<]*)</h2>', block)
+    assert m, f"块标题没有序号徽章：{block[:80]}"
+    return m.group(1), m.group(2)
 
 
-def test_the_scenario_column_keeps_its_line_breaks(rendered):
+# ── 1. 五块在，顺序对 ────────────────────────────────────────────────────
+
+def test_five_blocks_in_reading_order(rendered):
+    """读题 → 交给助手 → 看工具 → 交卷 → 判分预告。顺序错了这一屏就在教人先看规则。"""
+    blocks = _blocks(rendered["page"])
+    assert len(blocks) == 5, f"应有五块，实际 {len(blocks)}"
+    assert [_title(b) for b in blocks] == [
+        ("1", "题面"), ("2", "交给你的助手"), ("3", "这道题有哪些工具"),
+        ("4", "交卷"), ("5", "判分预告"),
+    ]
+
+
+def test_the_scenario_block_keeps_its_line_breaks(rendered):
     """题面的 1/2/3 步是作者写的结构；压成一段就成了"一坨要求"。"""
-    body = _sections(rendered["page"])[0]
+    body = _blocks(rendered["page"])[0]
     paragraphs = re.findall(r"<p>(.*?)</p>", body, flags=re.S)
     assert len(paragraphs) >= 4, f"题面只剩 {len(paragraphs)} 段，换行被压掉了"
     assert any("分页拉取" in p for p in paragraphs)
     assert any("write_report" in p for p in paragraphs)
 
 
-def test_the_middle_column_carries_the_paste_block_and_the_submit_entry(rendered):
-    """中栏是"动手"那一栏：可贴的那段、地址前缀、已用次数、交卷入口，一样不能少。"""
-    middle = _sections(rendered["page"])[1]
+def test_the_paste_block_carries_the_text_the_address_and_the_counter(rendered):
+    """第 2 块是"交给助手"：可贴的那段 + 地址前缀 + 已用次数，一样不能少。"""
+    block = _blocks(rendered["page"])[1]
     token = rendered["session"]["token"]
-    assert "<pre>" in middle, "没有可复制的那段话"
-    assert f"/s/{token}/tools/" in middle, "没有完整前缀"
-    assert "已调用 3 次" in middle, "没有已用次数（他不知道自己还能调几次）"
-    assert f"/s/{token}/submit" in middle, "没有交卷入口"
-    assert "fetch_orders" in middle and "write_report" in middle, "工具清单不全"
+    assert "<pre>" in block, "没有可复制的那段话"
+    assert f"/s/{token}/tools/" in block, "没有完整前缀"
+    assert "已调用 3 次" in block, "没有已用次数（他不知道自己还能调几次）"
+    # 这一段是**给助手看的**：它必须自足（题面也在里面），不许只给半句
+    assert "题面" in block and "fetch_orders" in block
 
 
-def test_the_middle_column_is_split_into_labelled_sections(rendered):
-    """中栏必须分成小节，而不是"黑块 → 前缀 → 次数 → 标题 → 表格 → 按钮"一路平铺。
-
-    判据盯的是**结构**（三个 `h3` 小节各自带标题），不是某一句话的措辞：
-    措辞会改，平铺与分层的区别不会。
-    """
-    middle = _sections(rendered["page"])[1]
-    subs = re.findall(r'<div class="sec"><h3>([^<]+)</h3>', middle)
-    assert subs == ["把这段贴给你的助手", "这道题有哪些工具", "做完交卷"], subs
-    # 每个小节是独立的一块：可贴的那段必须落在第一块里，不能跟后面的工具表挤成一块
-    first_block = middle.split('<div class="sec">')[1].split('<div class="sec">')[0]
-    assert "<pre>" in first_block, "可贴的那段没有落在第一小节里"
+def test_the_tool_table_is_its_own_block(rendered):
+    """工具表不许跟可贴的那段挤在一块：一个是"复制这段"，一个是"查参数"。"""
+    block = _blocks(rendered["page"])[2]
+    assert "<table>" in block
+    assert "<pre>" not in block, "工具表与可贴的那段混在同一块里"
+    assert "fetch_orders" in block and "write_report" in block, "工具清单不全"
 
 
-def test_the_right_column_separates_the_judged_items_from_the_recording_note(rendered):
-    """"判的是哪几件事"与"我们记了什么"是两件事，分成两块说；混成一段就成一坨。"""
-    right = _sections(rendered["page"])[2]
-    subs = re.findall(r'<div class="sec"><h3>([^<]+)</h3>', right)
-    assert subs == ["只看这几件事", "关于记录"], subs
+def test_the_submit_entry_has_its_own_block(rendered):
+    """交卷是**动作**，要自己占一块——埋在一堆说明里，人就找不到它。"""
+    block = _blocks(rendered["page"])[3]
+    token = rendered["session"]["token"]
+    assert f"/s/{token}/submit" in block
+    assert '<a class="cta"' in block, "交卷入口不是按钮"
 
 
 # ── 2. 判分预告不泄题 ────────────────────────────────────────────────────
@@ -121,9 +114,9 @@ def test_the_preview_lists_every_judged_type_once(rendered):
     assert judges == api.judged_areas(rendered["task"])
     assert len(judges) == 5, judges
     assert len(set(judges)) == 5, "同一句话出现了两次"
-    right = _sections(rendered["page"])[2]
+    preview = _blocks(rendered["page"])[4]
     for text in judges:
-        assert f"<li>{text}</li>" in right
+        assert f"<li>{text}</li>" in preview
 
 
 def test_the_preview_never_leaks_the_answer_or_the_machine_names(rendered):
@@ -144,9 +137,9 @@ def test_a_task_without_publishable_preview_says_so_instead_of_an_empty_list(ren
     """没有可公开的条目时不许留空 `<ul>`：空列表会被读成"这题不判"。"""
     public = dict(rendered["public"], judges=[])
     page = hosting.render_landing(rendered["session"], public, "http://127.0.0.1:8080")
-    right = _sections(page)[2]
-    assert "<ul></ul>" not in right
-    assert "没有可公开的说明" in right, "既不能说'不判'，也不能把空盒子摆给人看"
+    preview = _blocks(page)[4]
+    assert "<ul></ul>" not in preview
+    assert "没有可公开的说明" in preview, "既不能说'不判'，也不能把空盒子摆给人看"
 
 
 def test_a_task_with_no_rubric_gets_an_empty_preview_not_a_fake_line(rendered):
@@ -160,38 +153,42 @@ def test_a_task_with_no_rubric_gets_an_empty_preview_not_a_fake_line(rendered):
                                        api.JUDGED_AREAS["json_field_equals"]]
 
 
-# ── 3. 回访页不分栏 ──────────────────────────────────────────────────────
+# ── 3. 回访页不出这五块 ──────────────────────────────────────────────────
 
-def test_the_revisited_page_has_no_three_columns(rendered):
-    """交过卷的人要先看到结果：三栏全是"你还没做"的内容，摆上去就是让他重读说明。"""
+def test_the_revisited_page_has_no_five_blocks(rendered):
+    """交过卷的人要先看到结果：五块全是"你还没做"的内容，摆上去就是让他重读说明。"""
     session = dict(rendered["session"], submission_id="sub-1")
     page = hosting.render_landing(session, rendered["public"], "http://127.0.0.1:8080",
                                   report_url=f"/s/{session['token']}/report")
-    assert '<div class="cols">' not in page
+    assert '<div class="stack">' not in page
     assert "打开我的报告" in page
 
 
-# ── 4. 分栏只属于这一页 ──────────────────────────────────────────────────
+# ── 4. 分栏只允许外壳一处 ────────────────────────────────────────────────
 
-def test_the_columns_rule_lives_in_the_landing_page_not_the_shared_layer():
-    """`.cols` 只许住在做题页：报告页必须单栏（"期望 vs 实际"要面贴面）。
+def test_only_the_shell_declares_columns():
+    """`.shell`（侧栏 + 主区）住在共享层；做题页自己的样式不再分栏。
 
-    判据盯的是**规则住在哪个文件**，不是"能不能分栏"——共享层里其实已经有一条分栏
-    （`.cmp`，报告页的对照块，`test_report_page_is_single_column_and_wider` 明确放行它）。
-    所以这里不能拿"共享层没有 grid"当判据（那是代理判据，本来就假）；
-    真正要守的是**页面容器不分栏**：`.cols` 一进共享层，七个页面会一起变，而报告页那条判据
-    到那时才红——红在错的层，人就会去改报告页。
+    判据盯的是**规则住在哪**：外壳是四页共用的结构，只该有一份；
+    做题页若又写一套列数，下一屏改布局就得同时改两处。
     """
-    assert ".cols" not in ui.STYLE, "页面容器的分栏进了共享层，报告页会被它顶成三栏"
-    assert ".cols" in hosting._LANDING_CSS
-    assert "grid-template-columns" in hosting._LANDING_CSS
+    assert ".shell" in ui.STYLE and "grid-template-columns" in ui.STYLE
+    assert "grid-template-columns" not in hosting._LANDING_CSS, \
+        "做题页自己又分栏了——外壳已经在共享层做了这件事"
+    assert ".cols" not in hosting._LANDING_CSS and ".cols" not in ui.STYLE
 
 
-def test_narrow_screens_fall_back_to_one_column(rendered):
-    """窄屏一栏，且**顺序不变**：`@media` 只改列数，不改 DOM 顺序。"""
+def test_narrow_screens_put_the_sidebar_on_top(rendered):
+    """窄屏没有抽屉（零脚本），左栏落成顶部一条：字号与点击区都不缩。
+
+    用户原话"顶部的太小、不方便"——所以窄屏那条不是"回到原来的小链接"，
+    链接的 padding 仍是 8px 14px，字号仍是 15px。
+    """
     css = rendered["page"].split("<style>", 1)[1].split("</style>", 1)[0]
-    narrow = re.search(r"@media \(max-width: 1000px\)\s*\{([^}]*)\}", css)
-    assert narrow and "grid-template-columns: 1fr" in narrow.group(1), \
-        "窄屏没有回落成一栏——手机上三栏会挤成竖排残片"
-    # 顺序靠 DOM，不靠 CSS 的 order（后者在无脚本环境下最难查）
-    assert "order:" not in hosting._LANDING_CSS
+    # 取整个 media 块（到独占一行的 `}` 为止）：`[^}]*` 会停在第一个内层规则的 `}` 上
+    narrow = re.search(r"@media \(max-width: 1000px\)\s*\{(.*?)\n\}", css, flags=re.S)
+    assert narrow, "没有窄屏规则"
+    body = narrow.group(1)
+    assert "grid-template-columns: 1fr" in body, "窄屏没有落成一栏"
+    assert ".nav { flex-direction: row" in body, "窄屏左栏没有落成横向条"
+    assert "padding: 8px 14px" in body, "窄屏链接被缩小了——这正是用户嫌的那个问题"
