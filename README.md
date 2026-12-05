@@ -23,6 +23,27 @@ pip install -r requirements.txt
 copy .env.example .env        # 填入 API key，勿提交 .env
 ```
 
+## 看成品（`preview.bat`）
+
+双击根目录的 `preview.bat`：起服务、开一条会话、打开浏览器。屏幕上给五个地址
+（做题 / 报告 / 掌握度 / 复习 + 一条已交卷的演示报告），点左侧栏就能在四页之间走。
+
+```bash
+python scripts/preview.py              # 同一件事，命令行版
+python scripts/preview.py --no-demo    # 不预交演示答卷（报告页会空着）
+python scripts/preview.py --no-open    # 只打印地址，不起浏览器
+```
+
+三条口径：
+
+- **库放在仓库外**（`%LOCALAPPDATA%\agent-arena\preview.db`）。它每交一次卷就变，
+  放进仓库就是等哪天 `git add -A` 把它带走——`.db` 没有 ignore 规则的教训已经踩过一次。
+- **演示报告是"故意做错"的那份**。报告页最值得看的是「期望 vs 实际」并排，
+  交一份满分反倒只剩一句满分。源码里不写正确答案：报告页会印期望值（那是**交卷之后**
+  的设计），但脚本不替人记住它，也不把它当标准答案发出去。
+- **只绑 `127.0.0.1`**。这套页面没有登录，token 就是凭证，等于"谁拿到链接谁就是这个学生"。
+  要让同学或老师看，是另一件事——先想清楚那条链接可以被转发。
+
 ## 跑一道题（学习者侧）
 
 题面只写「使用工具 `fetch_orders`」——这个工具从哪来、怎么调，在这里：
