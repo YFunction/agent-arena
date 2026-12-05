@@ -1,4 +1,4 @@
-<!-- packet-sha256=c957f23378960e6d snapshot-sha=d0ad9de generated=2026-12-05T11:37:54+08:00 -->
+<!-- packet-sha256=f8b5b5660b31102d snapshot-sha=5222cb1 generated=2026-12-05T12:07:26+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`d0ad9de`（本节提交列表固定在该提交，不随后续提交变化）
+- 生成锚点：`5222cb1`（本节提交列表固定在该提交，不随后续提交变化）
 - 单元测试：**2884 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **2815 passed, 69 skipped / 2884 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `d0ad9de`，生成锚点 `d0ad9de`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
+- 单元测试实测：当前工作区本地实测 **2815 passed, 69 skipped / 2884 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `5222cb1`，生成锚点 `5222cb1`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
 
 **锚点处最近 8 条提交**
 
+- `5222cb1` fix(pages): 「还没到点」只放真的没到点的项，删掉够不到的去重（2026-12-05）
+- `54f1176` docs(packet): 重生成评审包（2884 / 2815 passed，0 failed）——B-87 入账（2026-12-05）
 - `d0ad9de` feat(pages): 掌握度 / 复习两页 + 四页导航（B-87）（2026-12-05）
 - `c6faf50` docs(packet): 重生成评审包（2871 / 2802 passed，0 failed）——B-85/B-86 入账（2026-12-05）
 - `d10fcda` docs(hosting+backlog): 上线自检与三栏写进部署文档，B-85/B-86 登记（2026-12-05）
 - `425d90f` feat(landing): 做题页三栏——题面 / 工具与提交 / 判分预告（B-86）（2026-12-05）
 - `497b1d6` feat(smoke): 上线自检——15 步从开链接走到看见报告（B-85）（2026-12-05）
 - `00b9630` docs(packet): 重生成评审包（2855 / 2786 passed，0 failed）——订正上一份 NOT_RELEASABLE（2026-12-04）
-- `5e5dbc2` fix(lab): 试用包里判不了分是设计，不能当错误——顺带订正我写错的文档（2026-12-04）
-- `317959b` docs(trial): 两种模式各出一条报告别覆盖；包重生成（2854 / 2785 passed）（2026-12-04）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
