@@ -262,3 +262,47 @@ def test_the_runner_is_one_ascii_file_with_the_link_inside(env):
     assert f"/s/{token}" in body, "文件里没有这条链接——双击就不知道该发给谁"
     assert "plan.json" in body and "-ExecutionPolicy Bypass" in body
     assert body.count("#PS_BEGIN") == 2, "自解压标记应恰好出现两次（命令里一次、正文开头一次）"
+
+
+def test_both_routes_are_reachable_from_the_pages_themselves(env):
+    """两条路要能从**页面上点到**，不是只有知道地址的人能用。
+
+    这条补的是功能做完之后剩下的那半件事：`/manual` 早就存在，可做题页
+    除了"地址前缀"四个字什么都没提——只有网页版 AI 的学生看到那四个字就卡住了，
+    他既不知道有这个页面，也不会去猜地址。所以判据盯的是**入口链**：
+    做题页有链接 → 须知页写着两条路 → 点进去真能拿到能贴的框。
+    """
+    token = _token(env)
+
+    # 本文件里的 env.call 返回带 .status / .body 的对象（不是二元组），与
+    # test_personal_pages 的约定不同——两边各自成形，别互相抄。
+    got = env.call("GET", f"/s/{token}")
+    assert got.status == 200
+    landing = got.body
+    assert f'href="/s/{token}/manual"' in landing, "做题页没有指向粘贴版的链接"
+    assert "粘贴版" in landing, "链接有了，但旁边没说要它干什么"
+
+    got = env.call("GET", f"/s/{token}/guide")
+    assert got.status == 200
+    assert "粘贴版做题" in got.body, "须知页没讲第一种做法"
+    assert "双击版" in got.body, "须知页没讲第二种做法"
+
+    got = env.call("GET", f"/s/{token}/manual")
+    assert got.status == 200
+    assert 'name="payload"' in got.body, "点了链接却拿不到能贴进内容的框"
+
+
+def test_in_page_links_are_relative_so_a_port_or_proxy_change_still_works(env):
+    """站内跳转不许写死绝对地址。
+
+    这一页同时有两个根：`root` 是**给助手打的地址**（`http://host:port/s/<token>`），
+    `path_root` 是站点内的相对根。导航写成前者的地方，在本机 127.0.0.1:8080 下
+    恰好也是对的——所以它不会在本地暴露；等换了端口或挂到反向代理后面，
+    学生点「交卷」就落到旧地址的 404，而首页本身看着一切正常。
+    B-101 修掉的正是这条：粘贴版链接与交卷按钮当时都用了绝对根。
+    """
+    token = _token(env)
+    got = env.call("GET", f"/s/{token}")
+    assert got.status == 200
+    for path in ("/submit", "/manual"):
+        assert f'href="/s/{token}{path}"' in got.body, f"{path} 的链接不是站内相对地址"

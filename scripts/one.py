@@ -235,7 +235,9 @@ def stage_pack(r: Runner) -> bool:
     _rule("[*] 复检刚写出的包")
     rc2, _ = r.run([PY, str(REVIEW), "--check"], env=_child_env(True))
     if rc2 != 0:
-        _say("      => 复检不一致。包是刚由脚本写出的，出现这种不一致说明生成逻辑本身有问题。")
+        _say("      => 复检不一致。包刚由脚本写出却对不上，先分两种：")
+        _say("         ① 你在它跑的时候动过文件（用例数/任务库一变，这轮就跑废了）→ 别改任何东西，重跑一次；")
+        _say("         ② 没动过还这样 → 生成逻辑本身有问题，那是真 bug。")
         return False
     _say("      => OK：新包自洽。")
     return True
