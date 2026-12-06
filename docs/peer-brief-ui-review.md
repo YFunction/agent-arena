@@ -121,8 +121,14 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
   var TKEY = "arena.theme";
   var themeBtn = document.getElementById("theme-toggle");
   function applyTheme(name) {
+    var pink = name === "pink";
     document.documentElement.setAttribute("data-theme", name);
-    if (themeBtn) themeBtn.setAttribute("aria-pressed", name === "pink" ? "true" : "false");
+    if (themeBtn) {
+      themeBtn.setAttribute("aria-pressed", pink ? "true" : "false");
+      /* 读屏只念 aria-label，念不出 aria-pressed 的含义：把"当前是哪套"写进名字里。
+         title 不保证被播报，所以它不能当唯一通道。 */
+      themeBtn.setAttribute("aria-label", "换配色，当前" + (pink ? "粉白" : "蓝白"));
+    }
   }
   function readTheme() {
     try { return localStorage.getItem(TKEY) === "pink" ? "pink" : "blue"; } catch (e) { return "blue"; }
@@ -167,8 +173,7 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
   --ink-soft: #5a6b86;       /* 更淡的一层（提示句） */
   --ink-strong: #10203a;     /* 标题：比正文再深一档，层级靠字号与字重 */
   --muted: #7d8aa3;          /* 次要说明 */
-  --line: #e2eaf7;           /* 卡片边框 */
-  --line-soft: #eef4fc;      /* 表格 / 组内分隔线 */
+  --line-soft: #eef4fc;      /* 表格 / 组内分隔线（卡片已经无边框，`--line` 这个死令牌已删） */
   --line-input: #cfdcf0;
   --bg: #f2f6fd;             /* 页面底色：白里透蓝，不是蓝底 */
   --card: #fff;
@@ -212,7 +217,6 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
   --ink-soft: #7c5a66;
   --ink-strong: #2e1620;
   --muted: #9d8490;
-  --line: #f6e2ea;
   --line-soft: #fceff4;
   --line-input: #eccfd9;
   --bg: #fdf3f6;
@@ -252,7 +256,8 @@ def sidebar(root: str, current: str) -> str:
         ' aria-controls="side" aria-expanded="true"'
         ' title="收起侧栏（Ctrl+B）">收起</button>'
         '<button type="button" class="theme-toggle" id="theme-toggle"'
-        ' aria-pressed="false" title="换配色（蓝白 / 粉白）">换配色</button>'
+        ' aria-pressed="false" aria-label="换配色，当前蓝白"'
+        ' title="换配色（蓝白 / 粉白）">换配色</button>'
         "</aside>"
         '<button type="button" class="side-open" id="side-open"'
         ' aria-controls="side" aria-expanded="false"'
@@ -291,8 +296,9 @@ def render_guide_page(*, root: str) -> str:
 <p><b>1　看题面</b>　在"做题"页。要查的数都在"有哪些工具"里，调用由服务器记账，
 你不用自己保存过程。</p>
 <p><b>2　交卷</b>　点"交卷"就判。同一份答卷只判一次，再点看到的还是同一份报告。</p>
-<p><b>3　看报告</b>　四块：逐项看（哪条过、哪条没过、期望与实际差多少）、这次暴露的薄弱点、
-你实际发出去的过程、接下来练什么。</p>
+<p><b>3　看报告</b>　自上而下：逐项看（哪条过、哪条没过、期望与实际差多少）、
+这次暴露的薄弱点（有的话，"这几项不算能力问题"会单列一段）、你实际发出去的过程、
+接下来练什么；最后是"讲一遍"那一栏（第 4 步就在那里填）。</p>
 <p><b>4　讲一遍</b>　报告页底下那一栏，用自己的话说清你是怎么做的。这一步不计分，
 但"满分却没讲"会一直标在复习页上。</p>
 </div>
@@ -314,6 +320,47 @@ def render_guide_page(*, root: str) -> str:
 """
 ```
 
+### 2.5 外层布局与窄屏规则（CSS，来自同一份样式表）
+
+```css
+.shell { display: grid; grid-template-columns: 208px minmax(0, 1fr);
+         gap: clamp(20px, 3vw, 40px); max-width: 1280px; margin: 0 auto;
+         align-items: start; }
+.shell > main { max-width: none; margin: 0; }
+.side { position: sticky; top: 20px; align-self: start; }
+/* 两个按钮同一套外观：都只在脚本跑起来之后出现（没脚本点了没用），
+   都放在侧栏底下——上面是"去哪"，下面是"这页怎么显示"。 */
+.side-toggle, .theme-toggle { display: none; margin: 10px 0 0 12px; padding: 6px 10px; font: inherit;
+               font-size: 13px; border: 0; border-radius: 10px; cursor: pointer;
+               background: var(--chip-bg); color: var(--ink-soft); }
+.side-open { display: none; position: fixed; left: 14px; top: 14px; z-index: 10;
+             padding: 8px 12px; font: inherit; font-size: 14px; border: 0;
+             border-radius: 10px; cursor: pointer; background: var(--card);
+             color: var(--ink); box-shadow: var(--shadow); }
+/* 脚本跑起来之后才显示"收起"——没脚本的浏览器里不给一个点了没反应的按钮 */
+html.js .side-toggle { display: inline-block; }
+html.js .theme-toggle { display: inline-block; }
+body[data-side="off"] .side { display: none; }
+body[data-side="off"] .shell { grid-template-columns: minmax(0, 1fr); }
+body[data-side="off"] .side-open { display: inline-block; }
+.brand { font-weight: 700; font-size: 15px; letter-spacing: var(--tracking);
+         color: var(--ink-strong); margin: 6px 0 14px; padding: 0 12px; }
+.brand span { display: block; font-weight: 400; font-size: 13px; color: var(--ink-soft);
+              letter-spacing: 0; margin-top: 3px; }
+.nav { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px; font-size: 15px; }
+.nav a, .nav span[aria-current] { display: block; padding: 9px 12px; border-radius: 10px;
+                                 text-decoration: none; color: var(--ink); }
+.nav a:hover { background: var(--chip-bg); text-decoration: none; }
+.nav span[aria-current] { background: var(--chip-bg); font-weight: 600; color: var(--ink-strong); }
+@media (max-width: 1000px) {
+  .shell { grid-template-columns: 1fr; gap: 8px; }
+  .side { position: static; }
+  .brand { margin: 0 0 8px; padding: 0 2px; }
+  .nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+  .nav a, .nav span[aria-current] { padding: 8px 14px; }
+}
+```
+
 ## 3 中性命题（请逐条判断）
 
 **T1** §2.1 里，两条分支（"没有证据"与"有证据"）生成的 HTML，**标签开闭是否都平衡**？
@@ -329,7 +376,7 @@ def render_guide_page(*, root: str) -> str:
 （例如承诺了某个动作、某种记录、某种不发生的后果，但没有任何代码支持。）
 
 **T5** §2.4 的侧栏装配：五个导航项 + 两个按钮。在窄屏下（CSS 里 <1000px 时侧栏落成顶部横排），
-这些元素**是否可能挤到换行、或按钮被挤到不可点的位置**？请只根据 §2.3 的规则判断。
+这些元素**是否可能挤到换行、或按钮被挤到不可点的位置**？请只根据 §2.5 的规则判断。
 
 **T6** §2.4 里两个按钮都写了 `aria-controls` / `aria-pressed`。
 按可访问性的常规做法，**这两个属性的用法是否正确**？有没有该加而没加的？
