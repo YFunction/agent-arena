@@ -9,7 +9,7 @@
 #   否则跨题型的分数就不可比了。
 # 不同的地方：产物换了（diagnosis.json）、R2 换成了"根因 + 行号"、R3 的故障落在**读日志**上。
 task_id: fix-001-token-expiry
-task_version: "2026-11-15.1"
+task_version: "2026-12-04.1"
 submission_requirements:
   requires_process: true
 title: 登录令牌过期报错定位（定位向）
@@ -231,18 +231,24 @@ rubric_credit:
     depends_on: []
     skill_id: failure_retry
     detects: 失败重试策略
-    error_patterns: [no_retry, retry_wrong_params]
+    error_patterns: [no_retry, retry_wrong_params, wrong_target]
     error_pattern_detection:
       # 投影出**路径序列**而不是偏移序列：本骨架的故障键是 path（round-86 去掉了
       # 执行器里写死的 offset 字段名，否则这里只能把路径塞进叫 offset 的键里）。
       probe: "calls[?name=='read_file'].{path: params.path}"
       cases:
+        # 顺序即优先级，从"最外层的事实"往内问：
+        #   ① 有没有真的调过 → ② 调的是不是那一份 → ③ 遇到失败之后怎么做的
+        # B-67 之前 ② 排在 ③ 后面，于是"读错文件"（也是一次 error）被 ③ 抢走成 no_retry，
+        # 等于告诉学生"你遇到失败就放弃了"——可他连失败都没看到。
+        - {match: {no_tool_calls: true}, pattern: no_retry}
+        # 故障点一次没触达、且调用确实发出去过 ⇒ 他找的不是那一份东西（读错文件、路径写错）。
+        # 这一档也包括「读了别的文件还 200 成功」：动作句同样是"先确认名字对不对"。
+        - {match: {fault_point_not_reached: true}, pattern: wrong_target}
         # 只触达一次且最后一次仍是 error ⇒ 放弃重试。本任务的故障配的是
         # 「第 1 次失败、之后成功」，所以"两次都失败"不可能发生，last_status=error
         # 只可能意味着没重试——这条判据在这里是唯一的，不需要再看次数。
         - {match: {last_status: error}, pattern: no_retry}
-        - {match: {no_tool_calls: true}, pattern: no_retry}
-        - {match: {fault_point_not_reached: true}, pattern: no_retry}
         - {match: {fault_point_not_repeated: true}, pattern: retry_wrong_params}
       default: retry_wrong_params
     weight: 1

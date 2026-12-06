@@ -2,6 +2,10 @@
 
     python scripts/host.py mint   --db arena.db --task dbg-001-order-report --count 30 \
                                   --base-url http://10.1.2.3:8080 --out 名单.csv
+    python scripts/host.py enroll --db arena.db --roster 学生.csv \
+                                  --task-ids dbg-001-order-report,ret-001-refund-503 \
+                                  --base-url http://10.1.2.3:8080 --out 链接表.csv
+    python scripts/host.py board  --db arena.db --out 学情.csv
     python scripts/host.py roster --db arena.db --out 结果.csv
 
 零配置入口，跟 `scripts/lab.py` 一样替你挂好 `src/`；实现与判据在 `src/arena/hosting.py`

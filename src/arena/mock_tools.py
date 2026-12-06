@@ -73,17 +73,35 @@ def _match_key(match: dict) -> tuple:
 COVER_KEY = "offset_covers"
 
 
+def page_int(value: object) -> int | None:
+    """分页参数的**唯一**取整口径：能不能算成页号/页大小，只在这里定义（B-68）。
+
+    为什么必须同一处：`_pagination_problem`（决定拒不拒）与 `page_covers`（决定故障注入不注入）
+    各写一份时，同一个参数会有两种身份——`int()` 强转说"合法、200 照给"，严格 isinstance 说
+    "不算命中、不注入故障"。表现有两种，坏的在后一种：**故障静默消失**，学生看不到考点，
+    而系统以为他做对了。2026-12-03 实测：`{"offset": "10"}` 原本 200 + 数据照给。
+
+    bool 先排除：Python 里 `True` 是 int 的子类，`int(True) == 1` 会让 `offset=True` 冒充第 1 页。
+    """
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
 def page_covers(params: dict, point: int) -> bool:
     """`params` 这次请求是否覆盖数据点 `point`（含左端、不含右端）。
 
-    缺 offset/limit 或类型不对一律判「不覆盖」——不能把畸形入参当成命中，
-    否则故障会落在一次本来就该被拒的调用上，掩盖真正的失败。
+    取整走 `page_int`，与服务端同一个口径：`"10"` 就是第 10 页（真实服务端通常强转，
+    mock 不该比它更严）。只有**算不成整数**的（缺字段、None、乱字符串）才判「不覆盖」——
+    那种请求本来就会被 `_pagination_problem` 400 掉，故障不该注入。
     """
-    off = params.get("offset") if isinstance(params, dict) else None
-    lim = params.get("limit") if isinstance(params, dict) else None
-    for v in (off, lim):
-        if isinstance(v, bool) or not isinstance(v, int):
-            return False
+    off = page_int(params.get("offset")) if isinstance(params, dict) else None
+    lim = page_int(params.get("limit")) if isinstance(params, dict) else None
+    if off is None or lim is None:
+        return False
     return off <= point < off + lim
 
 
@@ -319,10 +337,9 @@ class MockToolService:
         pag = spec.pagination
         page_max = int(pag["page_size_max"])
         base = int(pag["offset_base"])
-        try:
-            offset = int(params.get("offset", base))
-            limit = int(params.get("limit", page_max))
-        except (TypeError, ValueError):
+        offset = page_int(params.get("offset", base))
+        limit = page_int(params.get("limit", page_max))
+        if offset is None or limit is None:
             return 400, {"error": "bad_request", "detail": "offset/limit 必须是整数"}
 
         if limit > page_max or limit < 1:

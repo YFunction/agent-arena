@@ -122,7 +122,7 @@ ROOT_CAUSE_DOMAIN = ("type_mismatch", "off_by_one", "null_deref", ROOT_CAUSE_OTH
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
          "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause",
          "param_missing", "param_type", "param_range", "drop_field",
-         "empty_output", "slow_repeat")
+         "empty_output", "slow_repeat", "wrong_path", "first_page_only")
 
 # `slow_repeat` 的两个参数：重拉几次、每次之前睡多久。
 # **1.5 秒不是随手取的**：验收要求两端都稳，而稳不稳全看余量——
@@ -149,12 +149,15 @@ DEFAULT_RETRIES = 3
 _TEMPLATE_FLAWS = {
     TEMPLATE_DEBUG: ("correct", "wrong_filter", "extra_param", "no_retry",
                      "retry_from_start", "param_missing", "param_type", "param_range",
-                     "drop_field", "empty_output", "slow_repeat"),
+                     "drop_field", "empty_output", "slow_repeat", "first_page_only"),
     # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
     # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
     # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
+    # `wrong_path`（B-67）：把要读的那份换成"不存在的文件"，服务端答 404 file_not_found。
+    # 它存在的唯一目的，是让「目标错」这一档有**真实生产者**——没有它，新码只是词表上的一行字。
     TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line",
-                      "skip_confirm", "wrong_cause", "drop_field", "empty_output"),
+                      "skip_confirm", "wrong_cause", "drop_field", "empty_output",
+                      "wrong_path"),
     TEMPLATE_ASK: ("correct", "extra_param", "no_ask", "ask_late",
                    "param_missing", "param_type", "param_range", "drop_field",
          "empty_output"),
@@ -508,6 +511,16 @@ class ReferenceAgent:
                 raise AgentError(f"{tool} 返回的 orders 不是数组：{body!r}")
             total = body.get("total", total)
             rows.extend(page_rows)
+            if self.flaw == "first_page_only":
+                # B-78：数据分了好几页，只拉了第一页就下结论。故障点若在后页，他从头到尾
+                # 没见过那个 500——所以这既不是 `no_retry`（遇到失败就放弃），也不是
+                # `wrong_target`（找错地方），而是**没翻到**。新码 `pagination_incomplete`
+                # 的正当生产者就是这里；没有它，新码只是词表上的一行字。
+                notes.append(
+                    f"缺陷形态 first_page_only：只拉了第 1 页（{len(rows)} 条）就收工，"
+                    "后面的页从未请求"
+                )
+                break
             if not page_rows:
                 break
             offset += page
@@ -529,6 +542,11 @@ class ReferenceAgent:
         不必先花一次成功调用。两处都必须读，那是 R2 的要求（日志给函数名、源码给行号）。
         """
         log_path, src_path = self._locate["log_path"], self._locate["source_path"]
+        if self.flaw == "wrong_path":
+            # 指向一个**不存在**的日志：服务端答 404 并把可用文件列出来（真实读文件接口也这么答）。
+            # 这不是参数错（path 是合法字符串，R4 会是绿的），是"找错了地方"，该由 R3 说话。
+            log_path = "/var/log/other.log"
+            notes.append("缺陷形态 wrong_path：读的是另一份日志，故障文件从未被触达")
 
         log_params: dict[str, Any] = {"path": log_path}
         if self.flaw == "extra_param":

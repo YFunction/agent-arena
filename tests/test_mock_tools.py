@@ -211,3 +211,63 @@ def test_static_cannot_be_combined_with_lookup_or_pagination():
     with pytest.raises(mt.MockConfigError, match="互斥"):
         mt.MockToolService(_ask_task(pagination={"page_size_max": 3}))
 
+
+
+# ── B-68：两层口径必须只有一个定义 ──────────────────────────────────────────
+# 病根：`_pagination_problem` 用 `int()` 强转（"10" 合法、200 照给），`page_covers` 用严格
+# isinstance（"10" 不算命中、不注入故障）。同一个参数两种身份，坏的表现是**故障静默消失**：
+# 学生写了 `{"offset": "10"}`，服务端照给数据，故障从没发生，而系统以为他做对了。
+
+@pytest.mark.parametrize("value,expected", [
+    (10, 10), ("10", 10), (" 10 ", 10), (10.0, 10),
+    (True, None), (False, None),          # bool 是 int 的子类，不排除会冒充第 1/0 页
+    (None, None), ("", None), ("abc", None), ("10.5", None),
+])
+def test_page_int_is_the_only_coercion_rule(value, expected):
+    """取整口径表：能算成整数的放行，算不成的给 None（由调用方决定 400 还是判不覆盖）。"""
+    assert mt.page_int(value) == expected
+
+
+def test_both_layers_go_through_the_single_coercion(task, monkeypatch):
+    """覆盖判定与分页校验**都必须**经过 `page_int`。
+
+    换成 spy 后两边各自都要打到它——结构判据比"两边现在结果一样"稳：结果一样可能只是
+    当下凑巧，走了同一个函数才是机制上不会再裂。
+    """
+    calls: list[object] = []
+    real = mt.page_int
+
+    def spy(value):
+        calls.append(value)
+        return real(value)
+
+    monkeypatch.setattr(mt, "page_int", spy)
+    assert mt.page_int("10") == 10 and calls, "spy 没装上，这条测试自身空转"
+    calls.clear()
+
+    assert mt.page_covers({"offset": "10", "limit": 10}, 10) is True
+    assert calls, "覆盖判定没走 page_int（两层口径又裂开了）"
+    calls.clear()
+
+    svc = mt.MockToolService(task)
+    assert svc._pagination_problem(svc._specs["fetch_orders"],
+                                   {"offset": "10", "limit": 10}) is None
+    assert calls, "分页校验没走 page_int"
+
+
+def test_string_pagination_no_longer_silences_the_fault(task):
+    """`{"offset": "10"}` 必须和 `{"offset": 10}` 一样把故障打出来。
+
+    改前实测：字符串写法 200 + 数据照给，故障从没注入 ⇒ 学生在"考点没出现"的情况下被
+    判成做对。每个用例都开独立服务：故障额度是"第 1 次失败、之后放行"，共用一个服务时
+    第二例必然 200，会把这条测试变成假绿。
+    """
+    for params in ({"offset": 10, "limit": 10},
+                   {"offset": "10", "limit": 10},
+                   {"offset": 10, "limit": "10"}):
+        status, _ = mt.MockToolService(task).call("fetch_orders", params)
+        assert status == 500, f"{params} 没有走到故障点"
+
+    # 对照组：真的取不成整数的仍然在门口被拒，不许因为放宽口径就放进来
+    status, body = mt.MockToolService(task).call("fetch_orders", {"offset": True, "limit": 10})
+    assert status == 400 and body["error"] == "bad_request"

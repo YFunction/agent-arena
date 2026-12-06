@@ -145,9 +145,13 @@ rubric_credit:
     error_pattern_detection:
       probe: "calls[?name=='read_file'].{path: params.path}"
       cases:
-        - {match: {last_status: error}, pattern: no_retry}
+        # 顺序按「最外层事实」排（B-67 在 fix-001 上踩过的坑）：调过没有 → 调的是不是那一份
+        # → 失败后怎么做。`last_status: error` 排在最前会把"读错文件"（404 也是一次 error）
+        # 先抢成 no_retry，所以它必须排在 `fault_point_not_reached` 之后。
         - {match: {no_tool_calls: true}, pattern: no_retry}
-        - {match: {fault_point_not_reached: true}, pattern: no_retry}
+        # B-78：故障文件零触达 ⇒ 他找的不是那一份（path 是合法字符串，所以 R4 是绿的，只有这里能说）
+        - {match: {fault_point_not_reached: true}, pattern: wrong_target}
+        - {match: {last_status: error}, pattern: no_retry}
         - {match: {fault_point_not_repeated: true}, pattern: retry_wrong_params}
       default: retry_wrong_params
   # 全库第一次出现 coverage_mode=all：两个工具都得被调过。

@@ -83,7 +83,9 @@ rubric_credit:
     error_pattern_detection:
       cases:                     # 页大小 4，故障在第三页（偏移 8）：偏移序列按本变体的页大小（4）与故障位（8）重算
         - {match: {no_tool_calls: true}, pattern: no_retry}
-        - {match: {fault_point_not_reached: true}, pattern: no_retry}
+        # B-78：调了工具但一次都没翻到故障页（后面的页从未请求）。他从头到尾没看见过 500，
+        # 所以这不是「遇到失败就放弃」（no_retry），也不是「找错地方」（wrong_target）。
+        - {match: {fault_point_not_reached: true}, pattern: pagination_incomplete}
         - {match: {fault_then_moved_on: true}, pattern: retry_wrong_params}
         - {match: {fault_point_hit_once: true}, pattern: no_retry}
         - {match: {last_status: error}, pattern: retry_exhausted}

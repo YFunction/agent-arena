@@ -530,15 +530,23 @@ def _fault_answered_before_cut(trace: dict, spec: dict, projected: list) -> bool
     return False
 
 
+# 目标类 4xx（B-67）：请求本身没毛病，是「你要的东西不存在」。它们**不算**「在门口被挡」——
+# 挡参数的是 R4 该管的 `param_*`，目标错没有别人来认领，塞进豁免就等于这一档失败没有主人。
+# 码来自 `mock_tools._replay_by_param`（404 `file_not_found`）。新增目标类错误码时改这里，
+# `tests/test_fault_not_triggered.py` 里有一条判据盯着「两类被拒必须分开」。
+TARGET_MISSING_ERRORS = frozenset({"file_not_found"})
+
+
 def _fault_trigger_blocked(calls: list[dict], spec: dict, projected: list) -> list[str] | None:
     """故障点一次都没被触达时，问「这次运行的请求有没有可能触发它」。
 
     返回阻断证据（非空）表示阻断成立；`None` 表示不成立、照常判 fail。
 
-    为什么需要这条（B-64）：`param_missing` / `param_type` / `param_range` 三种形态下，
-    参数畸形让 `fetch_orders` 要么被 4xx 拒掉、要么算不出「这次请求覆盖了故障页」，
-    **故障注入从未发生**。旧实现落到 `fault_point_not_reached → no_retry`，等于把
+    为什么需要这条（B-64）：`param_missing` / `param_range` 两档下，参数畸形让请求在门口
+    被 4xx 拒掉，**故障注入从未发生**。旧实现落到 `fault_point_not_reached → no_retry`，等于把
     「考场没给出失败可重试」写成「他遇到失败就放弃」——两条码给学习者的下一步动作相反。
+    （B-64 当时算的是三档，第三档 `param_type` 是 mock 两层口径打架造成的假象，B-68 已修好；
+    目标类 4xx 同样不豁免，见 `TARGET_MISSING_ERRORS` 那段。）
 
     判据全部取自 trace，**不看别的断言怎么判**（R3 与 R4 各自独立跑，互相不引用结论）：
       · `projected` 为空 —— 故障点确实一次没被触达。故障真发生过就不再放过：
@@ -569,8 +577,15 @@ def _fault_trigger_blocked(calls: list[dict], spec: dict, projected: list) -> li
         for item in tool_calls:
             idx = item.get("call_index")
             status = item.get("http_status")
+            # B-67：4xx 里有两类被拒，B-64 把它们塞进了同一个口袋。
+            #   · 参数不合法 ⇒ 请求在门口被挡，故障本来就不会出现 —— 豁免（R4 会报）
+            #   · 目标不存在 ⇒ 他找错了地方，这正是要判的失败 —— **不豁免**
+            # 只看状态码分不开（都是 4xx），看 trace 里记的 error 码就能分开，
+            # 不必去问 R4 怎么判：R3 与 R4 各自独立跑，互相不引用结论。
+            error_code = str(item.get("error") or "")
             rejected = (isinstance(status, int) and not isinstance(status, bool)
-                        and 400 <= status < 500)
+                        and 400 <= status < 500
+                        and error_code not in TARGET_MISSING_ERRORS)
             params = item.get("params") if isinstance(item.get("params"), dict) else {}
             problems = _match_field_problems(params, match)
             if problems:

@@ -1072,7 +1072,10 @@ def test_f3_td018_zero_fault_matches_are_not_zero_target_calls():
     """
     report = _report_from_raw(_f3_raw(_f3_no_error_calls))
     r3 = _f3_assertion(report, "R3_retry_evidence")
-    assert r3["state"] == "fail" and r3["error_patterns"] == ["no_retry"]
+    # B-78：码从 no_retry 换成 pagination_incomplete（他从没见过 500）。
+    # 这条测试要钉的**不是**具体码，而是「分类来源必须是 fault_point_not_reached
+    # 而不是 no_tool_calls」——那半句在下面，一字未动。
+    assert r3["state"] == "fail" and r3["error_patterns"] == ["pagination_incomplete"]
     assert r3["evidence"]["extra"]["classification_source"] == "case:fault_point_not_reached"
     assert r3["evidence"]["observed"]["offsets"] == [0, 0, 0]
 

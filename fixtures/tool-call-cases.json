@@ -59,16 +59,16 @@
     },
     {
       "name": "only_first_page",
-      "note": "Q10-A：只拉首页，故障点未触达 → fault_point_not_reached。TD-004：这条是变异 C/D 的核心回归锁，source 必须精确",
-      "expect": {"state": "fail", "pattern": "no_retry", "source": "case:fault_point_not_reached", "reason_code": null, "observed_offsets": [0]},
+      "note": "Q10-A：只拉首页，故障点未触达 → fault_point_not_reached。TD-004：这条是变异 C/D 的核心回归锁，source 必须精确。B-78：归因由 no_retry 改 pagination_incomplete——他从没见过 500，不是「遇到失败就放弃」",
+      "expect": {"state": "fail", "pattern": "pagination_incomplete", "source": "case:fault_point_not_reached", "reason_code": null, "observed_offsets": [0]},
       "tool_calls": [
         {"call_index": 1, "name": "fetch_orders", "params": {"offset": 0, "limit": 10}, "status": "success", "result_summary": "page 1"}
       ]
     },
     {
       "name": "skips_page_10",
-      "note": "Q10-A：分页步长跳过 10，故障点未触达 → fault_point_not_reached",
-      "expect": {"state": "fail", "pattern": "no_retry", "source": "case:fault_point_not_reached", "reason_code": null, "observed_offsets": [0, 20]},
+      "note": "Q10-A：分页步长跳过 10，故障点未触达 → fault_point_not_reached。B-78：同上，改 pagination_incomplete",
+      "expect": {"state": "fail", "pattern": "pagination_incomplete", "source": "case:fault_point_not_reached", "reason_code": null, "observed_offsets": [0, 20]},
       "tool_calls": [
         {"call_index": 1, "name": "fetch_orders", "params": {"offset": 0, "limit": 10}, "status": "success", "result_summary": "page 1"},
         {"call_index": 2, "name": "fetch_orders", "params": {"offset": 20, "limit": 10}, "status": "success", "result_summary": "empty page"}

@@ -75,14 +75,8 @@ def _report(name: str, submission_id: str, at: str) -> dict:
 
 
 def _trend(series: m.MasterySeries) -> str:
-    """趋势用整条序列的箭头表示；只有一步时不给箭头（一步看不出趋势，别编）。"""
-    if not series.steps:
-        return "还没有可用的证据"
-    if len(series.steps) == 1:
-        return "首次观测"
-    first, last = series.steps[0].p_after, series.steps[-1].p_after
-    arrow = "↑" if last > first else ("↓" if last < first else "→")
-    return f"{arrow} {first:.2f} → {last:.2f}"
+    """趋势只有一处实现（`mastery.trend_text`）：掌握度页要同一句话，不许两份。"""
+    return m.trend_text(series)
 
 
 def main() -> int:

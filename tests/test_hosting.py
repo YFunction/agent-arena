@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from arena import hosting  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
+from arena import ui  # noqa: E402
 
 TASK_ID = "dbg-001-order-report"
 
@@ -234,7 +235,7 @@ def test_landing_page_gives_the_address_without_leaking_answers(env):
     assert "fetch_orders" in page and "write_report" in page
     for leaked in ("rubric", "expected", "fault_injection", "1837.99"):
         assert leaked not in page, f"页面泄露了 {leaked}"
-    assert "<script" not in page.lower()
+    assert "<script" not in ui.strip_sidebar_script(page).lower()
 
 
 def test_landing_page_escapes_the_scenario(env):
@@ -603,8 +604,10 @@ def test_landing_progress_block_names_the_fixed_and_the_remaining_assertions(env
     assert "这次改好了：关键步骤是否走到" in page
     assert "还是没过：结论是否与判据一致" in page
     assert "未重试" in page, "上次犯的错法应该用中文名告诉他这次没再出现"
+    # 只看正文：机器码只会出现在正文里，而样式表里有合法的 `position: fixed`
+    page_body = page.split("</style>", 1)[-1]
     for leaked in ("R3_retry_evidence", "R2_report_correct", "still_failing", "fixed"):
-        assert leaked not in page, f"页面上出现了机器码 {leaked}"
+        assert leaked not in page_body, f"页面上出现了机器码 {leaked}"
 
 
 def test_landing_progress_block_hides_the_numbers_when_incomparable(env):
@@ -785,7 +788,10 @@ def test_the_learner_page_asks_him_to_retell_when_he_has_not(env):
                                    report_url=f"/s/{token}/report", retell_pending=False)
     assert "还差一步" not in quiet
 
-    # 没交卷时也不该出现：那时没有"这一份"可讲（页面此时在讲做题步骤）
+    # 没交卷时也不该出现：那时没有"这一份"可讲（页面此时在讲做题步骤）。
+    # 判据盯的是"这确实是没交卷那一页"，原来拿旧标题当代理（三栏改版后那句没了）——
+    # 代理判据会在改版时红在措辞上，而它要守的是"哪一屏"。
     blank = hosting.render_landing(sessions.create(TASK_ID, user_id="u-fresh"),
                                    base, "http://x", retell_pending=False)
-    assert "还差一步" not in blank and "让 AI 助手对着这个地址做" in blank
+    assert "还差一步" not in blank
+    assert "交卷，看我的报告" in blank and "<h1>" in blank, "这一页不是没交卷的那一屏"

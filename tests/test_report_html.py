@@ -321,11 +321,13 @@ def test_a_broken_recall_block_also_says_so(monkeypatch):
 
 def test_page_states_which_scoring_rules_produced_the_score():
     """同一份提交在规则改前改后拿到两个分数时，学习者要能看出不是自己退步了。"""
+    from arena.diagnosis_report import SCORING_VERSION
     from arena.trace_pipeline import run_fixture
 
     body = report_html.render_html(run_fixture("raw-perfect")).split("</style>", 1)[-1]
     assert "版判分规则" in body
-    assert "2026-11-27" in body, "版本号没带到页面上"
+    # 不写死日期：抬版本是常规动作（B-67 抬过一次），写死会变成"改口径顺带弄红一条测试"。
+    assert SCORING_VERSION in body, "版本号没带到页面上"
 
 
 def test_old_report_without_a_version_says_nothing_instead_of_unknown():
