@@ -191,7 +191,10 @@ python scripts/test_evidence.py      # 跑一遍 pytest，把结果写成档案
 
 ## 文案总表
 
-页面上每一句用户能看到的字都收在 `docs/copy-inventory.md`（169 条，带 `文件:行` 定位）。
+页面上每一句 Android 端用户能看到的字都收在 `docs/copy-inventory.md`（195 条，带 `文件:行` 定位）。
+**Web 那五页（`hosting.py` / `ui.py` 渲染的）不在表里**——这是已知缺口（BACKLOG B-96）：
+提取器只扫 Android 的 Kotlin 与两个数据层模块，改 Web 文案时别去表里找，
+直接改源码、靠页面判据兜。
 表由脚本从源码生成、**不许手改**——手改会让表和代码脱钩，变成错的第二真相源。
 
 ```bash
