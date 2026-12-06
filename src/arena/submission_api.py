@@ -912,7 +912,8 @@ class _Handler(BaseHTTPRequestHandler):
         })
 
     def _session_post(self, path: str) -> bool:
-        """`/s/<token>/tools/<name>`、`/s/<token>/submit`、`/s/<token>/report/recall`。"""
+        """`/s/<token>/tools/<name>`、`/s/<token>/submit`、`/s/<token>/start/<task_id>`、
+        `/s/<token>/report/recall`。"""
         parts = [p for p in path.split("/") if p]
         if len(parts) < 2 or parts[0] != "s":
             return False
@@ -920,6 +921,9 @@ class _Handler(BaseHTTPRequestHandler):
         token = parts[1]
         if len(parts) == 4 and parts[2] == "tools":
             self._session_tool(sessions, token, parts[3])
+            return True
+        if len(parts) == 4 and parts[2] == "start":
+            self._start_problem(sessions, token, parts[3])
             return True
         if len(parts) == 4 and parts[2] == "report" and parts[3] == "recall":
             self._save_session_recall(sessions, token)
@@ -937,6 +941,43 @@ class _Handler(BaseHTTPRequestHandler):
             })
             return True
         return False
+
+    def _start_problem(self, sessions, token: str, task_id: str) -> None:
+        """刷题区点「开始做」：给他一条这道题的链接，303 跳过去。
+
+        **必须是 POST**：这条路径会建会话（改库）。GET 会改库的页面会被浏览器预抓、
+        被聊天软件预览链接时抓取——"谁转了这条链接，谁就替我开了一道题"。
+
+        **同一个人同一道题，手上还有没交卷的那条时，回去那条**，不新开：
+        否则刷题区会变成"每点一次多一条链接"，而每条链接都算一次独立会话。
+        交过卷的题再点才开新的一条——"再做一遍"本来就该是新的过程记录。
+
+        `user_id` 沿用当前会话的：跨题累积（掌握度、复习、我的进度）全靠这个键，
+        换成新编号等于"每道题一个人"。
+        """
+        try:
+            session = sessions.get(token)
+        except hosting.HostError as exc:
+            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        user_id = session["user_id"]
+        conn = self.ctx["conn_factory"]()
+        try:
+            row = conn.execute(
+                "SELECT token FROM sessions "
+                "WHERE user_id = ? AND task_id = ? AND submission_id IS NULL "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (user_id, task_id),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is not None:
+            self._redirect(f"/s/{row['token']}")       # 接着做：回原来那条
+            return
+        try:
+            fresh = sessions.create(task_id, user_id=user_id)
+        except hosting.HostError as exc:
+            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        self._redirect(f"/s/{fresh['token']}")
 
     def _save_session_recall(self, sessions, token: str) -> None:
         """收下这一份提交的复述原文，然后 303 回到报告页。
@@ -1043,7 +1084,7 @@ class _Handler(BaseHTTPRequestHandler):
             )
             return
 
-        if len(parts) == 3 and parts[2] in ("progress", "review", "guide"):
+        if len(parts) == 3 and parts[2] in ("progress", "review", "guide", "problems"):
             self._send_personal_page(session, parts[2])
             return
 
@@ -1188,14 +1229,16 @@ class _Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def _send_personal_page(self, session: dict, what: str) -> None:
-        """`/s/<token>/progress`（掌握度）与 `/s/<token>/review`（复习）。
+        """`/s/<token>/problems`（刷题区）、`/progress`（掌握度）、`/review`（复习）、
+        `/guide`（用户须知）。
 
-        **两条路都只认 token，不认 submission_id**：掌握度与复习都是"这个人"的属性，
-        而这个人是谁由手上那条链接决定。所以没交卷也能看（全空的表本身就是一句回答：
-        "还没有证据"），不需要先交一份才允许看自己。
+        **除用户须知外都只认 token，不认 submission_id**：刷题区、掌握度、复习都是
+        "这个人"的属性，而这个人是谁由手上那条链接决定。所以没交卷也能看。
+        刷题区尤其要能看——它正是"我还没做哪些"的那一页。
 
         **只有查看，没有写**：复习项的「做完了」仍走既有的 `/s/<token>/review/<id>/done`
-        （B-08c），这里不给新写入口——一个 GET 页面能改状态，就会被浏览器预抓触发。
+        （B-08c）；刷题区的「开始做」是 POST `/s/<token>/start/<task_id>`，在这个方法之外。
+        一个 GET 页面能改状态，就会被浏览器预抓触发。
         """
         root = f"/s/{session['token']}"
         if what == "guide":
@@ -1210,6 +1253,12 @@ class _Handler(BaseHTTPRequestHandler):
                 rows = hosting.mastery_of(conn, session["user_id"], as_of=at)
                 page = hosting.render_mastery_page(session["user_id"], rows,
                                                    root=root, as_of=at)
+            elif what == "problems":
+                # 目录从 registry 取（磁盘上的 task YAML），不第二份复制到库里：
+                # 新加一道题只要放进 tasks/，刷题区下一次刷新就列出来了。
+                data = hosting.problems_of(conn, session["user_id"],
+                                           catalog=self.ctx["registry"].items())
+                page = hosting.render_problems_page(session["user_id"], data, root=root)
             else:
                 data = hosting.review_page_of(conn, session["user_id"], at=at)
                 page = hosting.render_review_page(session["user_id"], data, root=root)

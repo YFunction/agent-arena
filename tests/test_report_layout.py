@@ -133,7 +133,9 @@ def test_report_page_is_single_column_and_wider():
     `.cmp`（对照块）与 `.shell`（外壳：左栏 + 主区）"。
 
     `.shell` 为什么在名单里：B-90 把四页收进"侧栏 + 主区"，它是**页面外壳**，
-    main 仍然是单栏。谁把正文、卡片列表、断言组改成分栏，仍然会红在这里。
+    main 仍然是单栏。B-98 给刷题区加了右栏（`.shell.with-rail`），也仍是外壳——
+    变的是外壳有几列，不是 main 里面分栏。谁把正文、卡片列表、断言组改成分栏，
+    仍然会红在这里。
     """
     page = report_html.render_html(run_fixture("raw-perfect"))
     css = page.split("<style>", 1)[1].split("</style>", 1)[0]
@@ -144,9 +146,12 @@ def test_report_page_is_single_column_and_wider():
                if "grid-template-columns" in body]
     assert columns, "对照块与外壳的分栏都不见了"
     assert columns.count(".cmp") == 2, "对照块应有两条：默认两栏 + 窄屏一栏"
-    # 外壳有三条：桌面左侧栏、窄屏一栏、收起后主区占满（B-91）。
-    # 收起那条的选择器是 `body[data-side="off"] .shell`，所以按"允许的集合"判，不按字面相等。
-    allowed = {".cmp", ".shell", 'body[data-side="off"] .shell'}
+    # 外壳的每一条都允许：桌面左侧栏、窄屏一栏、收起后主区占满（B-91），
+    # 以及 B-98 的**右栏**（刷题区的第三列）与它收起/窄屏对应的两条。
+    # 收起/带右栏那几条的选择器各带前缀，所以按"允许的集合"判，不按字面相等。
+    allowed = {".cmp", ".shell", 'body[data-side="off"] .shell',
+               ".shell.with-rail", 'body[data-side="off"] .shell.with-rail',
+               ".shell, .shell.with-rail"}      # 窄屏那条两个外壳一起落成一栏
     assert set(columns) <= allowed, f"这些规则也分栏了：{set(columns) - allowed}"
     assert ".cmp" in columns and ".shell" in columns, "对照块或外壳的分栏不见了"
 

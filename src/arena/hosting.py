@@ -55,6 +55,7 @@
 from __future__ import annotations
 
 import html
+import itertools
 import json
 import secrets
 import threading
@@ -1047,6 +1048,62 @@ main { --measure: 900px; }
 .guide .body p:last-child { margin-bottom: 0; }
 """
 
+# 刷题区（B-98）。版式照用户给的洛谷参考：板块是"彩色头条 + 下面一张列表"，
+# 主区旁边一窄栏放今天要做的与进度。**没有第二份脚本**：开题按钮是普通表单。
+_BANK_CSS = """
+.stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 4px; }
+.stat { background: var(--card); border-radius: var(--radius-sm); box-shadow: var(--shadow);
+        padding: 10px 16px; min-width: 96px; }
+.stat b { display: block; font-size: 22px; line-height: 1.2; letter-spacing: var(--tracking); }
+.stat span { font-size: 15px; color: var(--ink); }
+
+/* 板块：一整个知识点一张卡。左边那条粗色线 + 浅色头条是"分类"，
+   不是"状态"——哪题过没过仍由行内的文字与四态标签说。 */
+.board { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
+         margin: 14px 0; overflow: hidden; }
+.board-head { display: flex; align-items: baseline; justify-content: space-between;
+              gap: 12px; flex-wrap: wrap; padding: 13px 18px;
+              background: var(--cat-bg, var(--chip-bg));
+              border-left: 5px solid var(--cat-bar, var(--brand)); }
+.board-head h2 { margin: 0; font-size: 17px; color: var(--cat-bar, var(--brand)); }
+.board-count { font-size: 15px; color: var(--ink); }
+.board-body { padding: 2px 18px 10px; }
+.board.cat-1 { --cat-bar: var(--cat-1-bar); --cat-bg: var(--cat-1-bg); }
+.board.cat-2 { --cat-bar: var(--cat-2-bar); --cat-bg: var(--cat-2-bg); }
+.board.cat-3 { --cat-bar: var(--cat-3-bar); --cat-bg: var(--cat-3-bg); }
+
+.fam-name { font-size: 15px; font-weight: 600; color: var(--ink-strong);
+            margin: 14px 0 2px; }
+.prob { display: flex; align-items: center; justify-content: space-between; gap: 14px;
+        padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.prob:last-child { border-bottom: 0; }
+.prob-main { min-width: 0; }
+.prob-title { font-size: 15px; }
+.prob-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 3px; }
+.diff, .state { font-size: 14px; color: var(--ink); }
+.diff { border: 1px solid var(--line-input); border-radius: 999px; padding: 0 8px; }
+.prob form { margin: 0; flex: none; }
+.go { padding: 7px 14px; font-size: 14px; border: 0; border-radius: 10px;
+      background: var(--brand); color: var(--on-brand); font-weight: 600; cursor: pointer; }
+@media (max-width: 640px) {
+  .prob { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .prob form { align-self: stretch; }
+  .go { width: 100%; }
+}
+
+/* 右栏：只在 1240px 以上单独成列（见 ui.BASE 的同名规则）。落成一栏之后
+   它排在题目下面，卡片之间仍要留缝，否则会被读成正文的一部分。 */
+.rail { display: flex; flex-direction: column; gap: 12px; }
+.rail-card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
+             padding: 14px 16px; }
+.rail-card h3 { margin: 0 0 8px; font-size: 15px; }
+.rail-card p { margin: 0 0 6px; font-size: 15px; }
+.rail-card .big { font-size: 20px; font-weight: 700; letter-spacing: var(--tracking); }
+.rail-card ul { margin: 0 0 6px; padding-left: 18px; }
+.rail-card li { font-size: 15px; }
+.rail-link { display: inline-block; margin-top: 2px; font-weight: 600; }
+"""
+
 
 def mastery_of(conn, user_id: str, *, as_of: str | None = None) -> list[dict]:
     """这个人每个技能的掌握度。**没有证据的技能 `p` 是 `None`，不是 0**。
@@ -1154,6 +1211,259 @@ def render_mastery_page(user_id: str, rows: list[dict], *, root: str,
 <p><b>这里没有排名</b>：别人做到多少，这张表不显示，也不参与任何评比。</p>
 </div></details>
 </main></div></body></html>
+"""
+
+
+# 题单（`variant_meta.family_id`）的中文名。**这是界面标签，不是题库元数据**：
+# YAML 里只有英文 family_id，而页面上不许出现机器码（技能名走词表，这里同理）。
+# 名字取自各题标题里的括注（"调试向 / 定位向 / 参数专项 / 重试专项 / 交接"），
+# 不新造品类。新族出现却没有标签时判据会红——宁可报错，也不给它显示成一串英文。
+FAMILY_LABELS = {
+    "order-report": "订单核对（调试向）",
+    "locate-drill": "报错定位",
+    "retry-drill": "失败重试",
+    "param-surface": "参数专项",
+    "handover-drill": "交接补全",
+}
+
+# 板块色只在 `ui.TOKENS` 里定义；这里只做"哪个技能用哪一组"的映射。
+# 没映射到的技能不给彩色（退回主色），于是新技能不会静默借用一个别人的颜色。
+_SKILL_CAT = {
+    "tool_param_validation": "cat-1",
+    "multi_step_planning": "cat-2",
+    "failure_retry": "cat-3",
+}
+
+
+def problems_of(conn, user_id: str, *, catalog) -> dict:
+    """刷题区要的数据：按知识点分板块，每道题带上**这个人自己的**状态。
+
+    三件事不在这一层算：分数走 `store.effective_ratio`（重评过按新结论）、
+    技能中文名走词表（页面绝不露英文 id）、难度走 `variant_meta.difficulty`（1–3）。
+
+    **一道题在库里可能有多条会话**（做一半丢了、重做一遍），所以：
+
+    - "手上有没有没交卷的那条"取**最近一条未交卷会话**——点"接着做"要回到那一条，
+      而不是又开一条新的，否则刷题区会变成"每点一次多一条链接"；
+    - 分数取**最近一份提交**，不是最好那份。题是同一道，最近那份代表现在；
+      取最高分会让"上次满分、这次没做完"显示成已通过。
+    """
+    from .diagnosis_report import load_skill_labels
+
+    labels = load_skill_labels()
+
+    latest: dict[str, dict] = {}
+    subs = conn.execute(
+        "SELECT task_id, submission_id, created_at FROM submissions "
+        "WHERE user_id = ? ORDER BY created_at DESC, rowid DESC",
+        (user_id,),
+    ).fetchall()
+    for row in subs:
+        task_id = str(row["task_id"])
+        if task_id in latest:                      # 同一道题只留最近一份
+            continue
+        try:
+            ratio = float(store.effective_ratio(conn, row["submission_id"]))
+        except store.StoreError:                   # 提交被删了：照样列题，只是没分数
+            ratio = None
+        latest[task_id] = {"ratio": ratio, "at": str(row["created_at"])}
+
+    open_tokens: dict[str, str] = {}
+    rows = conn.execute(
+        "SELECT token, task_id FROM sessions "
+        "WHERE user_id = ? AND submission_id IS NULL ORDER BY created_at DESC, rowid DESC",
+        (user_id,),
+    ).fetchall()
+    for row in rows:
+        open_tokens.setdefault(str(row["task_id"]), str(row["token"]))
+
+    sections: list[dict] = []
+    for skill_id, skill_name in labels.items():
+        tasks: list[dict] = []
+        for task_id, task in catalog:
+            if task.get("primary_skill_id") != skill_id:
+                continue
+            meta = task.get("variant_meta") or {}
+            family = str(meta.get("family_id") or "")
+            difficulty = meta.get("difficulty")
+            seen = latest.get(task_id)
+            passed = bool(seen is not None and seen["ratio"] is not None
+                          and seen["ratio"] >= 1.0)
+            # **"手上还有没交卷的那条"优先于"上次过没过"**：那条链接才是他点"接着做"
+            # 会落到的地方。反之会出现"标着已通过、按钮写再做一遍、点下去却回到原页"
+            # ——看着像按钮坏了，其实是状态没把两条事实叠在一起。
+            if task_id in open_tokens:
+                state = "open"
+            elif seen is not None:
+                state = "passed" if passed else "tried"
+            else:
+                state = "new"
+            tasks.append({
+                "task_id": task_id,
+                "title": str(task.get("title") or task_id),
+                "family": family,
+                "family_label": FAMILY_LABELS.get(family, ""),
+                "difficulty": difficulty if isinstance(difficulty, int) else None,
+                "state": state,
+                "ratio": seen["ratio"] if seen is not None else None,
+                "passed": passed,
+                "done": seen is not None,
+                "open_token": open_tokens.get(task_id),
+            })
+        if not tasks:
+            continue                           # 这个知识点这轮没有题，就不给一个空板块
+        # 排序：族内按难度、族与族之间按各自最浅那一档。**不是按 id 字母序**：
+        # 顺着 id 排会把"第 1 档、第 2 档、第 3 档"打散成 a1/b1/c1/a2…，刷题的人
+        # 找不到"同一条线从浅到深"。
+        order: dict[str, int] = {}
+        for task in sorted(tasks, key=lambda t: (t["difficulty"] or 9, t["title"])):
+            order.setdefault(task["family"], len(order))
+        tasks.sort(key=lambda t: (order[t["family"]], t["difficulty"] or 9, t["title"]))
+        sections.append({
+            "skill_id": skill_id,
+            "skill": skill_name,
+            "cat": _SKILL_CAT.get(skill_id, ""),
+            "tasks": tasks,
+            "passed": sum(1 for t in tasks if t["passed"]),
+        })
+
+    all_tasks = [t for sec in sections for t in sec["tasks"]]
+    review_pending = store.list_review_items(conn, user_id, status="pending")
+    dues = sorted(str(item["due"]) for item in review_pending if item.get("due"))
+    return {
+        "sections": sections,
+        "stats": {
+            "total": len(all_tasks),
+            "done": sum(1 for t in all_tasks if t["done"]),
+            "passed": sum(1 for t in all_tasks if t["passed"]),
+            "open": sum(1 for t in all_tasks if t["state"] == "open"),
+            "submissions": len(subs),
+        },
+        "reviews": {"pending": len(review_pending), "earliest": dues[0] if dues else ""},
+    }
+
+
+def _problem_row(task: dict, root: str) -> str:
+    """一道题一行：标题 / 难度 / 我自己的状态 / 一个开题按钮。
+
+    开题是 **POST**：它会建会话（改库）。GET 会改库的页面会被浏览器预抓、被聊天软件
+    预览链接时抓取——那等于"谁转了这条链接，谁就替我开了一道题"。
+    """
+    tid = html.escape(str(task["task_id"]))
+    title = html.escape(str(task["title"]))
+    difficulty = task["difficulty"]
+    # 难度写"2/3"而不是三颗星：星号在读屏里是"黑色五角星"，念三遍也听不出等级；
+    # 而等级本身是有意义的（同一族里 1→3 是变难），不该只靠一个字形表达。
+    diff = (f'<span class="diff">难度 {difficulty}/3</span>'
+            if isinstance(difficulty, int) and 1 <= difficulty <= 3 else "")
+    state = task["state"]
+    if state == "passed":
+        state_html = '<span class="tag ok">已通过</span>'
+    elif state == "tried":
+        ratio = task["ratio"]
+        state_html = ('<span class="state">做过，'
+                      + (f"这份 {ratio:.2f}" if ratio is not None else "这份没有分数")
+                      + "</span>")
+    elif state == "open":
+        # 之前交过卷的话，把"上次过了"也说出来：不然一个已通过的人看到"做了一半"，
+        # 会以为自己那次的成绩丢了。
+        state_html = ('<span class="state">上次已通过，这次还没交卷</span>'
+                      if task["passed"] else
+                      '<span class="state">做了一半，还没交卷</span>')
+    else:
+        state_html = '<span class="state">还没做</span>'
+    label = "开始做" if state == "new" else ("接着做" if state == "open" else "再做一遍")
+    return (
+        '<div class="prob">'
+        f'<div class="prob-main"><div class="prob-title">{title}</div>'
+        f'<div class="prob-meta">{diff}{state_html}</div></div>'
+        f'<form method="post" action="{html.escape(root)}/start/{tid}">'
+        f'<button type="submit" class="go">{label}</button></form>'
+        "</div>"
+    )
+
+
+def render_problems_page(user_id: str, data: dict, *, root: str) -> str:
+    """刷题区（B-98）：按知识点分板块的题库 + 右栏「今天要做的 / 我的进度 / 怎么用」。
+
+    格局照用户给的洛谷参考：**左边导航、中间按板块的题目列表、右边窄栏**。
+    但只借格局，不借它的竞赛语义——没有"进行中/已结束"，没有 Rating，也没有排名。
+
+    这条边界要写清：本页**不做推荐**。"同类题目推荐"还是一个等拍板的产品决定
+    （推同族的下一档，还是同技能的另一族？），在决定之前这里只按知识点分组，
+    顺序按难度，谁也没被"推荐"。
+    """
+    groups = []
+    for section in data["sections"]:
+        fam_blocks = []
+        for family, chunk in itertools.groupby(section["tasks"], key=lambda t: t["family"]):
+            rows = list(chunk)
+            label = rows[0]["family_label"]
+            if not label:
+                # 没登记过的族：不显示英文 id（页面上不许出现机器码），
+                # 但也不能假装它们没族——这一块照常列，只是没有小标题。
+                label = ""
+            name = f'<div class="fam-name">{html.escape(label)}</div>' if label else ""
+            fam_blocks.append(name + "".join(_problem_row(task, root) for task in rows))
+        cat = f" {section['cat']}" if section["cat"] else ""
+        groups.append(
+            f'<section class="board{cat}">'
+            '<header class="board-head">'
+            f'<h2>{html.escape(str(section["skill"]))}</h2>'
+            f'<span class="board-count">{len(section["tasks"])} 题 · '
+            f'已通过 {section["passed"]}</span>'
+            "</header>"
+            f'<div class="board-body">{"".join(fam_blocks)}</div>'
+            "</section>"
+        )
+
+    stats = data["stats"]
+    reviews = data["reviews"]
+    if data["sections"]:
+        intro = (f'按知识点分成 {len(data["sections"])} 个板块。每道题单独开一条链接，'
+                 "做过的显示你自己那份结果——这里不排名，也不替别人说话。")
+    else:
+        intro = "题库里还没有题。等老师把题目放进来，这一页会自动列出来。"
+    if reviews["pending"]:
+        review_line = (f'<p class="big">{reviews["pending"]} 项复习待做</p>'
+                       f'<p>最早一项：{html.escape(_short_time(reviews["earliest"]))}</p>')
+    else:
+        review_line = "<p>今天没有到期的复习。</p>"
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>刷题区</title>
+<style>{ui.STYLE}{_BANK_CSS}</style></head>
+<body><div class="shell with-rail">
+{nav_html(root, "problems")}
+<main>
+<h1>刷题区</h1>
+<p class="sub">{intro}</p>
+<div class="stats">
+<div class="stat"><b>{stats["total"]}</b><span>全部题目</span></div>
+<div class="stat"><b>{stats["done"]}</b><span>做过</span></div>
+<div class="stat"><b>{stats["passed"]}</b><span>已通过</span></div>
+<div class="stat"><b>{stats["open"]}</b><span>手上没交卷</span></div>
+</div>
+{"".join(groups) or '<div class="card">这道题之外，题库里还没有别的题。</div>'}
+</main>
+<aside class="rail">
+<section class="rail-card"><h3>今天要做的</h3>
+{review_line}
+<a class="rail-link" href="{html.escape(root)}/review">去复习</a></section>
+<section class="rail-card"><h3>我的进度</h3>
+<ul>
+<li>做过 {stats["done"]} / {stats["total"]} 题</li>
+<li>已通过 {stats["passed"]} 题</li>
+<li>一共交过 {stats["submissions"]} 份卷子</li>
+</ul>
+<a class="rail-link" href="{html.escape(root)}/progress">看掌握度</a></section>
+<section class="rail-card"><h3>怎么用</h3>
+<p>选一道题，把做题页第 2 块那段话整段贴给助手；回来交卷后就能看报告。</p>
+<a class="rail-link" href="{html.escape(root)}/guide">用户须知</a></section>
+</aside>
+</div></body></html>
 """
 
 

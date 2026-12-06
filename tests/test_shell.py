@@ -60,8 +60,14 @@ def served(task):
     session = {"token": token, "task_id": TASK_ID, "used": 3, "max_calls": 120,
                "user_id": "u-shell", "submission_id": None}
     root = f"/s/{token}"
+    bank_conn = store.connect(db)
+    try:
+        bank = hosting.problems_of(bank_conn, "u-shell", catalog=registry.items())
+    finally:
+        bank_conn.close()
     return {
         "landing": hosting.render_landing(session, public, "http://127.0.0.1:8080"),
+        "problems": hosting.render_problems_page("u-shell", bank, root=root),
         "report": report_html.render_html(report, task_title="标题", task=None,
                                           nav=ui.sidebar(root, "report")),
         "exported": report_html.render_html(report, task_title="标题", task=None),
@@ -86,9 +92,10 @@ def test_the_exported_report_still_has_no_script(served):
 
 # ── 2. 服务端页只许那一段 ────────────────────────────────────────────────
 
-@pytest.mark.parametrize("key", ["landing", "report", "progress", "review", "guide"])
+@pytest.mark.parametrize("key", ["landing", "report", "progress", "review", "guide",
+                              "problems"])
 def test_served_pages_carry_exactly_the_sidebar_script(served, key):
-    """五页都只许这一段：不是"少于两段"，是"内容必须等于那个常量"。"""
+    """六页都只许这一段：不是"少于两段"，是"内容必须等于那个常量"。"""
     page = served[key]
     scripts = re.findall(r"<script>(.*?)</script>", page, flags=re.S)
     assert len(scripts) == 1, f"{key} 有 {len(scripts)} 段内联脚本"

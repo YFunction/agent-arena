@@ -41,7 +41,7 @@ from arena import ui  # noqa: E402
 TASK_ID = "dbg-001-order-report"
 ADMIN = "k-pages"
 SKILL = "multi_step_planning"
-NAV_LABELS = ["做题", "我的报告", "掌握度", "复习", "用户须知"]
+NAV_LABELS = ["做题", "刷题区", "我的报告", "掌握度", "复习", "用户须知"]
 
 
 # ── 夹具 ─────────────────────────────────────────────────────────────────────
@@ -312,10 +312,10 @@ def test_review_page_flags_a_perfect_paper_that_was_never_explained(env):
 # ── 5. 导航四页 / 当前页不是链接 ────────────────────────────────────────────
 
 @pytest.mark.parametrize("path,current", [
-    ("", "做题"), ("/report", "我的报告"), ("/progress", "掌握度"), ("/review", "复习"),
-    ("/guide", "用户须知"),
+    ("", "做题"), ("/problems", "刷题区"), ("/report", "我的报告"), ("/progress", "掌握度"),
+    ("/review", "复习"), ("/guide", "用户须知"),
 ])
-def test_all_five_pages_carry_the_same_nav(env, path, current):
+def test_all_six_pages_carry_the_same_nav(env, path, current):
     token = _submit(env, "u-1", pages=2, content={"valid_count": 17, "total_amount": 1837.99})
     status, page = env.call("GET", f"/s/{token}{path}")
     assert status == 200, page[:200]
@@ -334,7 +334,7 @@ def test_all_five_pages_carry_the_same_nav(env, path, current):
 def test_pages_are_reachable_by_token_only(env):
     """两条路都只认 token：拼错的给 404，没这串的给 404，不是 500。"""
     token = env.sessions.create(TASK_ID, user_id="u-1")["token"]
-    for path in ("/progress", "/review", "/guide"):
+    for path in ("/problems", "/progress", "/review", "/guide"):
         status, _ = env.call("GET", f"/s/{token}{path}")
         assert status == 200, path
         status, _ = env.call("GET", f"/s/nope-nope{path}")
@@ -425,3 +425,157 @@ def test_every_promise_on_the_guide_page_has_a_backing_behaviour(env):
         conn.close()
     assert len(left) == len(pending) - 1, "「做完了」没把那一项划掉"
     assert before == after, "「做完了」改了掌握度——须知里说它不算复习成功"
+
+
+# ── 7. 刷题区：按知识点分板块（B-98） ───────────────────────────────────────
+
+def _catalog() -> dict:
+    return dict(api.TaskRegistry(ROOT / "tasks").items())
+
+
+def _bank(env, token: str) -> str:
+    status, page = env.call("GET", f"/s/{token}/problems")
+    assert status == 200, page[:300]
+    return page
+
+
+def _boards(page: str) -> list[str]:
+    """一个板块一段：`<section class="board ...">` 到它的 `</section>`。
+
+    板块内部只有 div，所以非贪婪匹配不会越界；反过来若哪天板块里套了 section，
+    这一条会先红——那正是该停下来看的时候。
+    """
+    return re.findall(r'<section class="board[^"]*">(.*?)</section>', page, flags=re.S)
+
+
+def test_the_bank_lists_every_task_once_under_its_own_skill(env):
+    """分组不重不漏：题库里每道题都在、只出现一次，且落在它**主技能**的板块里。
+
+    这条盯的是"分组"本身会错的方式：按字母序切块会漏题、按族切块会把同一道题
+    放进两个板块、用技能 id 当初点则新题静默消失。三种都不报错，只是列表不对。
+    """
+    token = env.sessions.create(TASK_ID, user_id="u-1")["token"]
+    page = _bank(env, token)
+    ids = re.findall(r'action="/s/[^"]+/start/([^"]+)"', page)
+    catalog = _catalog()
+    assert len(ids) == len(set(ids)), "同一道题出现了两次"
+    assert sorted(ids) == sorted(catalog), "题目列表与题库对不上（漏题或多题）"
+
+    labels = dr.load_skill_labels()                       # 技能 id → 中文名
+    boards = _boards(page)
+    assert len(boards) == len({t["primary_skill_id"] for t in catalog.values()}), \
+        "板块数与有题的知识点数不一致"
+    for board in boards:
+        head = re.search(r'<header class="board-head"><h2>([^<]+)</h2>', board)
+        assert head, "板块没有标题"
+        skill_id = {name: sid for sid, name in labels.items()}[head.group(1)]
+        for tid, task in catalog.items():
+            if task["primary_skill_id"] == skill_id:
+                assert f'/start/{tid}"' in board, f"{tid} 没放进它自己的板块"
+            else:
+                assert f'/start/{tid}"' not in board, f"{tid} 跑进了别人的板块"
+
+
+def test_the_bank_never_prints_a_machine_id(env):
+    """页面上不许出现英文 id：技能 id、题单 id、task_id 一个都不能露。
+
+    技能的翻中文已经由词表保证；**题单（family）没有词表**，是这一页新引入的
+    一类机器码——不锁住的话，"order-report"这种串迟早会露在标题旁边。
+    """
+    token = env.sessions.create(TASK_ID, user_id="u-1")["token"]
+    page = _bank(env, token)
+    # **只看可见文字**：task_id 本来就在 `action="/s/.../start/<task_id>"` 里，
+    # 那是地址不是文案（链接必须能定位到那道题）。机器码指的是"被人读到的英文 id"。
+    text = re.sub(r"<[^>]+>", " ", page.split("</style>", 1)[-1])
+    for machine in ("order-report", "retry-drill", "param-surface", "locate-drill",
+                    "handover-drill", "multi_step_planning", "failure_retry",
+                    "tool_param_validation", TASK_ID):
+        assert machine not in text, f"页面出现了机器码 {machine}"
+    # 每个已登记的族都要真有一个中文小标题（不是"登录了表却没用上"）
+    for label in hosting.FAMILY_LABELS.values():
+        assert label in page, f"题单小标题缺失：{label}"
+
+
+def test_a_task_i_have_submitted_shows_my_result_and_the_others_do_not(env):
+    """我交过的那道题要显示**我自己这一份**的分数，别的题不许跟着显示。
+
+    "别人的数、别题的数串到这一行"是列表页最常见的错法，而且不报错。
+    """
+    token = _submit(env, "u-1", pages=1, content={"valid_count": 9})
+    conn = env.conn()
+    try:
+        sid = conn.execute("SELECT submission_id FROM sessions WHERE token = ?",
+                           (token,)).fetchone()["submission_id"]
+        ratio = float(store.effective_ratio(conn, sid))
+    finally:
+        conn.close()
+    assert ratio < 1.0, "这份卷是故意做错的，不该满分——否则下面测不到'做过'"
+
+    page = _bank(env, token)
+    rows = re.findall(r'<div class="prob">(.*?)</form></div>', page, flags=re.S)
+    mine = [r for r in rows if f'/start/{TASK_ID}"' in r]
+    assert len(mine) == 1
+    assert f"做过，这份 {ratio:.2f}" in mine[0], "我这道题的分数没显示在这一行"
+    others = [r for r in rows if f'/start/{TASK_ID}"' not in r]
+    assert all("做过，这份" not in r for r in others), "分数串到别的题上了"
+    # 这道题现在"手上没有没交卷的链接"，按钮该是"再做一遍"；其余仍是"开始做"
+    assert "再做一遍" in mine[0]
+    assert all("开始做" in r for r in others)
+
+
+def test_start_reuses_the_open_link_and_only_opens_a_new_one_after_submitting(env):
+    """「开始做」的会话语义：同题未交卷就回原来那条，交过才开新的。
+
+    为什么这条不能只测"点了能跳"：多开一条的代价不是多一个会话，而是
+    **同一个人同一道题出现两条并行链接**——掌握度按人算、复习按人算，两条都做一半
+    就变成两份互相不知道的过程记录。
+    """
+    def rows():
+        conn = env.conn()
+        try:
+            return conn.execute(
+                "SELECT token, task_id, submission_id FROM sessions WHERE user_id = 'u-1'"
+            ).fetchall()
+        finally:
+            conn.close()
+
+    token = env.sessions.create(TASK_ID, user_id="u-1")["token"]
+    assert len(rows()) == 1
+
+    status, _ = env.call("POST", f"/s/{token}/start/prm-001-page-ceiling-5")
+    assert status == 303
+    assert len(rows()) == 2, "第一次点「开始做」没有新开会话"
+    fresh = [r for r in rows() if r["task_id"] == "prm-001-page-ceiling-5"]
+    assert len(fresh) == 1
+
+    # 还没交卷，再点一次：回到那一条，不许再多一条
+    env.call("POST", f"/s/{token}/start/prm-001-page-ceiling-5")
+    assert len(rows()) == 2, "同一道题还没交卷时，重复点又开了一条"
+
+    # 把手上这条交掉，再点同一道题：这次该新开（"再做一遍"就是新的过程记录）
+    for offset in (0,):
+        env.sessions.call(token, "fetch_orders", {"offset": offset, "limit": 10})
+    env.sessions.call(token, "write_report",
+                      {"path": "/workspace/report.json",
+                       "content": json.dumps({"valid_count": 9})})
+    env.sessions.grade(token, env.submit)
+    before = len(rows())
+    env.call("POST", f"/s/{token}/start/{TASK_ID}")
+    assert len(rows()) == before + 1, "交过卷的题点「再做一遍」没有开新会话"
+
+    # 未知题目：404，而且不许留下半条会话
+    before = len(rows())
+    status, _ = env.call("POST", f"/s/{token}/start/nope-999")
+    assert status == 404
+    assert len(rows()) == before
+
+
+def test_starting_a_problem_is_not_something_a_get_can_do(env):
+    """开题会建会话（改库），所以只能是 POST：GET 会被浏览器预抓、被聊天软件预览抓。
+
+    这条与"复习项只走 POST"是同一条纪律，分开锁是因为它们在不同的 handler 里，
+    一处改坏不会让另一处红。
+    """
+    token = env.sessions.create(TASK_ID, user_id="u-1")["token"]
+    status, _ = env.call("GET", f"/s/{token}/start/prm-001-page-ceiling-5")
+    assert status == 404, "GET 也能开题，等于链接被转发/预抓时替人开了一条"

@@ -83,6 +83,14 @@ TOKENS = """
   --blocked-bg: #eef2f7;   --blocked-ink: #334155;
   --unscored-bg: #f3f4f6;  --unscored-ink: #4b5563;
   --warn-bg: #f9f0e4;      --warn-ink: #a66a19;   /* 非断言态的提示 */
+
+  /* 板块色：刷题区按知识点分组时，每条板块一条彩色左边 + 浅色底（B-98）。
+     只是**分类标识**，不表示状态——"哪题过了"仍由文字 + 四态色表达，
+     所以这三组不随皮肤换，也不参与任何判定。对比度实测（标题色对各自的浅底）：
+     5.10 / 6.07 / 6.36，都过 AA 的 4.5；灰度打印时三块亮度递减，也仍分得开。 */
+  --cat-1-bar: #0f766e;  --cat-1-bg: #ecfaf7;   /* 工具参数校验 */
+  --cat-2-bar: #1d4ed8;  --cat-2-bg: #eef4ff;   /* 多步任务分解 */
+  --cat-3-bar: #6d28d9;  --cat-3-bg: #f5f0ff;   /* 失败重试策略 */
 }
 
 /* ── 皮肤二：粉白 ────────────────────────────────────────────────────────
@@ -170,6 +178,10 @@ pre { background: var(--pre-bg); color: var(--pre-ink); padding: 12px; border-ra
 .shell { display: grid; grid-template-columns: 208px minmax(0, 1fr);
          gap: clamp(20px, 3vw, 40px); max-width: 1280px; margin: 0 auto;
          align-items: start; }
+/* 带右栏的外壳：刷题区像洛谷那样"左边导航、中间题库、右边公告与今日待办"。
+   **右栏归外壳**（不是页面自己画一列 div），否则窄屏落成一栏时它会跑到主区下面
+   变成一段很长、看起来像正文的尾巴——用户点进来会以为页面没加载完。 */
+.shell.with-rail { grid-template-columns: 208px minmax(0, 1fr) 280px; }
 .shell > main { max-width: none; margin: 0; }
 .side { position: sticky; top: 20px; align-self: start; }
 /* 两个按钮同一套外观：都只在脚本跑起来之后出现（没脚本点了没用），
@@ -186,6 +198,8 @@ html.js .side-toggle { display: inline-block; }
 html.js .theme-toggle { display: inline-block; }
 body[data-side="off"] .side { display: none; }
 body[data-side="off"] .shell { grid-template-columns: minmax(0, 1fr); }
+/* 有右栏时收起左栏，右栏留着（它是"今日待办"，不是导航）。 */
+body[data-side="off"] .shell.with-rail { grid-template-columns: minmax(0, 1fr) 280px; }
 body[data-side="off"] .side-open { display: inline-block; }
 .brand { font-weight: 700; font-size: 15px; letter-spacing: var(--tracking);
          color: var(--ink-strong); margin: 6px 0 14px; padding: 0 12px; }
@@ -196,8 +210,17 @@ body[data-side="off"] .side-open { display: inline-block; }
                                  text-decoration: none; color: var(--ink); }
 .nav a:hover { background: var(--chip-bg); text-decoration: none; }
 .nav span[aria-current] { background: var(--chip-bg); font-weight: 600; color: var(--ink-strong); }
+/* 右栏只在 1240px 以上单独成列：1280 的壳减去 208 导航与 280 右栏，
+   主区只剩 700 出头，题目行里的标题会被挤成两行三行——那还不如早点落成一栏。
+   **这一条必须排在 1000px 那条之前**：两条 media query 在 900px 宽度上同时命中，
+   后写的赢；顺序反了，手机上就会留着"208 + 主区"两列。 */
+@media (max-width: 1240px) {
+  .shell.with-rail { grid-template-columns: 208px minmax(0, 1fr); }
+  /* 窄了以后右栏已经落进主区，收起左栏时不该再给它留 280px 的第二列 */
+  body[data-side="off"] .shell.with-rail { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 1000px) {
-  .shell { grid-template-columns: 1fr; gap: 8px; }
+  .shell, .shell.with-rail { grid-template-columns: 1fr; gap: 8px; }
   .side { position: static; }
   .brand { margin: 0 0 8px; padding: 0 2px; }
   .nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }
@@ -299,7 +322,9 @@ STYLE = TOKENS + BASE + REPORT
 # ── 左侧栏：五页共用的唯一导航实现 ────────────────────────────────────────
 
 # "用户须知"排最后：它是查手册，不是日常动作，放前面会把四页的操作路径挤开一位。
-NAV_ITEMS = (("today", "做题", ""), ("report", "我的报告", "/report"),
+# "刷题区"紧跟"做题"：做题是手上这一道，刷题区是全部题目（B-98，参考洛谷的题库格局）。
+NAV_ITEMS = (("today", "做题", ""), ("problems", "刷题区", "/problems"),
+             ("report", "我的报告", "/report"),
              ("progress", "掌握度", "/progress"), ("review", "复习", "/review"),
              ("guide", "用户须知", "/guide"))
 

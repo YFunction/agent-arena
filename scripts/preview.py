@@ -142,19 +142,21 @@ def main(argv: list[str] | None = None) -> int:
     print(f" 库：{db}")
     print("-" * 60)
     print(f" 做题页   {student_url}")
+    print(f" 刷题区   {student_url}/problems    （按知识点分板块的题库）")
     print(f" 报告页   {student_url}/report    （自己交卷后才有内容）")
     print(f" 掌握度   {student_url}/progress")
     print(f" 复习     {student_url}/review")
     if demo_url:
         print("-" * 60)
         print(f" 演示报告（已预交一份做错的答卷）：{demo_url}")
-        print("   上面那四个地址是给你自己动手用的空会话；这条是现成的报告。")
+        print("   上面那五个地址是给你自己动手用的空会话；这条是现成的报告。")
         print("   注意：这条已经交过卷，报告里带「期望」列（就是标准答案），别当练习链接发出去。")
     print("=" * 60)
     print()
 
     if not args.no_open:
-        webbrowser.open(student_url)
+        # 先开刷题区：它是入口（选一道题），做题页是"选完之后"的那一屏。
+        webbrowser.open(student_url + "/problems")
 
     try:
         while True:
