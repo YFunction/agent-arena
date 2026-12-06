@@ -235,6 +235,70 @@ def test_generator_tells_the_child_which_count_it_is_about_to_write(monkeypatch)
     )
 
 
+def test_packet_and_full_use_the_same_pytest_command(monkeypatch):
+    """生成与 `--check --full` 必须是**同一条** pytest 命令。
+
+    两条口径分叉的后果不是"偶尔不一致"，而是 `--full` 拿并行的结果去比串行的记录，
+    自己造出一个假 STALE——两边各自的逻辑都对，红在哪看不出来。
+    """
+    class Proc:
+        def __init__(self, out: str) -> None:
+            self.stdout, self.returncode = out, 0
+
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd and cmd[0] == "git":
+            return Proc("abc1234\n")
+        seen.append(list(cmd))
+        return Proc("72 passed in 1.00s")
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(review_packet.subprocess, "run", fake_run)
+    monkeypatch.setattr(review_packet, "_xdist_available", lambda: True)
+
+    review_packet._pytest_result(fast=False, anchor="abc1234", count=72)
+    review_packet._verify_recorded_run("- 单元测试实测：**72 passed / 72 total**")
+    assert len(seen) == 2, seen
+    assert seen[0] == seen[1], f"生成与 --full 用了两条命令：{seen[0]} vs {seen[1]}"
+
+
+def test_serial_fallback_when_xdist_is_absent(monkeypatch):
+    """没装 xdist 就退回串行：缺一个可选依赖不该让生成器报错。"""
+    monkeypatch.setattr(review_packet, "_xdist_available", lambda: False)
+    cmd, mode = review_packet._pytest_cmd()
+    assert mode == "串行"
+    assert "-n" not in cmd and "--dist" not in cmd
+
+
+def test_parallel_line_explains_the_extra_skip(monkeypatch):
+    """并行口径多一条 skipped，实测行必须自己说清；串行时不许多这一句。
+
+    外部评审只看到 68 → 69 会当成数据打架；而串行没发生的事写上去，是另一种谎。
+    """
+    class Proc:
+        def __init__(self, out: str) -> None:
+            self.stdout, self.returncode = out, 0
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd and cmd[0] == "git":
+            return Proc("abc1234\n")
+        return Proc("72 passed in 1.00s")
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(review_packet.subprocess, "run", fake_run)
+
+    monkeypatch.setattr(review_packet, "_xdist_available", lambda: True)
+    parallel = review_packet._pytest_result(fast=False, anchor="abc1234", count=72)
+    assert "xdist" in parallel and "主动跳过" in parallel
+    assert "--dist loadfile" in parallel, "行里要写清用的是哪条命令"
+
+    monkeypatch.setattr(review_packet, "_xdist_available", lambda: False)
+    serial = review_packet._pytest_result(fast=False, anchor="abc1234", count=72)
+    assert "xdist" not in serial and "主动跳过" not in serial
+    assert "--dist" not in serial
+
+
 def test_snapshot_writes_the_same_count_the_child_was_told(monkeypatch):
     """包里写的数与交给子进程的数必须是**同一个**。
 

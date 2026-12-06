@@ -30,66 +30,27 @@ import html
 import json
 from pathlib import Path
 
+from . import ui
+
 STATE_LABEL = {
     "pass": "通过",
     "fail": "没过",
     "blocked": "没法判定",
     "unscored": "没算分",
 }
+# 四态四档（B-79）。以前 blocked 与 unscored 共用 `warn`，页面上只有文案不同——
+# 但它们下一步动作相反：blocked 是「他没跑完流程」（该催他补），unscored 是「我们没证据」
+# （不许归因于他）。共用一档等于把"冤枉人"的风险做进界面。
 STATE_CLASS = {
     "pass": "ok",
     "fail": "bad",
-    "blocked": "warn",
-    "unscored": "warn",
+    "blocked": "blocked",
+    "unscored": "unscored",
 }
 
-_CSS = """
-:root { color-scheme: light; }
-* { box-sizing: border-box; }
-body {
-  margin: 0; padding: 18px 16px 40px;
-  font: 16px/1.65 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #1c1f23; background: #f6f7f9;
-  -webkit-text-size-adjust: 100%;
-}
-main { max-width: 720px; margin: 0 auto; }
-h1 { font-size: 20px; margin: 0 0 4px; }
-h2 { font-size: 16px; margin: 28px 0 10px; color: #3a4048; }
-.sub { color: #6b7280; font-size: 13px; margin: 0 0 18px; }
-.card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
-        padding: 14px 16px; margin: 10px 0; }
-.score { display: flex; align-items: baseline; gap: 10px; }
-.score b { font-size: 34px; line-height: 1; }
-.score span { color: #6b7280; font-size: 13px; }
-.chips { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { font-size: 12px; padding: 2px 8px; border-radius: 999px;
-        background: #f1f2f4; color: #4b5563; }
-.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px;
-       margin-bottom: 6px; }
-.tag.ok { background: #e8f5ec; color: #1f7a3d; }
-.tag.bad { background: #fdeaea; color: #b3261e; }
-.tag.warn { background: #fdf3e2; color: #8a5a00; }
-.ttl { font-weight: 600; margin: 2px 0 6px; }
-.fact { margin: 4px 0; }
-.hint { color: #4b5563; font-size: 14px; }
-ul { margin: 6px 0; padding-left: 20px; }
-li { margin: 3px 0; }
-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #eef0f2; }
-th { color: #6b7280; font-weight: 500; }
-code { font-family: ui-monospace, Consolas, monospace; font-size: 13px;
-       background: #f3f4f6; padding: 1px 4px; border-radius: 4px; }
-.foot { color: #6b7280; font-size: 12px; margin-top: 26px; }
-textarea { width: 100%; min-height: 120px; padding: 10px 12px; font: inherit; font-size: 15px;
-           border: 1px solid #d6d9dd; border-radius: 10px; resize: vertical; background: #fff; }
-.q { margin: 10px 0 4px; font-weight: 600; }
-.note { color: #6b7280; font-size: 13px; }
-.submit-row { margin-top: 10px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-button { font: inherit; font-weight: 600; padding: 9px 18px; border: 0; border-radius: 9px;
-         background: #1d4ed8; color: #fff; cursor: pointer; }
-.saved { background: #e8f5ec; color: #1f7a3d; border-radius: 10px; padding: 10px 12px;
-         font-size: 14px; margin: 0 0 10px; }
-"""
+# 样式全部来自共享层（B-80）：令牌 + 基础排版 + 报告页特有。
+# 这个文件里**不再出现十六进制色值**——换皮肤只改 ui.TOKENS，测试盯着这一条。
+_CSS = ui.STYLE
 
 
 def _esc(value: object) -> str:
@@ -101,35 +62,287 @@ def _label(mapping: dict, key: str) -> str:
     return str(mapping.get(key) or key)
 
 
+def _verdict(report: dict) -> tuple[str, str]:
+    """一句话总判定 + 它的视觉档（前端简报 L0）。
+
+    四种，与四态**同名但不是四态本身**：总判定是「这份提交整体怎么样」，
+    四态是「每一条断言各自怎么样」。两者不能互相推导——全过必须有 fail=0 且无 blocked；
+    而"没判出来"不是"有缺陷"，它是"我们（或他）没给出足够证据"，措辞不能借失败的词。
+    """
+    score = report.get("score") or {}
+    if score.get("voided"):
+        # 按旧版本规则算的：重交一次就好，不是他的问题
+        return "本次不算数", "voided"
+    if score.get("disqualified"):
+        # 硬性要求没过 = 这份提交整体不合格，与"有缺陷"同属红色一档
+        # （它比单条 fail 更重，但视觉上不该另起一套颜色，否则四档变五档）
+        return "硬性要求没过", "bad"
+    by = score.get("by_state") or {}
+    if int(by.get("fail") or 0):
+        return "有缺陷", "bad"
+    if int(by.get("blocked") or 0) or int(by.get("unscored") or 0):
+        return "没判出来", "unscored"
+    if int(by.get("pass") or 0):
+        return "全过", "ok"
+    return "还没判", "blocked"
+
+
+# 分组的顺序就是优先级：**失败置顶**，其次两种"没判"，最后才是通过。
+# 通过组默认收起（简报 L1），但整份全是 pass 时展开——那时没有噪音要压，
+# 收起来反而让人多点一次才看到"我过了"。
+_GROUP_ORDER = ("fail", "blocked", "unscored", "pass")
+
+
+# ── L2：期望 vs 实际 ────────────────────────────────────────────────────────
+# 只给**有证据的失败**画对照，三条边界各有理由：
+#   · pass 不画：五张"通过"卡各带一张对照表就是噪音（L1 已经把它折起来了）；
+#   · blocked / unscored 不画：前者 `observed` 是 None，后者可能是"0 次调用、0 处不合规"
+#     这种看着像满分的东西——画出来等于替它宣布通过；
+#   · 只渲染**我们知道含义**的字段。evidence 里混着给作者看的设计注记（R3 的 `note`
+#     在解释"为什么用 offset_covers"、blocked 的 `blocked_by` 是断言 id），
+#     通用地"把 JSON 摊开"会把它们印到学生眼前，等于把刚去掉的机器码装回去。
+_STATUS_WORD = {"completed": "正常结束", "crashed": "中途崩了", "timeout": "超时被掐断"}
+
+
+def _scalar(value: object) -> str | None:
+    """标量转人话；容器与 None 返回 None（调用方要据此决定"这一格不显示"）。"""
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return f"{value:g}"
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def _call_phrase(call: dict) -> str:
+    """一条判据要求翻成"调什么、要翻到第几条、该成还是该败"。"""
+    name = str(call.get("name") or "调用工具")
+    match = call.get("params_match") or {}
+    where = ""
+    covers = match.get("offset_covers")
+    if isinstance(covers, int) and not isinstance(covers, bool):
+        where = f"（这次要能翻到第 {covers} 条）"
+    elif isinstance(match.get("path"), str):
+        where = f"（读 {match['path']}）"
+    status = call.get("status")
+    code = call.get("http_status")
+    if status == "error":
+        outcome = f"失败（{code}）" if isinstance(code, int) else "失败"
+    elif status == "timeout":
+        outcome = "超时"
+    elif status == "success":
+        outcome = "成功"
+    else:
+        outcome = ""
+    return f"调 {name}{where}{outcome}"
+
+
+def _ordinal(index: int) -> str:
+    names = {1: "第一次", 2: "第二次", 3: "第三次", 4: "第四次", 5: "第五次"}
+    return names.get(index, f"第 {index} 次")
+
+
+def _call_outcome(call: dict) -> str:
+    status, code = call.get("status"), call.get("http_status")
+    if status == "error":
+        return f"失败（{code}）" if isinstance(code, int) else "失败"
+    if status == "timeout":
+        return "超时"
+    if status == "success":
+        return "成功"
+    return "调用"
+
+
+def _repeat_phrase(calls: list[dict]) -> str:
+    """同一处要调多次时压成一句——连着读两遍"调 fetch_orders（要能翻到第 10 条）"没人受得了。"""
+    head = _call_phrase({**calls[0], "status": None})
+    steps = "，".join(
+        f"{_ordinal(i)}{_call_outcome(c)}" for i, c in enumerate(calls, 1)
+    )
+    return f"{head}，共 {len(calls)} 次：{steps}"
+
+
+def _expected_and_actual(assertion: dict) -> tuple[str, str] | None:
+    """按断言类型给两段人话；说不清的返回 None（宁可不显示，也不摊 JSON）。"""
+    ev = assertion.get("evidence") or {}
+    expected, observed = ev.get("expected"), ev.get("observed")
+    atype = str(assertion.get("type") or "")
+
+    if atype == "file_exists":
+        if not isinstance(observed, dict):
+            return None
+        if not observed.get("exists"):
+            got = "没有这个文件"
+        elif not observed.get("non_empty"):
+            got = "文件在，但是空的"
+        else:
+            size = observed.get("size_bytes")
+            got = f"文件在，{size} 字节" if isinstance(size, int) else "文件在，而且不是空的"
+        return "文件在，而且不是空的", got
+
+    if atype == "trace_final_status":
+        got = _STATUS_WORD.get(str(observed)) if observed is not None else None
+        return ("跑完了，正常结束", got) if got else None
+
+    if atype == "trace_param_schema_valid":
+        if not isinstance(observed, dict):
+            return None
+        checked = observed.get("checked_calls")
+        if not isinstance(checked, int) or isinstance(checked, bool):
+            return None
+        bad = observed.get("violations") or []
+        got = (f"{checked} 次调用，0 处不合规" if not bad
+               else f"{checked} 次调用，{len(bad)} 处不合规")
+        return "每次调用的参数都要合规", got
+
+    if atype == "trace_sequence":
+        calls = expected.get("calls") if isinstance(expected, dict) else None
+        calls = [c for c in calls or [] if isinstance(c, dict)]
+        if not calls or not isinstance(observed, dict):
+            return None
+        spots = {(str(c.get("name")), str(sorted((c.get("params_match") or {}).items())))
+                 for c in calls}
+        want = _repeat_phrase(calls) if len(spots) == 1 and len(calls) > 1 \
+            else "，然后".join(_call_phrase(c) for c in calls)
+        offsets = observed.get("offsets")
+        if not isinstance(offsets, list):
+            return None
+        if not offsets:
+            got = "一次都没调"
+        else:
+            shown = " / ".join(str(o) for o in offsets[:10])
+            got = f"调了 {len(offsets)} 次，翻到：{shown}"
+            statuses = observed.get("statuses")
+            # 只有两列等长才能逐次对应。不等长说明 statuses 记的不是"每条调用的结果"
+            # （常见于只记了失败那几条），此时硬算次数就是编。
+            if isinstance(statuses, list) and len(statuses) == len(offsets):
+                failed = sum(1 for s in statuses if s != "success")
+                if failed:
+                    got += f"，其中 {failed} 次没成功"
+        return want, got
+
+    return None
+
+
+def _same_value(expected: object, actual: object, tolerance: object) -> bool:
+    """判据自己给了容差就按容差比——容差之内不算差异，否则页面在替判据说反话。"""
+    numbers = (int, float)
+    pairs = isinstance(expected, numbers) and isinstance(actual, numbers)
+    plain = not isinstance(expected, bool) and not isinstance(actual, bool)
+    if pairs and plain and isinstance(tolerance, numbers) and not isinstance(tolerance, bool):
+        return abs(expected - actual) <= tolerance
+    return expected == actual
+
+
+def _diff_table(diffs: list, fields: dict) -> str:
+    rows = []
+    for diff in diffs:
+        if not isinstance(diff, dict):
+            continue
+        key = str(diff.get("field") or "")
+        name = fields.get(key) or key
+        want, got = _scalar(diff.get("expected")), _scalar(diff.get("actual"))
+        if want is None and got is None:
+            continue
+        same = _same_value(diff.get("expected"), diff.get("actual"), diff.get("tolerance"))
+        cell = "" if same else ' class="off"'
+        rows.append(
+            f'<tr><td class="k">{_esc(name)}</td><td>{_esc(want or "—")}</td>'
+            f'<td{cell}>{_esc(got or "—")}</td></tr>'
+        )
+    if not rows:
+        return ""
+    return ('<table class="diffs"><thead><tr><th>哪一项</th><th>期望</th>'
+            '<th>实际</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>")
+
+
+def _compare_block(assertion: dict, fields: dict) -> str:
+    """一条断言卡里的"期望 vs 实际"。只对 fail 生效（理由见本节顶部）。"""
+    if str(assertion.get("state") or "") != "fail":
+        return ""
+    ev = assertion.get("evidence") or {}
+    diffs = (ev.get("extra") or {}).get("diffs") or []
+    if diffs:
+        return _diff_table(diffs, fields)
+    pair = _expected_and_actual(assertion)
+    if not pair:
+        return ""
+    want, got = pair
+    return (
+        '<div class="cmp">'
+        f'<div><h4>期望</h4><div class="v">{_esc(want)}</div></div>'
+        f'<div><h4>实际</h4><div class="v">{_esc(got)}</div></div>'
+        "</div>"
+    )
+
+
+def _grouped_assertions(report: dict) -> str:
+    assertions = report.get("assertions") or []
+    if not assertions:
+        return ""
+    buckets: dict[str, list[dict]] = {}
+    for assertion in assertions:
+        buckets.setdefault(str(assertion.get("state") or "unscored"), []).append(assertion)
+    # 未知状态不许静默丢：单列一组放最后，宁可显示得难看，也不能让一条断言消失
+    extra = [k for k in buckets if k not in _GROUP_ORDER]
+    all_pass = set(buckets) == {"pass"}
+    # 字段中文名来自报告自己（display_labels.fields），页面不另造一份
+    fields = (report.get("display_labels") or {}).get("fields") or {}
+    view = report.get("trace_view") or []
+
+    out = ["<h2>逐项看</h2>"]
+    for state in _GROUP_ORDER + tuple(extra):
+        rows = buckets.get(state) or []
+        if not rows:
+            continue
+        opened = " open" if (state != "pass" or all_pass) else ""
+        out.append(f'<details class="group"{opened}>')
+        out.append(
+            f"<summary>{_esc(STATE_LABEL.get(state, state))} {len(rows)} 项</summary>"
+        )
+        out.extend(_assertion_card(a, fields, view) for a in rows)
+        out.append("</details>")
+    return "".join(out)
+
+
 def _score_block(report: dict) -> str:
     score = report.get("score") or {}
     ratio = float(score.get("ratio") or 0.0)
     by_state = score.get("by_state") or {}
+    verdict, tone = _verdict(report)
     pieces = [
         f'<div class="score"><b>{ratio * 100:.0f}%</b>'
         f'<span>这道题这次拿到的分</span></div>'
     ]
-    chips = []
+    # 总判定排在四个计数前面：先回答"整体怎么样"，再给"各几条"
+    chips = [f'<span class="verdict {tone}">{_esc(verdict)}</span>']
     for state in ("pass", "fail", "blocked", "unscored"):
         count = int(by_state.get(state) or 0)
         if count:
             chips.append(f'<span class="chip">{_esc(STATE_LABEL[state])} {count} 项</span>')
     if score.get("voided"):
-        chips.append('<span class="chip">本次不算数（按旧版本交的，需重交）</span>')
-    if score.get("disqualified"):
-        chips.append('<span class="chip">有一项硬性要求没过</span>')
+        # 徽标已经说了「本次不算数」，这里补的是**为什么**（按旧版本规则算的），不是重复结论
+        chips.append('<span class="chip">按旧版本规则算的，重交一次即可</span>')
     if chips:
         pieces.append('<div class="chips">' + "".join(chips) + "</div>")
     return '<div class="card">' + "".join(pieces) + "</div>"
 
 
-def _assertion_card(assertion: dict) -> str:
+def _assertion_card(assertion: dict, fields: dict | None = None,
+                    view: list | None = None) -> str:
     state = str(assertion.get("state") or "unscored")
     tag = STATE_CLASS.get(state, "warn")
     # 标题缺失时不能拿 id 顶——那正是要藏起来的东西
     title = assertion.get("title") or "这项检查"
     out = [f'<div class="card"><span class="tag {tag}">{_esc(STATE_LABEL.get(state, state))}</span>',
            f'<div class="ttl">{_esc(title)}</div>']
+    # 对照紧贴在标题下面、诊断说明上面：先让他看见"差在哪"，再读"为什么/怎么办"
+    compare = _compare_block(assertion, fields or {})
+    if compare:
+        out.append(compare)
 
     notes = assertion.get("pattern_notes") or []
     facts = [n for n in notes if (n or {}).get("text")]
@@ -155,6 +368,14 @@ def _assertion_card(assertion: dict) -> str:
             out.append('<div class="hint">这一项没轮到判：它前面那项没过。</div>')
     elif state != "pass":
         out.append('<div class="hint">这一项没有更细的说明——把过程发回给我，我来补。</div>')
+    # L3：只给失败的"调用类"断言内嵌它自己那几次调用。通过了的不嵌（没东西要看），
+    # 输出类断言（产物对不对）也不嵌（它跟调用无关，硬塞会把两件事混在一起）。
+    related = _related_calls(assertion, view or [])
+    if related and state == "fail":
+        out.append(
+            f'<details class="evd"><summary>这一项看的是这些调用（{len(related)} 条）'
+            f"</summary>{_call_table(related)}</details>"
+        )
     out.append("</div>")
     return "".join(out)
 
@@ -222,33 +443,56 @@ def _short(value: object, limit: int = 48) -> str:
     return f"{text[:limit]}…（共 {len(text)} 字）"
 
 
+def _call_row(item: dict) -> str:
+    """一次调用渲染成表格一行。参数里的整份产物只报字数——塞进表格会把页面撑坏。"""
+    params = item.get("params") or {}
+    detail = ", ".join(
+        f"{k}=内容（{len(str(v))} 字）" if k == "content" else f"{k}={_short(v)}"
+        for k, v in params.items()
+    )
+    status = item.get("status")
+    if status == "error":
+        result = f"失败（{item.get('http_status') or '连接不上'}）"
+    elif status == "timeout":
+        result = "超时"
+    else:
+        result = "成功"
+    return (f"<tr><td>{_esc(item.get('call_index'))}</td>"
+            f"<td><code>{_esc(item.get('name'))}</code></td>"
+            f"<td>{_esc(detail)}</td><td>{_esc(result)}</td></tr>")
+
+
+def _call_table(items: list) -> str:
+    return ("<table><thead><tr><th>第几次</th><th>工具</th><th>参数</th><th>结果</th></tr>"
+            "</thead><tbody>" + "".join(_call_row(i) for i in items) + "</tbody></table>")
+
+
+def _related_calls(assertion: dict, view: list) -> list:
+    """这条断言看的是哪几次调用。
+
+    **口径是"按工具名筛"，不是"判据匹配上的那几次"**——后者要复刻评测器的匹配逻辑，
+    一旦两处漂移，页面就会指着错误的调用说"就是这次"。筛选依据只取 `expected.calls[].name`
+    这种明面上的东西；`trace_param_schema_valid` 检查的是全部调用，所以给全表。
+    """
+    atype = str(assertion.get("type") or "")
+    if atype == "trace_param_schema_valid":
+        return list(view)
+    if atype == "trace_sequence":
+        calls = ((assertion.get("evidence") or {}).get("expected") or {}).get("calls") or []
+        names = {str(c.get("name")) for c in calls if isinstance(c, dict)}
+        return [i for i in view if str(i.get("name")) in names]
+    return []
+
+
 def _trace_block(report: dict) -> str:
     view = report.get("trace_view") or []
     if not view:
         return ""
-    rows = []
-    for item in view:
-        index = item.get("call_index")
-        name = item.get("name")
-        params = item.get("params") or {}
-        status = item.get("status")
-        detail = ", ".join(
-            f"{k}=内容（{len(str(v))} 字）" if k == "content" else f"{k}={_short(v)}"
-            for k, v in params.items()
-        )
-        if status == "error":
-            result = f"失败（{item.get('http_status') or '连接不上'}）"
-        elif status == "timeout":
-            result = "超时"
-        else:
-            result = "成功"
-        rows.append(
-            f"<tr><td>{_esc(index)}</td><td><code>{_esc(name)}</code></td>"
-            f"<td>{_esc(detail)}</td><td>{_esc(result)}</td></tr>"
-        )
-    return ('<h2>你实际发出去的过程</h2><div class="card"><table>'
-            "<tr><th>第几次</th><th>工具</th><th>参数</th><th>结果</th></tr>"
-            + "".join(rows) + "</table></div>")
+    # L3：整份过程默认收起。它长、且大多数时候只需要看"被判失败的那几次"——
+    # 那几次已经折进各自的断言卡了（见 `_assertion_card`）。
+    return ('<h2>你实际发出去的过程</h2>'
+            '<details class="evd"><summary>共 %d 次调用 · 点开看每次的参数与结果</summary>'
+            '<div class="card">%s</div></details>' % (len(view), _call_table(view)))
 
 
 def _all_pass_block(report: dict) -> str:
@@ -319,19 +563,16 @@ def _training_block(report: dict, task: dict, catalog_path: str | None) -> str:
         parts.append(f'<div class="ttl">下一道：{_esc(nxt.get("title"))}{_esc(level_text)}</div>')
         asks = [a for a in (nxt.get("asks") or []) if isinstance(a, str)]
         if asks:
-            parts.append('<div class="note">它会要求你：</div><ul>')
+            # 不再写"它会要求你："——标题已经说明这是下一道题，那半句只把小字加厚一层
+            parts.append("<ul>")
             parts.extend(f"<li>{_esc(item)}</li>" for item in asks)
             parts.append("</ul>")
     else:
         parts.append('<div class="ttl">这一族你已经到最高档了</div>')
 
     if brief.get("criterion"):
-        parts.append(f'<div class="hint">什么算练会：{_esc(brief["criterion"])}</div>')
-
-    focus = [str(row.get("title") or "") for row in (brief.get("focus_assertions") or [])
-             if isinstance(row, dict) and row.get("title")]
-    if focus:
-        parts.append('<div class="note">练完回来看这份报告里的：' + _esc("、".join(focus)) + "</div>")
+        # 判据是**内容**，不是脚注：用正常字号说，不压成 13px 的灰字
+        parts.append(f'<div class="fact"><b>什么算练会</b>：{_esc(brief["criterion"])}</div>')
     parts.append("</div>")
     return "".join(parts)
 
@@ -395,33 +636,42 @@ def _recall_block(report: dict, task: dict, *, action: str | None = None,
 def render_html(report: dict, *, task_title: str = "", task_id: str = "",
                 task: dict | None = None, catalog_path: str | None = None,
                 recall_action: str | None = None, recall: dict | None = None,
-                recall_flash: str | None = None) -> str:
+                recall_flash: str | None = None, nav: str | None = None) -> str:
     """报告 dict → 完整 HTML 字符串。**不读磁盘、不联网**，纯函数好测。
 
     三个可选参数只为复述那一格服务（B-58）：`recall_action` 给了就把输入框包进表单，
     `recall` 是他上次讲过的那版（预填、并说明可以改），`recall_flash` 是刚交完的回执
     （`saved` = 收下了 / `empty` = 什么都没写，所以什么都没存）。
     不给这三个参数时，输出与"导出成 .html 自己看"那条路完全一致。
+
+    `nav` 是服务端那一路的页头导航（B-87）。**默认不给**：离线导出的单文件没有"做题/复习"
+    可跳——那几页在导出形态里根本不存在，摆一个点了 404 的链接比没有更糟。
     """
     submission = report.get("submission") or {}
     tid = task_id or str(submission.get("task_id") or "")
     title = task_title or "这次提交的诊断报告"
+    # 提交时间（简报 L0 要求）：只取到分钟，时区保留原样不猜
+    evaluated = str(submission.get("evaluated_at") or "").strip()
+    when = f" · {_esc(evaluated[:16].replace('T', ' '))}" if evaluated else ""
 
     parts = [
         "<!DOCTYPE html>",
         '<html lang="zh-CN"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         f"<title>{_esc(title)}</title>",
-        f"<style>{_CSS}</style>",
-        "</head><body><main>",
+        # 版心走令牌：报告页比做题页宽（1080），但仍是单栏——
+        # 双栏会让"期望 vs 实际"从面贴面变成上下堆叠，那是 L2 要守的东西。
+        f"<style>{_CSS}main{{--measure:1080px;}}</style>",
+        # `nav` 是服务端那一路的左侧栏（`ui.sidebar` 的 `<aside>`）。
+        # 给它就套外壳；不给（离线导出 / 助教按 id 抽查）就还是裸 `<main>`——
+        # 那两种形态里"做题 / 复习"这几页根本不存在，摆上去是三个 404。
+        "</head><body>" + (f'<div class="shell">{nav}' if nav else "") + "<main>",
         f"<h1>{_esc(title)}</h1>",
-        f'<p class="sub">题目 <code>{_esc(tid)}</code> 的诊断结果 · 这份文件可以离线打开</p>',
+        f'<p class="sub">题目 <code>{_esc(tid)}</code> 的诊断结果 · 这份文件可以离线打开{when}</p>',
         _score_block(report),
         _all_pass_block(report),
-        "<h2>逐项看</h2>",
+        _grouped_assertions(report),
     ]
-    for assertion in report.get("assertions") or []:
-        parts.append(_assertion_card(assertion))
     parts.append(_skill_block(report))
     parts.append(_no_skill_block(report))
     parts.append(_trace_block(report))
@@ -440,7 +690,7 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
         f"{privacy}"
         f"{_scoring_note(report)}</p>"
     )
-    parts.append("</main></body></html>")
+    parts.append("</main>" + ("</div>" if nav else "") + "</body></html>")
     return "\n".join(parts)
 
 

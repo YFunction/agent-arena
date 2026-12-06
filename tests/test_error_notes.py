@@ -6,7 +6,7 @@
    突然无话可说，而页面只剩一个四字标签。
 2. 渲染数据来自**真实执行器**（`assertion_evaluator` + 真实任务 YAML），不是手写的
    evidence 字面量。手写夹具曾让「假重试」看起来没问题，同样也会让模板看起来没问题。
-3. 填不满槽必须抛错（`NoteError`），由报告层降级并标 `degraded`；测试要求 19 条零降级。
+3. 填不满槽必须抛错（`NoteError`），由报告层降级并标 `degraded`；测试要求零降级。
 4. 句子里不许出现内部词：断言 id、字段名、分类来源、未替换的占位符大括号。
 """
 
@@ -32,15 +32,18 @@ ASK = ROOT / "tasks" / "ask-001-report-handover.yaml"
 
 
 # ---------------------------------------------------------------------------
-# 用真实执行器造出 19 条模式各一份证据
+# 用真实执行器造出每条模式各一份证据
 # ---------------------------------------------------------------------------
 
 
 def _call(i: int, name: str, params: Mapping[str, Any],
-          status: str = "success", http: int | None = None) -> dict:
+          status: str = "success", http: int | None = None,
+          error: str | None = None) -> dict:
     call = {"call_index": i, "name": name, "params": dict(params), "status": status}
     if http is not None:
         call["http_status"] = http
+    if error is not None:
+        call["error"] = error
     return call
 
 
@@ -53,7 +56,7 @@ def cases() -> dict[str, dict]:
     """pattern_id -> 触发该模式的那条断言结果（真实执行器产出）。
 
     同一模式可能被多条用例命中，这里只留第一条；`test_every_pattern_is_reachable`
-    反过来保证 19 条全都被造到。
+    反过来保证每条都被造到。
     """
     vocab = dr.load_vocabulary()
     task = dr.load_task(DBG)
@@ -63,6 +66,7 @@ def cases() -> dict[str, dict]:
     r4 = ae.load_r4_spec(DBG)
     r5 = ae.load_r5_spec(DBG)
     fr2 = next(s for s in dr.load_task(FIX)["rubric_credit"] if s["id"] == "R2_diagnosis_correct")
+    fr3 = next(s for s in dr.load_task(FIX)["rubric_credit"] if s["id"] == "R3_retry_evidence")
     ar6 = next(s for s in dr.load_task(ASK)["rubric_credit"] if s["id"] == "R6_ask_before_act")
     dep = {"R1_file_exists": {"state": "pass"}}
 
@@ -89,6 +93,12 @@ def cases() -> dict[str, dict]:
             _call(1, "fetch_orders", {"offset": 0, "limit": 10}),
             _call(2, "fetch_orders", {"offset": 10, "limit": 10}, "error", 500)), vocab),
         ae.evaluate(r3, _trace(), vocab),
+        # B-67：读错了文件（404 目标不存在），故障文件从头到尾没被触达
+        ae.evaluate(fr3, _trace(
+            _call(1, "read_file", {"path": "/var/log/other.log"}, "error", 404, "file_not_found")),
+            vocab),
+        # B-78：只拉了第 1 页（全 200），故障落在第 2 页 ⇒ 「没翻到」，不是「遇到失败就放弃」
+        ae.evaluate(r3, _trace(_call(1, "fetch_orders", {"offset": 0, "limit": 10})), vocab),
         ae.evaluate(r3, _trace(
             _call(1, "fetch_orders", {"offset": 0, "limit": 10}),
             _call(2, "fetch_orders", {"offset": 10, "limit": 10}, "error", 500),
@@ -127,15 +137,17 @@ def cases() -> dict[str, dict]:
 
 
 def test_every_pattern_has_a_template():
-    """19 条一条都不能少。少一条 = 那个错误类型的学生只会看到四个字。"""
+    """一条都不能少。少一条 = 那个错误类型的学生只会看到四个字。"""
     templates = en.load_templates()
     vocab = yaml.safe_load(en.VOCAB_PATH.read_text(encoding="utf-8"))["patterns"]
     assert set(templates) == {p["pattern_id"] for p in vocab}
-    assert len(templates) == 19
+    # 不写死条数：词表加一条，这里自动跟上（写死 19 的那版每次加码都要改两处，
+    # 改漏一处就变成"模板少一条但测试还是绿"）。
+    assert len(templates) == len(vocab)
 
 
 def test_every_pattern_is_reachable_by_the_evaluator(cases):
-    """模板引用的 19 条模式，真实执行器都能判出来——判据改了而模板没跟，这里会红。"""
+    """模板引用的每条模式，真实执行器都能判出来——判据改了而模板没跟，这里会红。"""
     assert set(cases) == set(en._FACTS)
 
 
@@ -175,7 +187,7 @@ def test_missing_template_is_rejected(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 渲染：19 条逐条
+# 渲染：逐条
 # ---------------------------------------------------------------------------
 
 _INTERNAL = ("R1_", "R2_", "R3_", "R4_", "R5_", "R6_", "valid_count", "total_amount",

@@ -283,7 +283,7 @@ rubric_credit:
     depends_on: []
     skill_id: failure_retry
     detects: 失败重试策略          # 仅供诊断报告展示，归因以上面的 skill_id 为准
-    error_patterns: [no_retry, retry_wrong_params, retry_exhausted]
+    error_patterns: [no_retry, retry_wrong_params, retry_exhausted, pagination_incomplete]
     error_pattern_detection:
       # 第 6 轮实测结论：判定（PASS/FAIL）一个表达式就够，分类必须另取序列——
       # 假重试与无重试的过滤后状态序列完全相同（都是 ["error"]），单靠 R3.expected 分不开。
@@ -296,7 +296,9 @@ rubric_credit:
         # 学习者用 limit=3 时序列是 0/3/6/9/9/12，一条都匹配不上，全部落到 default
         # ⇒ 诊断从「没重试」错成「重试参数错」，分数对、复习建议错。现在只留相对谓词。
         - {match: {no_tool_calls: true}, pattern: no_retry}
-        - {match: {fault_point_not_reached: true}, pattern: no_retry}
+        # B-78：调了工具但一次都没翻到故障页（后面的页从未请求）。他从头到尾没看见过 500，
+        # 所以这不是「遇到失败就放弃」（no_retry），也不是「找错地方」（wrong_target）。
+        - {match: {fault_point_not_reached: true}, pattern: pagination_incomplete}
         # 打到故障页一次、之后换了页继续（重试了，但没重试故障页）⇒ 参数错
         - {match: {fault_then_moved_on: true}, pattern: retry_wrong_params}
         # 打到故障页一次、之后没再调工具（遇到失败就放弃）⇒ 没重试
