@@ -385,6 +385,197 @@ class SessionRegistry:
         return report, True
 
 
+# ── 办一个班：名单 → 每人每题一条链接（B-99） ───────────────────────────
+#
+# 此前办一场活动是这样的：每个学生每道题一条 `host.py mint --user 学号`，
+# 30 人 × 3 题 = 90 条命令，每条都要把 `--user` 拼对。拼错一个人，
+# 那个人的掌握度就会被记到别人名下，而且**事后看不出来**（两串链接都对、都能做）。
+#
+# 所以这一段只做一件事：把"人 × 题"展开成交叉表，逐格决定 复用 / 新发。
+
+_ID_HEADERS = {"学号", "编号", "学號", "id", "student_id", "sid"}
+_NAME_HEADERS = {"姓名", "名字", "name", "student_name"}
+
+
+def read_roster(path: str | Path) -> list[dict]:
+    """读名单 CSV：**第一列学号，第二列姓名（可缺）**。有表头就按列名定位。
+
+    四条拒绝规则，都是"猜错了还看不出来"的那一类：
+
+    - 空文件 / 只有表头 ⇒ 报错。发 0 条链接打印出来和成功一模一样；
+    - 学号重复 ⇒ 报错。两个人共用一个编号，掌握度会合并成一个人（复习队列也合并）；
+    - 学号为空 ⇒ 报错并给行号。用行号是因为 csv 没有"第几个学生"这个概念；
+    - 学号里有空格 ⇒ 报错。`user_id` 里空格是分隔符（`_check_user_id` 同样拒绝），
+      用"张三 001"这种编号会让后面每一处都得猜。
+    """
+    import csv
+
+    text_rows: list[list[str]] = []
+    with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+        for row in csv.reader(handle):
+            cells = [cell.strip() for cell in row]
+            if any(cells):                       # 全空行跳过：导出工具常留这种尾巴
+                text_rows.append(cells)
+    if not text_rows:
+        raise HostError("bad_roster", f"名单是空的：{path}", status=400)
+
+    head = text_rows[0]
+    lowered = {cell.lower() for cell in head}
+    has_header = bool(lowered & _ID_HEADERS) or bool(lowered & _NAME_HEADERS)
+    id_col, name_col = 0, (1 if len(head) > 1 else None)
+    if has_header:
+        for index, cell in enumerate(head):
+            low = cell.lower()
+            if low in _ID_HEADERS:
+                id_col = index
+            elif low in _NAME_HEADERS:
+                name_col = index
+        text_rows = text_rows[1:]
+    if not text_rows:
+        raise HostError("bad_roster",
+                        f"名单只有表头、没有学生：{path}", status=400)
+
+    students: list[dict] = []
+    seen: dict[str, int] = {}
+    for line_no, cells in enumerate(text_rows, start=1):
+        student_id = cells[id_col] if id_col < len(cells) else ""
+        name = (cells[name_col] if name_col is not None and name_col < len(cells) else "")
+        if not student_id:
+            raise HostError("bad_roster", f"第 {line_no} 个学生没有学号", status=400)
+        if any(ch.isspace() for ch in student_id):
+            raise HostError("bad_roster",
+                            f"第 {line_no} 个学号里有空格：「{student_id}」", status=400)
+        if student_id in seen:
+            raise HostError(
+                "bad_roster",
+                f"学号重复：「{student_id}」（第 {seen[student_id]} 个与第 {line_no} 个）"
+                "——同一个编号会被当成同一个人，掌握度会合并",
+                status=400,
+            )
+        seen[student_id] = line_no
+        students.append({"student_id": student_id, "name": name})
+    return students
+
+
+def enroll(sessions, conn, students: list[dict], task_ids: list[str], *,
+           base_url: str, redo: bool = False) -> list[dict]:
+    """给「每个学生 × 每道题」准备一条链接，返回带 URL 的清单。
+
+    三种格子的处置（**默认不重发**，因为重发会让同一个人同一道题出现两条链接）：
+
+    | 库里已有的最近一条 | 这次怎么办 |
+    |---|---|
+    | 还没有 | 新开一条 |
+    | 有、还没交卷 | **复用**（补发名单、加了新题都走这条，不会叠出第二条） |
+    | 有、已交卷 | 默认**不新开**，清单里标"已交卷"；要他重做时传 `redo=True` |
+
+    默认不重发是刻意的：老师会在学期中重跑几次（加人、加题），若每次都重发，
+    一个学生手上会有三份"同一道题"的链接，复习项与掌握度都按人算，
+    老师也说不清"他到底做的是哪一条"。
+
+    `display_name` 只在**建库时**写一次（`store.ensure_user` 的既有语义）：
+    老师改名单里的名字不会覆盖用户自己在用的名字。
+    """
+    out: list[dict] = []
+    for student in students:
+        student_id = student["student_id"]
+        store.ensure_user(conn, student_id, student.get("name") or "")
+        for task_id in task_ids:
+            task = sessions.task(task_id)          # 题不存在就在开第一条之前报 404
+            row = conn.execute(
+                "SELECT token, submission_id FROM sessions "
+                "WHERE user_id = ? AND task_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (student_id, task_id),
+            ).fetchone()
+            if row is not None and (row["submission_id"] is None or not redo):
+                token = str(row["token"])
+                status = "复用" if row["submission_id"] is None else "已交卷"
+            else:
+                token = sessions.create(task_id, user_id=student_id)["token"]
+                status = "新发"
+            out.append({
+                "student_id": student_id,
+                "name": student.get("name") or "",
+                "task_id": task_id,
+                "task_title": str(task.get("title") or task_id),
+                "status": status,
+                "token": token,
+                "url": f"{base_url.rstrip('/')}/s/{token}",
+            })
+    return out
+
+
+def board(conn) -> list[dict]:
+    """按人汇总（老师真正要看的那张表）：做了几题、过几题、还欠什么。
+
+    与 `roster()` 的分工：`roster` 按**会话**列（一条链接一行，排查用），
+    `board` 按**人**列（一个学生一行，交代用）。同一道题重做三次在 `roster` 里是三行，
+    在 `board` 里只该算一题——否则"做了 5 题"里可能有 3 次是同一道。
+
+    三条口径：
+    1. **通过 = 这道题最近一份 ≥ 1.0**，与报告页、刷题区同一个判定（`effective_ratio`）；
+    2. **待复习**只数 `pending`，不把已划掉的算进去；
+    3. **满分没讲**按份数算：讲不出来这件事与"哪道题"无关，是"这一份怎么来的讲不清"。
+    """
+    users = conn.execute(
+        "SELECT user_id, display_name FROM users ORDER BY user_id"
+    ).fetchall()
+    latest: dict[tuple[str, str], dict] = {}
+    for row in conn.execute(
+        "SELECT s.user_id, s.task_id, s.submission_id, s.created_at "
+        "FROM sessions s WHERE s.submission_id IS NOT NULL "
+        "ORDER BY s.created_at DESC, rowid DESC"
+    ).fetchall():
+        key = (str(row["user_id"]), str(row["task_id"]))
+        if key in latest:
+            continue
+        try:
+            ratio = float(store.effective_ratio(conn, row["submission_id"]))
+        except store.StoreError:
+            ratio = None
+        latest[key] = {"ratio": ratio, "submission_id": str(row["submission_id"])}
+
+    told = {str(row["submission_id"]) for row in conn.execute(
+        "SELECT submission_id FROM recalls").fetchall()}
+    pending: dict[str, int] = {
+        str(row["user_id"]): int(row["n"]) for row in conn.execute(
+            "SELECT user_id, COUNT(*) AS n FROM review_items "
+            "WHERE status = 'pending' GROUP BY user_id").fetchall()}
+    links: dict[str, int] = {
+        str(row["user_id"]): int(row["n"]) for row in conn.execute(
+            "SELECT user_id, COUNT(*) AS n FROM sessions GROUP BY user_id").fetchall()}
+    last: dict[str, str] = {
+        str(row["user_id"]): str(row["last_at"] or "") for row in conn.execute(
+            "SELECT user_id, MAX(created_at) AS last_at FROM sessions GROUP BY user_id"
+        ).fetchall()}
+
+    out: list[dict] = []
+    for user in users:
+        user_id = str(user["user_id"])
+        mine = {task: item for (uid, task), item in latest.items() if uid == user_id}
+        ratios = [item["ratio"] for item in mine.values() if item["ratio"] is not None]
+        silent = [item for item in mine.values()
+                  if item["submission_id"] not in told
+                  and (item["ratio"] or 0) >= 1.0]
+        out.append({
+            "student_id": user_id,
+            "name": str(user["display_name"] or ""),
+            "links": links.get(user_id, 0),
+            "done": len(mine),
+            "passed": sum(1 for value in ratios if value >= 1.0),
+            "avg": (sum(ratios) / len(ratios)) if ratios else None,
+            "pending_reviews": pending.get(user_id, 0),
+            "silent_perfect": len(silent),
+            "last_at": last.get(user_id, ""),
+        })
+    # 排序：还没做题的排最前（要催的是他们），然后按平均分低的在前。
+    # 同一个人的名次没有意义——这是催办清单，不是排行榜（不排名是产品口径）。
+    out.sort(key=lambda row: (row["done"] > 0, row["avg"] if row["avg"] is not None else 2.0,
+                              row["student_id"]))
+    return out
+
+
 def roster(conn) -> list[dict]:
     """一次活动结束后要的那张表：编号、题、调了几次、分数、交没交、讲没讲。
 
@@ -610,6 +801,23 @@ def main(argv: list[str] | None = None) -> int:
     mint_p.add_argument("--user", help="把这批链接绑到同一个人：跨题累积掌握度与复习项用。"
                                        "不给就一条链接一个人（各自独立，做完一题复习队列是空的）")
 
+    enroll_p = sub.add_parser("enroll", help="一份名单 × 一组题：给每个学生发链接（可重跑）")
+    common(enroll_p)
+    enroll_p.add_argument("--roster", required=True, help="学生名单 CSV：第一列学号，第二列姓名（可缺）")
+    # 选项名不能叫 `--tasks`：`common()` 已经用它表示**任务目录**，argparse 会直接冲突。
+    # 这里的"题"是具体题号，用 `--task-ids` 把两者分开。
+    enroll_p.add_argument("--task-ids", required=True,
+                          help="逗号分隔的题号，如 dbg-001-order-report,ret-001-refund-503")
+    enroll_p.add_argument("--base-url", required=True,
+                          help="学生能访问到的地址前缀（不要写 127.0.0.1，除非只在本机试）")
+    enroll_p.add_argument("--out", help="链接表 CSV（**含完整链接，等于一把总钥匙，发完就删**）")
+    enroll_p.add_argument("--redo", action="store_true", help="已交卷的也重发一条（默认不重发）")
+    enroll_p.add_argument("--max-calls", type=int, default=DEFAULT_MAX_CALLS)
+
+    board_p = sub.add_parser("board", help="按人汇总：谁做了几题、过几题、还欠什么")
+    common(board_p)
+    board_p.add_argument("--out", help="学情 CSV（不含链接）")
+
     roster_p = sub.add_parser("roster", help="导出名单与分数")
     common(roster_p)
     roster_p.add_argument("--out", help="写成 CSV（不带完整 token）")
@@ -649,6 +857,77 @@ def main(argv: list[str] | None = None) -> int:
                     for index, (token, url, uid) in enumerate(rows, 1):
                         writer.writerow([index, token[:12], url, uid])
                 print(f"已写出 {args.out}（含完整链接，发完就删，不要进仓库）")
+            return 0
+
+        if args.cmd == "enroll":
+            task_ids = [tid.strip() for tid in args.task_ids.split(",") if tid.strip()]
+            if not task_ids:
+                print("--task-ids 是空的：写逗号分隔的题号")
+                return 2
+            students = read_roster(args.roster)
+            sessions = SessionRegistry(args.tasks,
+                                       conn_factory=lambda: store.connect(args.db),
+                                       max_calls=args.max_calls)
+            rows = enroll(sessions, conn, students, task_ids,
+                          base_url=args.base_url, redo=args.redo)
+            width = max(4, max(len(r["student_id"]) for r in rows))
+            counts = {key: sum(1 for r in rows if r["status"] == key)
+                      for key in ("新发", "复用", "已交卷")}
+            print(f"{'学号':<{width}}  {'姓名':<8}{'状态':<8}题")
+            for row in rows:
+                print(f"{row['student_id']:<{width}}  {_pad(row['name'] or '—', 8)}"
+                      f"{_pad(row['status'], 8)}{row['task_title']}")
+            print(f"\n{len(students)} 人 × {len(task_ids)} 题 = {len(rows)} 条："
+                  f"新发 {counts['新发']}、复用 {counts['复用']}、已交卷未重发 {counts['已交卷']}。")
+            if counts["已交卷"]:
+                print("已交卷的那几条没有重发：同一个人同一道题只该有一条链接。"
+                      "要让他重做，加 --redo 再跑一次。")
+            if args.out:
+                with open(args.out, "w", encoding="utf-8-sig", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow(["学号", "姓名", "题目", "状态", "链接", "编号"])
+                    for row in rows:
+                        writer.writerow([row["student_id"], row["name"], row["task_title"],
+                                         row["status"], row["url"], row["token"][:12]])
+                print(f"已写出 {args.out}（{len(rows)} 条）。"
+                      "**这份等于一把总钥匙：发给学生本人，发完就删，别进仓库、别发群里。**")
+            else:
+                print("没给 --out，链接只印在下面，关掉窗口就没了：")
+                for row in rows:
+                    print(f"  {row['student_id']}  {row['url']}")
+            return 0
+
+        if args.cmd == "board":
+            rows = board(conn)
+            if not rows:
+                print("这个库里还没有人。先 `host.py enroll` 或 `mint`。")
+                return 0
+            width = max(4, max(len(r["student_id"]) for r in rows))
+            print(f"{'学号':<{width}}  {'姓名':<8}{'链接':>4}{'做过':>5}{'通过':>5}"
+                  f"{'平均':>6}{'待复习':>7}{'满分没讲':>9}  最近活动")
+            for row in rows:
+                avg = "—" if row["avg"] is None else f"{row['avg']:.2f}"
+                print(f"{row['student_id']:<{width}}  {_pad(row['name'] or '—', 8)}"
+                      f"{row['links']:>4}{row['done']:>5}{row['passed']:>5}{avg:>6}"
+                      f"{row['pending_reviews']:>7}{row['silent_perfect']:>9}"
+                      f"  {(row['last_at'] or '—')[:16].replace('T', ' ')}")
+            idle = sum(1 for r in rows if r["done"] == 0)
+            print(f"\n共 {len(rows)} 人；{len(rows) - idle} 人做过题，{idle} 人还没开始。")
+            if any(r["silent_perfect"] for r in rows):
+                total = sum(r["silent_perfect"] for r in rows)
+                print(f"其中有 {total} 份满分却没讲——这几份最该去问一句「你是怎么做的」。")
+            if args.out:
+                with open(args.out, "w", encoding="utf-8-sig", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow(["学号", "姓名", "链接数", "做过题数", "通过题数",
+                                     "平均分", "待复习", "满分没讲", "最近活动"])
+                    for row in rows:
+                        writer.writerow([row["student_id"], row["name"], row["links"],
+                                         row["done"], row["passed"],
+                                         "" if row["avg"] is None else f"{row['avg']:.2f}",
+                                         row["pending_reviews"], row["silent_perfect"],
+                                         row["last_at"]])
+                print(f"已写出 {args.out}（不含链接，可以随成绩表一起存）")
             return 0
 
         if args.cmd == "summary":
