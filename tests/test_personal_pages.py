@@ -369,3 +369,59 @@ def test_the_exported_report_has_no_nav(env):
     status,抽查 = env.call("GET", f"/submissions/{sid}/report.html", admin=True)
     assert status == 200, 抽查[:200]
     assert '<nav class="nav">' not in 抽查, "按 id 抽查那一页也塞了导航（那三个链接没有上下文）"
+
+
+# ── 6. 须知页的承诺 ↔ 实现（B-97，外评建议 2） ──────────────────────────────
+
+def test_every_promise_on_the_guide_page_has_a_backing_behaviour(env):
+    """须知页是全站唯一的"承诺面"：它说的话，实现要真做得到。
+
+    两个方向都锁，只锁一边会漏：
+    - **文案在**：这几句原样出现。有人改实现不改文案、或改文案不改实现，都能被看见；
+    - **行为对**：最容易漂的两条各跑一次真行为（只判一次 / 做完了不推卡）。
+
+    为什么只挑这两条行为：「满分却没讲」与「没有排名」已经各有专测
+    （`test_review_page_flags_a_perfect_paper_that_was_never_explained`、
+    `test_pages_show_chinese_skill_names_and_no_ranking`），再抄一遍是两份判据盯一件事。
+
+    为什么非有它不可：文案说错不会报错，只有人读到才发现——已经实锤过一次
+    （1cec2a0 写了"点做完了就排到下一次"，而 `mark_review_done` 根本不推卡）。
+    """
+    # 用"只拉首页 + 数错"这份卷：满分卷会走"练会"那条，不再排下一次复习，
+    # 于是下面"做完了不推卡"那条测不到东西（第一版就栽在这，pending 是空的）。
+    token = _submit(env, "u-1", pages=1, content={"valid_count": 9})
+    status, guide = env.call("GET", f"/s/{token}/guide")
+    assert status == 200
+    for phrase in ("同一份答卷只判一次", "满分却没讲", '不算"复习成功"', "没有排名"):
+        assert phrase in guide, f"须知页少了这句承诺：{phrase}"
+    # 「四块」这种计数会漂：报告页的块数本身就会变（有没有「这几项不算能力问题」）。
+    # 文案里出现数字就是又一颗定时炸弹，不许写回来。
+    assert "四块" not in guide, "又写回'四块'了——块数是会变的"
+
+    # ① 只判一次：再点一次交卷，submission_id 不许换
+    first = env.sessions.get(token)["submission_id"]
+    assert first, "这份卷应该已经交过"
+    env.call("GET", f"/s/{token}/submit")
+    assert env.sessions.get(token)["submission_id"] == first, "重复交卷换成了另一份报告"
+
+    # ③ 点「做完了」只是划掉：不推卡、不改 P（须知里明说"不算复习成功"）
+    conn = env.conn()
+    try:
+        pending = store.list_review_items(conn, "u-1", status="pending")
+        assert pending, "交卷后应该有复习项，否则这条测的是空气"
+        before = {row["skill"]: row["p"] for row in hosting.mastery_of(conn, "u-1")}
+        rid = str(pending[0]["review_id"])
+    finally:
+        conn.close()
+
+    status, _ = env.call("GET", f"/s/{token}/review/{rid}/done")
+    assert status in (200, 303)
+
+    conn = env.conn()
+    try:
+        left = store.list_review_items(conn, "u-1", status="pending")
+        after = {row["skill"]: row["p"] for row in hosting.mastery_of(conn, "u-1")}
+    finally:
+        conn.close()
+    assert len(left) == len(pending) - 1, "「做完了」没把那一项划掉"
+    assert before == after, "「做完了」改了掌握度——须知里说它不算复习成功"
