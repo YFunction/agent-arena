@@ -171,7 +171,7 @@ def test_the_theme_switch_exists_and_stays_offline(served):
     marker = ':root[data-theme="pink"] {'
     assert marker in tokens, "粉白皮肤没定义"
     pink = tokens.split(marker, 1)[1]
-    for var in ("--bg", "--brand", "--ink", "--card", "--line"):
+    for var in ("--bg", "--brand", "--ink", "--card", "--line-soft"):
         assert var in pink, f"粉白皮肤缺 {var}"
     # 四态色**故意不跟着换**：它们表达"判过了 / 没判 / 为什么没判"，
     # 换个皮肤把"失败"染成粉色，失败就读不出来了。灰度打印也要仍分得开。
@@ -188,6 +188,10 @@ def test_the_theme_button_is_announced_and_hidden_without_script(served):
     tag = m.group(0)
     assert 'type="button"' in tag, "按钮没有 type，表单里会变成提交按钮"
     assert 'aria-pressed="false"' in tag, "读屏软件听不出当前是哪套配色"
+    # aria-pressed 只给出 true/false，读屏念"已按下"并不知道那等于"现在是粉白"；
+    # 可读名要自己带状态（外评 T6）。title 不保证被播报，不能当唯一通道。
+    assert 'aria-label="换配色，当前蓝白"' in tag, "可读名没带当前配色"
+    assert 'aria-label", "换配色，当前"' in ui.SIDEBAR_SCRIPT, "切换后没跟着改可读名"
     css = page.split("<style>", 1)[1].split("</style>", 1)[0]
     assert "html.js .theme-toggle { display: inline-block; }" in css, \
         "没脚本的浏览器里会给一个点了没反应的按钮"

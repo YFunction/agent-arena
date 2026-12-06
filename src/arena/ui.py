@@ -53,8 +53,7 @@ TOKENS = """
   --ink-soft: #5a6b86;       /* 更淡的一层（提示句） */
   --ink-strong: #10203a;     /* 标题：比正文再深一档，层级靠字号与字重 */
   --muted: #7d8aa3;          /* 次要说明 */
-  --line: #e2eaf7;           /* 卡片边框 */
-  --line-soft: #eef4fc;      /* 表格 / 组内分隔线 */
+  --line-soft: #eef4fc;      /* 表格 / 组内分隔线（卡片已经无边框，`--line` 这个死令牌已删） */
   --line-input: #cfdcf0;
   --bg: #f2f6fd;             /* 页面底色：白里透蓝，不是蓝底 */
   --card: #fff;
@@ -98,7 +97,6 @@ TOKENS = """
   --ink-soft: #7c5a66;
   --ink-strong: #2e1620;
   --muted: #9d8490;
-  --line: #f6e2ea;
   --line-soft: #fceff4;
   --line-input: #eccfd9;
   --bg: #fdf3f6;
@@ -337,8 +335,14 @@ SIDEBAR_SCRIPT = """
   var TKEY = "arena.theme";
   var themeBtn = document.getElementById("theme-toggle");
   function applyTheme(name) {
+    var pink = name === "pink";
     document.documentElement.setAttribute("data-theme", name);
-    if (themeBtn) themeBtn.setAttribute("aria-pressed", name === "pink" ? "true" : "false");
+    if (themeBtn) {
+      themeBtn.setAttribute("aria-pressed", pink ? "true" : "false");
+      /* 读屏只念 aria-label，念不出 aria-pressed 的含义：把"当前是哪套"写进名字里。
+         title 不保证被播报，所以它不能当唯一通道。 */
+      themeBtn.setAttribute("aria-label", "换配色，当前" + (pink ? "粉白" : "蓝白"));
+    }
   }
   function readTheme() {
     try { return localStorage.getItem(TKEY) === "pink" ? "pink" : "blue"; } catch (e) { return "blue"; }
@@ -403,7 +407,8 @@ def sidebar(root: str, current: str) -> str:
         ' aria-controls="side" aria-expanded="true"'
         ' title="收起侧栏（Ctrl+B）">收起</button>'
         '<button type="button" class="theme-toggle" id="theme-toggle"'
-        ' aria-pressed="false" title="换配色（蓝白 / 粉白）">换配色</button>'
+        ' aria-pressed="false" aria-label="换配色，当前蓝白"'
+        ' title="换配色（蓝白 / 粉白）">换配色</button>'
         "</aside>"
         '<button type="button" class="side-open" id="side-open"'
         ' aria-controls="side" aria-expanded="false"'
