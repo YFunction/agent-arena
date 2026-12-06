@@ -740,6 +740,19 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _send_download(self, filename: str, text: str, content_type: str) -> None:
+        """附件下载。文件名固定（学生手上一律叫 `arena-run.bat`），不拼时间戳：
+        同一个文件反复下载时，浏览器会变成 `arena-run (3).bat`，而 `plan.json`
+        必须和它放同一个文件夹——**名字一乱，学生就放错地方**。
+        """
+        data = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def _send_html(self, status: int, page: str) -> None:
         data = page.encode("utf-8")
         self.send_response(status)
@@ -922,6 +935,9 @@ class _Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[2] == "tools":
             self._session_tool(sessions, token, parts[3])
             return True
+        if len(parts) == 3 and parts[2] == "manual":
+            self._manual_post(sessions, token)
+            return True
         if len(parts) == 4 and parts[2] == "start":
             self._start_problem(sessions, token, parts[3])
             return True
@@ -941,6 +957,93 @@ class _Handler(BaseHTTPRequestHandler):
             })
             return True
         return False
+
+    def _manual_page(self, token: str, session: dict) -> None:
+        """渲染粘贴版那一页。`?after=N` 表示"只看第 N 次之后的调用"。
+
+        **结果从库里读，不从请求里带**：POST 执行完 303 回到这里，
+        所以刷新页面（会重放 GET）不会重放调用。这是 PRG 的全部意义。
+        """
+        query = parse_qs(urlsplit(self.path).query)
+        try:
+            after = int((query.get("after") or ["0"])[0])
+        except ValueError:
+            after = 0
+        conn = self.ctx["conn_factory"]()
+        try:
+            recent = hosting.recent_calls_of(conn, token, after=after)
+        finally:
+            conn.close()
+        notice = ""
+        if recent:
+            notice = f"刚才执行了 {len(recent)} 次调用（重试也各算一次）。"
+            if recent[-1]["status"] >= 400:
+                notice += ("最后这次是失败返回，后面的步骤没有执行——"
+                           "把它整段贴回给 AI，让它决定下一步。")
+        public = public_task(self._sessions().task(session["task_id"]),
+                             self.ctx["registry"].items())
+        page = hosting.render_manual_page(session, public, root=f"/s/{token}",
+                                          recent=recent, notice=notice)
+        self._send_html(200, page)
+
+    def _manual_post(self, sessions, token: str) -> None:
+        """替 AI 执行贴进来的那一步（或那一段）。**记账仍由服务端做**。
+
+        三条边界：
+
+        1. **交过卷就不许再贴**：同一份提交只判一次，之后再贴的调用会落在"报告之外"，
+           既不计分也会让学生以为"还能改"；
+        2. **结构错不算一次调用**（抄错工具名 / 抄漏必填参数 / JSON 写坏）：
+           那是搬运问题，不是 AI 的决策（判据见 `hosting.parse_manual_payload`）；
+        3. **失败就停**：某一步返回 4xx/5xx 且不在 AI 写的 `retry_on` 里，后面的步骤不执行，
+           把结果交给 AI 决定——批量执行器替 AI 做决定，就把"它会不会重试"这一维考掉了。
+        """
+        try:
+            session = sessions.get(token)
+        except hosting.HostError as exc:
+            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        public = public_task(sessions.task(session["task_id"]),
+                             self.ctx["registry"].items())
+
+        if session.get("submission_id"):
+            page = hosting.render_manual_page(session, public, root=f"/s/{token}")
+            self._send_html(409, page)
+            return
+
+        payload = self._read_form().get("payload", "")
+        try:
+            steps = hosting.parse_manual_payload(payload, hosting.manual_tools(public))
+        except hosting.ManualError as exc:
+            page = hosting.render_manual_page(session, public, root=f"/s/{token}",
+                                              error=str(exc))
+            self._send_html(400, page)
+            return
+
+        before = int(session["used"])
+        for step in steps:
+            status = 0
+            for attempt in range(step["attempts"]):
+                try:
+                    _index, status, _body = sessions.call(token, step["tool"], step["params"])
+                except hosting.HostError as exc:
+                    page = hosting.render_manual_page(
+                        session, public, root=f"/s/{token}",
+                        recent=self._calls_after(token, before),
+                        error=f"停在这一步：{exc.message}")
+                    self._send_html(exc.status, page)
+                    return
+                if status not in step["retry_on"] or attempt + 1 >= step["attempts"]:
+                    break
+            if status >= 400:
+                break                       # 失败就停：剩下的交给 AI 决定
+        self._redirect(f"/s/{token}/manual?after={before}")
+
+    def _calls_after(self, token: str, after: int) -> list[dict]:
+        conn = self.ctx["conn_factory"]()
+        try:
+            return hosting.recent_calls_of(conn, token, after=after)
+        finally:
+            conn.close()
 
     def _start_problem(self, sessions, token: str, task_id: str) -> None:
         """刷题区点「开始做」：给他一条这道题的链接，303 跳过去。
@@ -1082,6 +1185,19 @@ class _Handler(BaseHTTPRequestHandler):
                 str(sid), token=token,
                 recall_flash=(parse_qs(urlsplit(self.path).query).get("recall") or [None])[0],
             )
+            return
+
+        if len(parts) == 4 and parts[2] == "manual" and parts[3] == "runner.bat":
+            # 双击版（B-lite）：一个自带 PowerShell 的 .bat，里面已经写死这条链接。
+            # **它就是凭证**：页面上的说明写清了"别转发这个文件"。
+            body = hosting.render_runner_bat(token, self._base_url())
+            self._send_download("arena-run.bat", body, "application/octet-stream")
+            return
+
+        if len(parts) == 3 and parts[2] == "manual":
+            # 粘贴版（B-100）：学生替 AI 贴调用。GET 只渲染、不执行——
+            # 执行在 POST，且 POST 完成后 303 回这里（刷新不会重复扣一次调用）。
+            self._manual_page(token, session)
             return
 
         if len(parts) == 3 and parts[2] in ("progress", "review", "guide", "problems"):

@@ -1746,6 +1746,374 @@ def render_problems_page(user_id: str, data: dict, *, root: str) -> str:
 """
 
 
+# ── 粘贴版做题（B-100，A 底座） ───────────────────────────────────────────
+#
+# 为什么需要它：托管模式要求学生的 AI **自己发 HTTP**。网页版聊天（豆包 / DeepSeek）
+# 不会调任意网址——"把地址贴给它"只能让它写段代码，代码还得有人跑。内测同学没有
+# Cursor / Claude Code，于是这条路对他们整段堵死。
+#
+# 粘贴版把学生变成"网线"：AI 说下一步调什么，学生原样贴过来，服务端替它调，
+# 结果贴回去。**记账一行不改**（仍是 `session_calls`，仍由服务端编号），
+# 所以"学生删不了行"这条底线不动。
+
+MANUAL_MAX_STEPS = 30        # 一次最多贴几步：正常一道题 4–8 次，30 是手滑的天花板
+MANUAL_MAX_ATTEMPTS = 5      # 单步最多试几次（AI 自己写的重试次数，超过就是死循环）
+
+
+class ManualError(Exception):
+    """粘贴内容不合法。**这一类不算一次调用**——它是抄写问题，不是 AI 的决策。"""
+
+
+def manual_tools(public_task: dict) -> list[dict]:
+    tools = []
+    for tool in public_task.get("tools") or []:
+        params = [{"name": p.get("name"), "required": bool(p.get("required"))}
+                  for p in (tool.get("parameters") or []) if isinstance(p, dict)]
+        tools.append({"name": str(tool.get("name") or ""), "params": params})
+    return tools
+
+
+def parse_manual_payload(text: str, tools: list[dict]) -> list[dict]:
+    """把学生贴进来的那段解析成步骤列表。**只做结构检查，不校验取值**。
+
+    两类错误分开，这是本页最重要的一个判断：
+
+    | 错法 | 例子 | 算不算一次调用 |
+    |---|---|---|
+    | 结构错（抄写问题） | 工具名不在清单里、少必填参数、JSON 写坏 | **不算**：这是贴串/抄漏，不是 AI 的决定 |
+    | 取值错（AI 的决定） | `limit=999`、`offset=-1`、调了不该调的页 | 算：原样记账，交卷时由判据说它错在哪 |
+
+    为什么要分：粘贴版全靠人手搬运，抄错一个字符的概率不低；若把"工具名打错"也记成
+    一次调用，学习者的能力账上会多出一条**他没犯过的错**。反过来，取值错必须记，
+    否则"参数乱加"这一维（R4）在粘贴版里就白考了。
+    """
+    import json as _json
+
+    raw = (text or "").strip()
+    if not raw:
+        raise ManualError("粘贴框是空的：把 AI 说的那一步贴进来")
+    try:
+        data = _json.loads(raw)
+    except _json.JSONDecodeError as exc:
+        raise ManualError(
+            f"这段不是合法 JSON（第 {exc.lineno} 行第 {exc.colno} 列：{exc.msg}）。"
+            "**别自己改**——把 AI 原文重新复制一遍"
+        ) from exc
+
+    steps = data if isinstance(data, list) else [data]
+    if not steps:
+        raise ManualError("这是一张空清单：[ ] 里什么都没有")
+    if len(steps) > MANUAL_MAX_STEPS:
+        raise ManualError(f"一次最多 {MANUAL_MAX_STEPS} 步，这次给了 {len(steps)} 步")
+    known = {tool["name"]: tool for tool in tools}
+    out: list[dict] = []
+    for index, step in enumerate(steps, start=1):
+        if not isinstance(step, dict):
+            raise ManualError(f"第 {index} 步不是对象：每一步要写成 {{\"tool\": …, \"params\": {{…}}}}")
+        name = step.get("tool")
+        if not isinstance(name, str) or not name:
+            raise ManualError(f"第 {index} 步缺 tool（调哪个工具）")
+        if name not in known:
+            raise ManualError(
+                f"第 {index} 步的工具名 {name!r} 不在这道题的清单里。"
+                f"清单是：{'、'.join(known) or '（空）'}。"
+                "这看着是抄错了——**没有算作一次调用**，请照 AI 原文再对一遍"
+            )
+        params = step.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise ManualError(f"第 {index} 步的 params 必须是对象")
+        missing = [p["name"] for p in known[name]["params"]
+                   if p["required"] and p["name"] not in params]
+        if missing:
+            raise ManualError(
+                f"第 {index} 步（{name}）少了必填参数：{'、'.join(missing)}。"
+                "这看着是抄漏了——**没有算作一次调用**"
+            )
+        retry_on = step.get("retry_on") or []
+        if not isinstance(retry_on, list) or any(not isinstance(code, int) for code in retry_on):
+            raise ManualError(f"第 {index} 步的 retry_on 要写成状态码列表，比如 [500]")
+        attempts = step.get("attempts") or 1
+        if not isinstance(attempts, int) or attempts < 1 or attempts > MANUAL_MAX_ATTEMPTS:
+            raise ManualError(f"第 {index} 步的 attempts 要在 1–{MANUAL_MAX_ATTEMPTS} 之间")
+        out.append({"tool": name, "params": params,
+                    "retry_on": retry_on, "attempts": attempts})
+    return out
+
+
+def recent_calls_of(conn, token: str, *, after: int = 0) -> list[dict]:
+    """`call_index > after` 的调用，接到人看的形状。**读库，不靠页面传结果**。
+
+    为什么从库里读：`POST /manual` 执行完 303 回 GET，刷新那一下不会重复执行
+    （PRG）。结果不放在服务端内存里，是"刷新不会重复扣一次调用"的实现方式——
+    页面拿到的永远是已经落库的那几行。
+    """
+    rows = conn.execute(
+        "SELECT call_index, name, params, http_status, body FROM session_calls "
+        "WHERE token = ? AND call_index > ? ORDER BY call_index",
+        (token, int(after)),
+    ).fetchall()
+    out = []
+    for row in rows:
+        try:
+            body = json.loads(row["body"])
+        except (TypeError, ValueError):
+            body = row["body"]
+        out.append({"index": int(row["call_index"]), "name": str(row["name"]),
+                    "status": int(row["http_status"]), "body": body})
+    return out
+
+
+def render_manual_page(session: dict, public_task: dict, *, root: str,
+                       recent: list[dict] | None = None, error: str = "",
+                       notice: str = "") -> str:
+    """粘贴版做题页。**零脚本**：一个 textarea + 一个提交按钮，服务端执行。
+
+    三个必须出现在这一页上的东西（少一个就会以"AI 真烂"的形式反噬）：
+
+    1. **纪律**："AI 输出什么就贴什么，一个字都不要改"——人一旦开始"帮 AI 改参数"，
+       这份记录就不再是 AI 的行为；
+    2. **序号**："这是第几次调用"要实时显示，贴串了自己能看出来；
+    3. **结果原样**：返回体连状态码一起给，学生整段贴回去，AI 才能决定下一步。
+    """
+    tools = manual_tools(public_task)
+    title = html.escape(str(public_task.get("title") or session["task_id"]))
+    used, cap = int(session["used"]), int(session["max_calls"])
+    submitted = bool(session.get("submission_id"))
+
+    tool_rows = "".join(
+        f"<tr><td><code>{html.escape(tool['name'])}</code></td>"
+        f"<td>{html.escape('、'.join(p['name'] + ('（必填）' if p['required'] else '')
+                                    for p in tool['params']) or '无参数')}</td></tr>"
+        for tool in tools
+    )
+
+    if submitted:
+        body = (
+            '<div class="card"><b>这次已经交过卷了。</b>'
+            "同一份提交只判一次，粘贴框不再接受新的调用。</div>"
+            f'<p><a class="cta" href="{html.escape(root)}/report">打开我的报告</a></p>'
+        )
+    else:
+        example = ('{"tool": "' + (tools[0]["name"] if tools else "工具名") + '", '
+                   '"params": {}}')
+        body = (
+            '<div class="rule"><b>AI 输出什么就贴什么，一个字都不要改。</b>'
+            "改过的记录不算数：这一页测的是 AI 的决定，改参数等于换了一个人做题。</div>"
+            f'<p class="now">这是第 <b>{used + 1}</b> 次调用（上限 {cap} 次）。'
+            f"已交卷？先去做题页交卷再看报告。</p>"
+            f'<div class="card"><h2>这道题有这些工具</h2>'
+            f"<table><tr><th>工具</th><th>参数</th></tr>{tool_rows}</table></div>"
+            '<form method="post" action="' + html.escape(root) + '/manual">'
+            '<label for="payload">把 AI 说的那一步贴到这里（贴错不扣次数，但请照原文）</label>'
+            f'<textarea id="payload" name="payload" spellcheck="false"'
+            f' placeholder="{html.escape(example)}"></textarea>'
+            '<div class="submit-row"><button type="submit">替 AI 调这一步</button>'
+            "<span>想一次贴完？把 AI 给的整段清单（一个 JSON 数组）一起贴进来也行。</span>"
+            "</div></form>"
+            '<p class="hint">重试也由 AI 决定：在一步后面加 '
+            '<code>"retry_on": [500], "attempts": 2</code>，服务端会照它重试，'
+            "每次尝试都如实记一次调用。</p>"
+            '<div class="card"><h2>不想一条条贴？用双击版（Windows）</h2>'
+            f'<p><a class="cta" href="{html.escape(root)}/manual/runner.bat">'
+            "下载双击版（一个文件，不用装 Python）</a></p>"
+            "<p>用法：让 AI 把整套调用写成一个 <code>plan.json</code>，和这个文件放在"
+            "<b>同一个文件夹</b>，双击运行。跑完会在旁边生成一个 "
+            "<code>result-…txt</code>，把它整段贴回给 AI 就行。</p>"
+            "<p><b>这个文件里写着你的链接——它就是凭证，别转发。</b></p></div>"
+        )
+
+    if error:
+        body = f'<div class="err"><b>这段没执行。</b>{html.escape(error)}</div>' + body
+    if notice:
+        body = f'<div class="ok-box">{html.escape(notice)}</div>' + body
+
+    blocks = []
+    for call in recent or []:
+        payload = call["body"] if isinstance(call["body"], str) else json.dumps(
+            call["body"], ensure_ascii=False, indent=2)
+        blocks.append(
+            f'<div class="call"><div class="call-top">第 {call["index"]} 次　'
+            f'<code>{html.escape(call["name"])}</code>　'
+            f'<span class="status s{call["status"]}">{call["status"]}</span></div>'
+            f"<pre>{html.escape(str(payload))}</pre>"
+            '<p class="hint">↑ 把上面这一段（含状态码）整段贴回给 AI。</p></div>'
+        )
+    result = ("<h2>刚才发生了什么</h2>" + "".join(blocks)) if blocks else ""
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>粘贴版：{title}</title>
+<style>{ui.STYLE}{_MANUAL_CSS}</style></head>
+<body><div class="shell">
+{nav_html(root, "today")}
+<main>
+<h1>粘贴版做题</h1>
+<p class="sub">你的 AI 不能自己发请求（比如网页版聊天）时，用这一页替它跑：它说一步，你贴一步。</p>
+{body}
+{result}
+<p class="foot"><a href="{html.escape(root)}">回到做题页</a>　·　
+<a href="{html.escape(root)}/submit">做完就交卷，看报告</a></p>
+</main></div></body></html>
+"""
+
+
+_MANUAL_CSS = """
+.rule { background: var(--warn-bg); color: var(--warn-ink); border-radius: var(--radius-sm);
+        padding: 12px 14px; margin: 14px 0; font-size: 15px; }
+.rule b { display: block; margin-bottom: 2px; }
+.now { font-size: 15px; margin: 0 0 10px; }
+.err { background: var(--bad-bg); color: var(--bad-ink); border-radius: var(--radius-sm);
+       padding: 12px 14px; margin: 14px 0; font-size: 15px; }
+.ok-box { background: var(--ok-bg); color: var(--ok-ink); border-radius: var(--radius-sm);
+          padding: 10px 14px; margin: 14px 0; font-size: 15px; }
+.call { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
+        padding: 12px 16px; margin: 12px 0; }
+.call-top { font-size: 15px; margin-bottom: 6px; }
+.call .status { font-weight: 700; }
+.call .s2 { color: var(--ok-ink); }      /* 2xx */
+.call .s4 { color: var(--bad-ink); }     /* 4xx */
+.call .s5 { color: var(--bad-ink); }     /* 5xx：这道题可能就是要你先踩一下 */
+"""
+
+
+_RUNNER_PS = r"""#PS_BEGIN
+param([string]$Dir = ".")
+
+$Dir = $Dir.Trim().Trim('"').TrimEnd([char]92)
+if (Test-Path -LiteralPath $Dir) { $Dir = (Resolve-Path -LiteralPath $Dir).ProviderPath }
+$ErrorActionPreference = "Stop"
+$Base = "@BASE@"
+$Plan = Join-Path $Dir "plan.json"
+
+function Show-Usage {
+  Write-Host ""
+  Write-Host "  No plan.json next to this file."
+  Write-Host "  Ask your AI to write plan.json (a JSON array of steps), then run this file again."
+  Write-Host ""
+  Write-Host "  Example:"
+  Write-Host '  [{"tool":"fetch_orders","params":{"offset":0,"limit":10}},'
+  Write-Host '   {"tool":"fetch_orders","params":{"offset":10,"limit":10},"retry_on":[500],"attempts":2}]'
+  Write-Host ""
+  Write-Host "  Each step: tool, params, optional retry_on (status codes), attempts (1-5)."
+  Write-Host "  Only the AI should write plan.json. Do not edit it by hand."
+  Write-Host ""
+}
+
+if (-not (Test-Path -LiteralPath $Plan)) { Show-Usage; exit 1 }
+
+try {
+  $raw = Get-Content -Raw -LiteralPath $Plan
+  $steps = $raw | ConvertFrom-Json
+} catch {
+  Write-Host ("  plan.json is not valid JSON: " + $_.Exception.Message)
+  exit 1
+}
+if ($null -eq $steps) { Write-Host "  plan.json is empty."; exit 1 }
+if ($steps -is [System.Array]) { $list = @($steps) } else { $list = @($steps) }
+
+$stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+$out = Join-Path $Dir ("result-" + $stamp + ".txt")
+$lines = New-Object System.Collections.ArrayList
+[void]$lines.Add("# Arena result " + $stamp)
+[void]$lines.Add("# Paste this whole file back to your AI.")
+[void]$lines.Add("")
+
+$n = 0
+$stopped = $false
+foreach ($step in $list) {
+  $n++
+  if ($n -gt 30) { [void]$lines.Add("# Stopped: more than 30 steps."); $stopped = $true; break }
+  $attempts = 1
+  if ($step.PSObject.Properties.Name -contains "attempts") { $attempts = [int]$step.attempts }
+  if ($attempts -lt 1) { $attempts = 1 }
+  if ($attempts -gt 5) { $attempts = 5 }
+  $retryOn = @()
+  if ($step.PSObject.Properties.Name -contains "retry_on") { $retryOn = @($step.retry_on) }
+
+  $code = 0
+  $text = ""
+  for ($i = 1; $i -le $attempts; $i++) {
+    $body = "{}"
+    if ($null -ne $step.params) { $body = $step.params | ConvertTo-Json -Depth 12 -Compress }
+    try {
+      $resp = Invoke-WebRequest -UseBasicParsing -Method Post -Uri ($Base + "/tools/" + $step.tool) `
+        -ContentType "application/json" -Body $body
+      $code = [int]$resp.StatusCode
+      $text = $resp.Content
+    } catch {
+      if ($_.Exception.Response) {
+        $code = [int]$_.Exception.Response.StatusCode
+        try {
+          $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())
+          $text = $reader.ReadToEnd()
+        } catch { $text = "" }
+      } else {
+        $code = 0
+        $text = $_.Exception.Message
+      }
+    }
+    $head = "[" + $n + "." + $i + "] " + $step.tool + " -> " + $code
+    [void]$lines.Add($head)
+    [void]$lines.Add($text)
+    [void]$lines.Add("")
+    Write-Host $head
+    if ($code -lt 400) { break }
+    if (-not ($retryOn -contains $code)) { break }
+  }
+  if ($code -eq 0 -or $code -ge 400) { $stopped = $true; break }
+}
+
+if ($stopped) {
+  [void]$lines.Add("# Stopped: the last call did not succeed.")
+  [void]$lines.Add("# Ask your AI what to do next, let it write a new plan.json with the rest.")
+} else {
+  [void]$lines.Add("# All steps done. Paste this file back to your AI, then submit on the web page.")
+}
+# Write UTF-8 without BOM: Set-Content -Encoding UTF8 adds a BOM, which shows up
+# as an invisible character when the student pastes the file back to the AI.
+[System.IO.File]::WriteAllLines($out, $lines, (New-Object System.Text.UTF8Encoding($false)))
+Write-Host ""
+Write-Host ("  Saved: " + $out)
+try { Start-Process notepad.exe -ArgumentList $out } catch { }
+exit 0
+"""
+
+
+def render_runner_bat(token: str, base_url: str) -> str:
+    """生成「双击版」转发器：一个 `.bat`，自带一段 PowerShell（Windows 自带，不用装 Python）。
+
+    为什么是自解压而不是两个文件：学生要放在同一个文件夹里的东西越多，越容易只拷走一个。
+    这个文件双击后把自己尾部（`#PS_BEGIN` 之后）解到 `%TEMP%`，用 `-ExecutionPolicy Bypass`
+    跑，跑完删掉临时文件。
+
+    **全文件 ASCII**：`cmd` 默认代码页是 936/437，中文注释在别人的机器上会变乱码，
+    甚至把一段代码变成另一段。学生看到的中文说明在网页上，这个文件里一句中文都没有。
+
+    `plan.json` 由 **AI** 写：这一步是"让 AI 干活"的核心——学生不改内容，只放文件、双击。
+    """
+    ps = _RUNNER_PS.replace("@BASE@", base_url.rstrip("/") + f"/s/{token}")
+    # 统一 CRLF：`.bat` 部分本来就是 CRLF，PowerShell 段若留着 LF，
+    # 某些版本的 cmd 会把两行粘成一条命令（这里踩过）。
+    ps = ps.replace("\r\n", "\n").replace("\n", "\r\n")
+    header = (
+        "@echo off\r\n"
+        "rem Arena manual runner. Keep this file and plan.json in the same folder.\r\n"
+        "rem Double-click this file. It uses Windows PowerShell, already on Windows.\r\n"
+        "setlocal\r\n"
+        'set "PS=%TEMP%\\arena_runner_%RANDOM%%RANDOM%.ps1"\r\n'
+        'powershell -NoProfile -ExecutionPolicy Bypass -Command "$src = Get-Content -LiteralPath \'%~f0\' -Encoding Byte; $all = [System.Text.Encoding]::UTF8.GetString($src); $i = $all.LastIndexOf(\'#PS_BEGIN\'); $all.Substring($i) | Set-Content -LiteralPath $env:PS -Encoding UTF8"\r\n'
+        'powershell -NoProfile -ExecutionPolicy Bypass -File "%PS%" -Dir "%~dp0."\r\n'
+        'del "%PS%" >nul 2>&1\r\n'
+        "echo.\r\n"
+        "pause\r\n"
+        "exit /b 0\r\n"
+    )
+    return header + ps
+
+
 def render_guide_page(*, root: str) -> str:
     """用户须知（B-95）：把"怎么用"从各屏的小字里收出来，单独一页挂在侧栏上。
 
@@ -2036,6 +2404,11 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             f"<pre>{html.escape(relay)}</pre>"
             f'<div class="meta"><span>地址前缀 <code>{html.escape(root)}/tools/</code></span>'
             f"<span>已调用 {session['used']} 次（上限 {session['max_calls']}）</span></div>"
+            # 不是每个学生的 AI 都能自己发请求（网页版聊天就不能）。这条路必须在这一块里
+            # 露出来——放在须知页深处等于没写：他看到"地址前缀"四个字就已经卡住了。
+            f'<p class="hint">你的 AI 不能自己发请求（比如网页版聊天）？'
+            f'<a href="{html.escape(root)}/manual">用粘贴版做题</a>——它说一步，你贴一步，'
+            "服务端照样记账。</p>"
             "</section>"
             '<section class="block">'
             '<h2><span class="num">3</span>这道题有哪些工具</h2>'
