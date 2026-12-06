@@ -15,6 +15,12 @@
 | 1 | 看自己的调用序列（`offset` / `limit` / 状态码，**不含返回体**） | **本模块（`--show-trace`）** |
 | 2 | 分层提示按钮 | 待人拍（涉及「看提示要不要降权」，BACKLOG B-32） |
 | — | 跑完怎么交回来 | **本模块（`--log` 记、`--from-log` 转提交，B-46）** |
+| — | 跑完**看见报告**（判分 + `report.html`） | **本模块（`--from-log` 顺手判分，B-84）** |
+
+B-84 补的是最后一格：在那之前 `--from-log` 只吐一份提交 JSON，做题做完了人手上没有能看的东西——
+报告页只在托管路径（`/s/<token>/report`）才有。现在默认判分并写出 `report.html`
+（`--no-report` 关、`--report` 指定路径、`--open` 直接打开），走的是与托管路径同一条链路
+（`prepare` → `evaluate` → `render_html`），所以本机看到的报告与线上是同一份 HTML。
 
 ## `--log` 为什么记在服务端，而不是解析他们的 Agent 会话
 
@@ -377,6 +383,28 @@ def build_submission(calls: list[dict], artifacts: dict[str, str], task: dict, *
     }
 
 
+def grade_and_render(submission: dict, task: dict,
+                     catalog: str | Path = DEFAULT_CATALOG) -> tuple[dict, str]:
+    """判分并渲染报告页。**纯函数**：不落库、不发网络包、不读工作区状态。
+
+    走的是托管路径同一条链路（`prepare` → `evaluate` → `render_html`），
+    所以本机看到的报告与 `/s/<token>/report` 是同一份 HTML——不存在"试用版报告"。
+    """
+    from . import report_html, submission_api
+
+    registry = submission_api.TaskRegistry(catalog)
+    prep = submission_api.prepare(submission, registry)
+    report = submission_api.evaluate(prep)
+    page = report_html.render_html(
+        report,
+        task_title=str(task.get("title") or ""),
+        task_id=str(task.get("task_id") or ""),
+        task=task,
+        catalog_path=str(catalog),
+    )
+    return report, page
+
+
 # ---------------------------------------------------------------------------
 # 服务
 # ---------------------------------------------------------------------------
@@ -407,6 +435,59 @@ def probe(base_url: str) -> list[str]:
     return tools
 
 
+def _has_judging(task: dict) -> bool:
+    """这个任务**带不带判分信息**。
+
+    试用包会刻意剥掉 `rubric_gate` / `rubric_credit` / `scoring`（`make_trial_pack.DROP_TOP`：
+    答案不能给做题的人），所以**包内判不了分**——那不是错误，是设计。
+    判据取"门禁与计分两半都在"，与 `build_report` 的硬要求一致：只给一半它也会拒。
+    """
+    return bool(task.get("rubric_gate")) and bool(task.get("rubric_credit"))
+
+
+def _write_report(submission: dict, task: dict, catalog: Path, args) -> int:
+    """判分 → 写报告页 → 告诉人在哪。这是「跑完一道题」这件事的终点。
+
+    为什么不默认弹浏览器：命令行在脚本/CI 里跑时弹窗是副作用，而"打印一个可点的路径"
+    在任何环境都成立。要弹就显式 `--open`。
+    """
+    from . import submission_api
+
+    if not _has_judging(task):
+        # 试用包的情形：能做题、判不了分。这里必须**说清楚为什么**，
+        # 否则人只会看到"给了个 JSON"，以为平台坏了或者自己白做了。
+        print("这一份任务包里没有判分信息（故意的：答案不能给做题的人），所以只转出提交 JSON。",
+              flush=True)
+        print(f"把 {args.from_log} 发回来，我这边判了给你出报告。", flush=True)
+        return 0
+
+    target = Path(args.report) if args.report else Path(args.from_log).with_name("report.html")
+    try:
+        report, page = grade_and_render(submission, task, catalog)
+    except (ReportError, submission_api.SubmissionError) as exc:
+        # 判分失败要**说清楚**，不能悄悄退化成"只给了 JSON"——那会让人以为已经评过了
+        print(f"判分没走通，报告没生成：{exc}", flush=True)
+        return 2
+
+    target.write_text(page, encoding="utf-8")
+    score = report.get("score") or {}
+    ratio = float(score.get("ratio") or 0.0)
+    by_state = score.get("by_state") or {}
+    counts = "，".join(
+        f"{label} {int(by_state.get(key) or 0)}"
+        for key, label in (("pass", "通过"), ("fail", "没过"),
+                          ("blocked", "没法判定"), ("unscored", "没算分"))
+        if int(by_state.get(key) or 0)
+    )
+    print(f"得分 {ratio * 100:.0f}%（{counts}）", flush=True)
+    print(f"报告已写出：{target.resolve()}", flush=True)
+    if args.open:
+        import webbrowser
+
+        webbrowser.open(target.resolve().as_uri())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m arena.lab",
@@ -431,6 +512,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--final-status", default="completed",
                         help="--from-log 的 trace.final_status（默认 completed）")
     parser.add_argument("--out", help="--from-log 的输出文件；不给就打到标准输出")
+    parser.add_argument("--report", metavar="文件",
+                        help="判分后把报告页写到这个路径（默认：日志旁边的 report.html）")
+    parser.add_argument("--no-report", action="store_true",
+                        help="只转提交 JSON，不判分、不出报告")
+    parser.add_argument("--open", action="store_true", help="出完报告顺手用浏览器打开")
     args = parser.parse_args(argv)
 
     catalog = Path(args.catalog)
@@ -468,7 +554,9 @@ def main(argv: list[str] | None = None) -> int:
                       f"{len(submission['artifacts'])} 份产物")
             else:
                 print(text)
-            return 0
+            if args.no_report:
+                return 0
+            return _write_report(submission, task, catalog, args)
         if not args.task:
             parser.error("要 --task <任务> 或 --list 之一")
 

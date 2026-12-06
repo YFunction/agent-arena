@@ -301,20 +301,53 @@ def _empty_session_page(token: str, message: str) -> str:
     """
     import html as _html
 
+    from . import ui
+
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>还没有记录</title>
-<style>body{{margin:0;padding:24px;font:16px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
-color:#1f2937;background:#f8fafc;}}main{{max-width:560px;margin:0 auto;}}
-.card{{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:16px;}}
-a{{color:#1d4ed8;}}</style></head>
+<style>{ui.TOKENS}main{{--measure:560px;}}{ui.BASE}</style></head>
 <body><main><div class="card">
 <h2 style="margin-top:0">这个链接还没有任何调用记录</h2>
 <p>{_html.escape(message)}</p>
 <p><a href="/s/{_html.escape(token)}">回到做题那一页</a></p>
 </div></main></body></html>
 """
+
+
+# 断言类型 → 学习者能读的一句话（做题页的「判分预告」用它）。
+#
+# 三条边界，每条都对应一次会出事的写法：
+#   1. **只说维度，不说数值**。写"产物里的数值要对"，不写"总额 1837.99"；
+#      后者等于把答案印在页面上（`public_task` 是白名单，就是为了这个）。
+#   2. **不出现断言 id / 权重 / 分档**。R2 / weight: 2 是给实现看的；
+#      学习者看到编号只会去猜"R2 占几分"，而分数是两段式算的，猜不出。
+#   3. **认不出的类型跳过**（`judged_areas` 里 `None` 即跳过），不退回英文 id。
+#      印一个 `foo_bar` 比少一行更糟：他记住一个报告里对不上的说法。
+JUDGED_AREAS = {
+    "file_exists": "产物文件要在，且不是空的",
+    "json_field_equals": "产物里的数值要和题面算出来的一致",
+    "trace_sequence": "失败之后回到原来那一步重试",
+    "trace_param_schema_valid": "每次调用的参数都符合工具说明里的类型与范围",
+    "trace_final_status": "整段流程正常结束（崩了或被掐断算没做完）",
+}
+
+
+def judged_areas(task: dict) -> list[str]:
+    """这道题会判哪几件事。**同一类型只出现一次**——一道题里有两个 `json_field_equals`
+    时，人不需要在预告里读两遍同一句话。
+
+    顺序照 rubric 的声明顺序（门禁在前、积分在后），与报告页分组顺序无关：
+    报告页按"过了没有"分，预告按"题目怎么写的"排，两边都在讲事实，不该互相迁就。
+    """
+    out: list[str] = []
+    for layer in ("rubric_gate", "rubric_credit"):
+        for item in task.get(layer) or []:
+            text = JUDGED_AREAS.get(str((item or {}).get("type") or ""))
+            if text and text not in out:
+                out.append(text)
+    return out
 
 
 def public_task(task: dict, catalog: list[tuple[str, dict]] | None = None) -> dict:
@@ -366,6 +399,8 @@ def public_task(task: dict, catalog: list[tuple[str, dict]] | None = None) -> di
         "family_id": family,
         "levels_total": levels_total,
         "tools": tools,
+        # 做题页左栏那张「会被怎么判」的表。只含类型级的说法，见 `JUDGED_AREAS`。
+        "judges": judged_areas(task),
     }
 
 
@@ -1173,7 +1208,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "reappraisal_count_all_versions": reappraisal_count}
 
     def _session_post(self, path: str) -> bool:
-        """`/s/<token>/tools/<name>`、`/s/<token>/submit`、`/s/<token>/report/recall`。"""
+        """`/s/<token>/tools/<name>`、`/s/<token>/submit`、`/s/<token>/start/<task_id>`、
+        `/s/<token>/report/recall`。"""
         parts = [p for p in path.split("/") if p]
         if len(parts) < 2 or parts[0] != "s":
             return False
@@ -1191,6 +1227,9 @@ class _Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[2] == "tools":
             self._session_tool(sessions, token, parts[3])
             return True
+        if len(parts) == 4 and parts[2] == "start":
+            self._start_problem(sessions, token, parts[3])
+            return True
         if len(parts) == 4 and parts[2] == "report" and parts[3] == "recall":
             self._save_session_recall(sessions, token)
             return True
@@ -1207,6 +1246,43 @@ class _Handler(BaseHTTPRequestHandler):
             })
             return True
         return False
+
+    def _start_problem(self, sessions, token: str, task_id: str) -> None:
+        """刷题区点「开始做」：给他一条这道题的链接，303 跳过去。
+
+        **必须是 POST**：这条路径会建会话（改库）。GET 会改库的页面会被浏览器预抓、
+        被聊天软件预览链接时抓取——"谁转了这条链接，谁就替我开了一道题"。
+
+        **同一个人同一道题，手上还有没交卷的那条时，回去那条**，不新开：
+        否则刷题区会变成"每点一次多一条链接"，而每条链接都算一次独立会话。
+        交过卷的题再点才开新的一条——"再做一遍"本来就该是新的过程记录。
+
+        `user_id` 沿用当前会话的：跨题累积（掌握度、复习、我的进度）全靠这个键，
+        换成新编号等于"每道题一个人"。
+        """
+        try:
+            session = sessions.get(token)
+        except hosting.HostError as exc:
+            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        user_id = session["user_id"]
+        conn = self.ctx["conn_factory"]()
+        try:
+            row = conn.execute(
+                "SELECT token FROM sessions "
+                "WHERE user_id = ? AND task_id = ? AND submission_id IS NULL "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (user_id, task_id),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row is not None:
+            self._redirect(f"/s/{row['token']}")       # 接着做：回原来那条
+            return
+        try:
+            fresh = sessions.create(task_id, user_id=user_id)
+        except hosting.HostError as exc:
+            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        self._redirect(f"/s/{fresh['token']}")
 
     def _save_session_recall(self, sessions, token: str) -> None:
         """收下这一份提交的复述原文，然后 303 回到报告页。
@@ -1343,6 +1419,10 @@ class _Handler(BaseHTTPRequestHandler):
                 str(sid), token=token,
                 recall_flash=(parse_qs(urlsplit(self.path).query).get("recall") or [None])[0],
             )
+            return
+
+        if len(parts) == 3 and parts[2] in ("progress", "review", "guide", "problems"):
+            self._send_personal_page(session, parts[2])
             return
 
         if len(parts) == 2:
@@ -1491,6 +1571,44 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
+    def _send_personal_page(self, session: dict, what: str) -> None:
+        """`/s/<token>/problems`（刷题区）、`/progress`（掌握度）、`/review`（复习）、
+        `/guide`（用户须知）。
+
+        **除用户须知外都只认 token，不认 submission_id**：刷题区、掌握度、复习都是
+        "这个人"的属性，而这个人是谁由手上那条链接决定。所以没交卷也能看。
+        刷题区尤其要能看——它正是"我还没做哪些"的那一页。
+
+        **只有查看，没有写**：复习项的「做完了」仍走既有的 `/s/<token>/review/<id>/done`
+        （B-08c）；刷题区的「开始做」是 POST `/s/<token>/start/<task_id>`，在这个方法之外。
+        一个 GET 页面能改状态，就会被浏览器预抓触发。
+        """
+        root = f"/s/{session['token']}"
+        if what == "guide":
+            # 用户须知不读库：它讲的是"怎么用"，与这个人做到哪一步无关。
+            # 走 token 这一路只是为了侧栏的相对路径（`root`）能拼对。
+            self._send_html(200, hosting.render_guide_page(root=root))
+            return
+        conn = self.ctx["conn_factory"]()
+        try:
+            at = _utcnow()          # 本模块统一的时刻口径（`Z` 结尾的 UTC）
+            if what == "progress":
+                rows = hosting.mastery_of(conn, session["user_id"], as_of=at)
+                page = hosting.render_mastery_page(session["user_id"], rows,
+                                                   root=root, as_of=at)
+            elif what == "problems":
+                # 目录从 registry 取（磁盘上的 task YAML），不第二份复制到库里：
+                # 新加一道题只要放进 tasks/，刷题区下一次刷新就列出来了。
+                data = hosting.problems_of(conn, session["user_id"],
+                                           catalog=self.ctx["registry"].items())
+                page = hosting.render_problems_page(session["user_id"], data, root=root)
+            else:
+                data = hosting.review_page_of(conn, session["user_id"], at=at)
+                page = hosting.render_review_page(session["user_id"], data, root=root)
+        finally:
+            conn.close()
+        self._send_html(200, page)
+
     def _send_report_html(self, submission_id: str, *, token: str | None = None,
                           recall_flash: str | None = None) -> None:
         """把报告渲染成一页 HTML 直接返回——浏览器打开就能看，不用先存文件再跑命令。
@@ -1527,6 +1645,9 @@ class _Handler(BaseHTTPRequestHandler):
             report, task_title=title, task=task,
             recall_action=(f"/s/{token}/report/recall" if token else None),
             recall=recall, recall_flash=recall_flash,
+            # 导航只在"从链接进来的这一路"给：助教按 id 抽查那一页和导出的单文件
+            # 都没有"做题/复习"可跳，摆上去就是三个 404
+            nav=(hosting.nav_html(f"/s/{token}", "report") if token else None),
         ))
 
     def _send_reappraisals(self, submission_id: str) -> None:

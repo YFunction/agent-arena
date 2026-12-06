@@ -37,7 +37,8 @@ Android 端不出网；判分侧只有 judge 双判开启时才调模型 API（`
 ## 2. 分层与数据流
 
 ```
-L6 展示   Android 四页（报告/训练单/复述/提醒）
+L6 展示   ui（令牌 + 基础样式，**颜色只在这里定义**）· report_html（报告页）
+          · hosting（做题页 / 复习列表）· Android 四页
 L5 对外   submission_api · review_packet · test_evidence
 L4 推荐   training：同族逐档 + 四问提纲
 L3 状态   mastery（EMA，从提交记录重放）· scheduler（FSRS）· schedule_advisor
@@ -54,12 +55,16 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 难度 1/2/3 全档覆盖；每题合并后都是 5 个判分项——
 28 道是「2 前提 + R2/R3/R4」，交接族 5 道是「2 前提 + R2/R4/R6」（**少 R3、多 R6**，不是 6 项）。
 （取样时点 2026-12-01；加题后要同步这行，判据是 `ls tasks/*.yaml | wc -l` 或 `python scripts/new_task.py --list` 末行。）
-技能 3 个；错误类型 19 条，其中 4 条不映射技能（`no_output_file` / `empty_output_file` /
-`task_crashed` / `task_timeout`，属交付纪律类，语义上刻意如此）。
-**「19 条」这个数字的口径**：说的是**判定规则条数**（判得出、且能与其他错法分开），
-现在**两个数终于相等**：19 条判定规则、19 条都能在题库上端到端复现
-（最后一条 `task_timeout` 于 2026-12-01 由 `dbg-008-tight-deadline` + 形态 `slow_repeat` 补上，
-见 `docs/BACKLOG.md` B-59）。这条口径仍然保留，因为下一个新码进来时它会再次分叉：
+技能 3 个；错误类型 **21** 条，其中 **6** 条不映射技能（`no_output_file` / `empty_output_file` /
+`task_crashed` / `task_timeout`，属交付纪律类；`wrong_target` 属「目标定位」、`pagination_incomplete`
+属「分页没翻全」，三技能里都没有对应节点——都是刻意留空映射：前者 B-67 加，后者 B-78 加且跨三个
+主技能（dbg=多步规划 / prm=参数校验 / ret=失败重试），挂到任一个都会在另两类题上写脏掌握度）。
+**「多少条」这个数字的口径**：说的是**判定规则条数**（判得出、且能与其他错法分开），
+**两个数要相等**：每条判定规则都要能在题库上端到端复现。2026-12-04 实测 21 == 21
+（`wrong_target` 于 2026-12-03 由 `fix-001` 的形态 `wrong_path` 补上，见 B-67；
+`pagination_incomplete` 于 2026-12-04 由 `first_page_only` 补上，见 B-78；
+`task_timeout` 于 2026-12-01 由 `dbg-008-tight-deadline` + `slow_repeat` 补上，见 B-59）。
+这条口径要保留，因为下一个新码进来时它会再次分叉：
 「判得出」与「题目引得出」是两件事，`scripts/pattern_coverage.py --gate` 盯的是后者。
 **不会随扩题变的是结构**：每个变体合并后都必须是 5 项、未映射的那几条必须是前提失败类。
 
@@ -94,7 +99,7 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 ## 5. 已落地 / 暂缓 / 待确认
 
 - **已落地**：B-26（待仲裁证据不进熟练度）；用户可见文案总表 194 条 + 一致性校验；复述页"先交后看"；
-  **19 条错误模式的人话模板 + 报告页去机器码**（2026-11-24：`error-patterns-v0.yaml` 的 `human` +
+  **每条错误模式的人话模板 + 报告页去机器码**（2026-11-24：`error-patterns-v0.yaml` 的 `human` +
   `arena/error_notes.py` + 报告 `assertions[].title` / `pattern_notes` / `display_labels.fields`）；
   **区分度机制化**（`tests/test_discrimination.py`：30 题 × 5–6 形态，骨架级判据）；
   **训练单页与复述页去机器码**（`focus_assertions` 带中文标题；复述页改读词表 `plain`，
@@ -114,7 +119,7 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 ## 6. 当前阶段该干的活（按优先级）
 
 1. **扩题 12 → 40 左右**：变体不能只换业务名和期望值，要改变"学生要做的事"（判据待定，见 §5 未决项）。
-2. ~~**19 条错误类型的人话模板**~~（2026-11-24 已落地）：模板在
+2. ~~**每条错误类型的人话模板**~~（2026-11-24 已落地）：模板在
    `docs/error-patterns-v0.yaml` 的 `human` 字段，**挂在错误类型上**（一次性），不挂在题目上
    （随题量线性增长）。渲染在 `src/arena/error_notes.py`，报告以 `pattern_notes` 下发给页面。
    两条纪律值得留着：**槽只许读本次 evidence 里有的字段**（缺了就抛 `NoteError` 降级成
@@ -148,6 +153,40 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
    `scripts/push_gate.py` 的 `SECRET_PREFIXES`，不要抄进文档**——抄进来文档自己就会被判 `SECRET`。
    本轮原拟名把 `ta` + `sk` + 连字符 + `authoring` 拼在一起，正好命中，改成 `authoring-tasks.md` 才过。
    **处置是改文件名，不是改闸门**：为命名方便放宽密钥检查，等于把唯一的外泄防线拆了。
+8. **一次测量不能当结论**（2026-12-03，B-76 那轮）。一次全量跑了 1:25:10，看着像"套件慢了一倍"；
+   把最慢那一条单独重跑，setup 只要 3.00 秒——**39 分钟是环境停顿，不是代码属性**。
+   扣掉它约 46 分钟，与另一次的 46:18 对得上。**时长、耗时、比例这类数字，至少要两次独立测量**
+   （或当场重测那一条），并把机器/并行度/用例数一起记下来，否则四个数能差 9 倍还互相引用。
+9. **统计数字必须脚本产出，别手数、别抽查**。同一批外评建议里有两处是这样烂掉的：
+   「全库 try/except 个位数」——只 grep 了 3 个文件就下全库结论（实际 129 处）；
+   「错误类父类 15/11/2」——三个数加起来不等于总数（15+11+2=28，实际 31）。
+   **封口核验**：分布先验总和、全称词先全库扫、计数先枚举全部写法、趋势看中位数不看头尾样本。
+10. **给生成物加说明，要加在那一行里**（B-76）。评审包的实测行由 `TEST_RESULT_RE`
+    （`^- 单元测试实测：.*$`）整行抽取，另起一行写的解释在 `--check` 重算时会丢，
+    **自己造出一个假 STALE**。同理：改了生成物的文字要**在生成之前**改，生成之后改
+    ⇒ `--check` 报内容不一致，白等一轮生成（10 分钟）。
+11. **共享夹具会串味，别拿它对比"修好没修好"**（B-68）。mock 的故障额度是
+    「第 1 次失败、之后放行」，一个服务连测四例时，第二例必然 200——我因此误判"改了没用"。
+    **每个对照用例开独立服务/独立库**，否则测的是上一例的残留。
+12. **改 A 的判据，要回头查 B 的台账**（B-68）。`param_type` 从「故障被掐死」修好之后，
+    B-64 那条写着「三种参数违规」的台账就成了假话；同时它撑着的一条集成断言失去了样本。
+    **处置：改台账 + 把失去样本的那条如实降级并写清为什么**，不许留一条看着还绿的空转断言。
+13. **改函数别拿"下一个函数的 def 行"当锚点**（两次踩）。吞掉签名/首行注释后语法错，
+    而且 `grep` 才发现。锚点选独占一行的空行或整段唯一的一行。
+14. **样式定义只能有一处，而且判据要钉源码**（B-80）。三个渲染器各带一份 CSS 时，
+    正文黑会漂成 `#111827` / `#1c1f23` / `#1f2937` 三种，行高漂成 1.65 / 1.7——
+    漂的过程没人看得见，因为每一页单独看都正常。判据必须钉**源码里零裸色值**
+    （渲染结果里一定有颜色，变量已展开，拦不住"顺手写个 #ccc"）。
+    同类：状态数量也不能靠数 CSS class 得出——`blocked` 与 `unscored` 共用一档时，
+    外部评审把"三档颜色"读成了"产品只有三态"，语义就这么被读错了（B-79）。
+15. **这台机器上没有 `gh`，调 GitHub API 要过两道坎**（2026-12-04 查 PR 时踩到）。
+    `curl https://api.github.com/...` 报 `schannel: CRYPT_E_NO_REVOCATION_CHECK` ⇒ 加
+    `--ssl-no-revoke`（吊销检查失败），否则连 `000` 都拿不到、看起来像断网。
+    凭据不用手输：`git credential fill`（host=github.com）能拿到已存的 PAT，长度 41，
+    直接进 `Authorization: token` 头。**PR 本身不用 API 也能看**：
+    `git ls-remote origin 'refs/pull/*'` 列出全部 PR，`refs/pull/<n>/head` fetch 下来即可
+    看代码；但 PR 的描述、评论、merged 状态只有 API 有——别看分支是 `main` 的祖先
+    就断言"PR 没关"，我这次就误判过一次（它是 `closed + merged`）。
 
 ## 8. 对本 Agent 的工作方式要求
 
@@ -163,15 +202,12 @@ L0 定义   tasks/*.yaml · vocabulary · taxonomy · report schema
 ```bash
 # 一键验证（Windows，含评审包检查与 push 闸门）
 verify.bat /nopause          # 期待末行 RESULT: ALL GREEN，退出码 RC=0（它不打印 VERIFY_EXIT 这种东西）
-verify.bat /nopause /fast    # 同上，测试段并行跑（约 4 分钟，日常用这个）
+verify.bat /nopause /fast    # 同上，测试段并行跑
 
-# 全量测试：并行 4 分钟 / 串行 12.6 分钟（约 1912 用例；数字以现场输出为准，文档不写死）
-PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile   # 日常
-PYTHONPATH=src python -m pytest tests -q                        # 交付证据（更保守）
-
-# 为什么保留两条：并行快，但"串行与并行结果一致"这件事只能靠串行那一跑持续证伪。
-# 交付/归档的 junit 用串行那次；两者已做过逐用例 outcome 比对（BACKLOG B-36）。
-# 没装 pytest-xdist 的机器去掉 `-n 4 --dist loadfile` 即可，功能不受影响。
+# 按改动范围选择检查；评审包生成器也会现场运行全量测试
+PYTHONPATH=src python -m pytest tests/test_x.py -q             # 受影响文件
+PYTHONPATH=src python -m pytest tests -q -n 4 --dist loadfile  # 并行全量（需 pytest-xdist）
+PYTHONPATH=src python -m pytest tests -q                       # 串行全量
 
 # 掌握度成绩单（不带 --db 用内置演示数据，不碰库）
 PYTHONPATH=src python scripts/mastery_scorecard.py

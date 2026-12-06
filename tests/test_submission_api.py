@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from arena import diagnosis_report as dr  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
+from arena import ui  # noqa: E402
 from arena import trace_pipeline as tp  # noqa: E402
 
 TASK_PATH = ROOT / "tasks" / "dbg-001-order-report.yaml"
@@ -163,6 +164,26 @@ def test_post_returns_report_that_passes_schema(live):
     dr.validate_report(body)  # 不通过会抛 ReportError
     assert body["report_version"] == "v2"
     assert body["score"]["ratio"] == 1.0
+
+
+def test_a_machine_without_git_still_gets_a_usable_report(live, monkeypatch):
+    """读不到仓库版本时，**学生的卷子照样要能判**（B-88）。
+
+    这条是被一次真人走查撞出来的：服务端进程读不到 `git`（PATH 里没有、或根本不在仓里跑），
+    `repo_head()` 按契约回 `unknown`，而 schema 只认十六进制 —— 于是**做完题的人在交卷时**
+    拿到 422「报告不符合 schema」。看起来像他交错了东西，其实是**生产方与契约互相矛盾**：
+    代码注释写着"取不到就给 unknown 而不是编一个"，schema 却把这个诚实值判成非法。
+
+    判据两层：① 交卷成功、报告过 schema；② 那个值确实是 `unknown`——
+    不许为了过校验去造一个哈希（造了就等于把"这是哪版任务"记成假的）。
+    """
+    monkeypatch.setattr(api, "repo_head", lambda: "unknown")
+    payload = _payload(_fixture("raw-perfect"))
+    payload.pop("task_git_hash", None)      # 走"提交里没带 → 现场取"那条路
+    status, body = live.call("POST", "/submissions", payload)
+    assert status == 201, body
+    dr.validate_report(body)
+    assert body["submission"]["task_git_hash"] == "unknown"
 
 
 def test_get_reads_back_the_same_report(live):
@@ -554,6 +575,10 @@ TASK_PUBLIC_KEYS = {
     "task_id", "task_version", "title", "domain", "scenario",
     "primary_skill_id", "secondary_skill_ids", "difficulty",
     "family_id", "levels_total", "tools",
+    # B-86：做题页「判分预告」。它**只**含类型级的一句话（`JUDGED_AREAS`），
+    # 不含期望值 / 权重 / 断言 id——这一层的白名单边界由 `test_landing_columns.py`
+    # 单独钉（那边从真 YAML 取答案面，逐条断言它不在页面上）。
+    "judges",
 }
 
 
@@ -794,7 +819,7 @@ def test_the_landing_page_holds_the_address_and_no_answers(hosted):
     assert "fetch_orders" in page and "write_report" in page
     for leaked in ("rubric", "expected", "fault_injection", "1837.99"):
         assert leaked not in page, f"页面上出现了 {leaked}"
-    assert "<script" not in page.lower()
+    assert "<script" not in ui.strip_sidebar_script(page).lower()
 
 
 def test_tool_calls_pass_the_real_status_through(roomy):
@@ -1146,7 +1171,7 @@ def test_the_report_page_offers_a_form_and_stops_promising_nothing_is_uploaded(r
     assert status == 200 and ctype.startswith("text/html")
     assert f'action="/s/{token}/report/recall"' in page
     assert 'name="text"' in page, "表单里得有个能装字的字段"
-    assert "<script" not in page.lower(), "这页仍然不许有脚本"
+    assert "<script" not in ui.strip_sidebar_script(page).lower(), "侧栏之外仍不许有脚本"
     assert "不会上传任何东西" not in page, "这一页会把他写的话交回服务器"
     assert "不打分" in page
 

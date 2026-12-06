@@ -41,7 +41,7 @@ REPORT_VERSION = "v2"
 # 门禁口径、状态判定、错误模式映射、分母策略。不升的后果不是"少个字段"，是
 # 「同一份 trace 在改前改后判出两个分数，而库里两份记录长得一模一样」，事后无法解释。
 # 与 `task_git_hash`（题目版本）是两件事：题目没动、规则动了，也要能看出来。
-SCORING_VERSION = "2026-11-27.1"
+SCORING_VERSION = "2026-12-04.1"   # B-67：目标错由 unscored 改判 fail + wrong_target
 # 判据指纹的算法版本（B-04e）。换定义必须升这个串——否则"改了归一化规则"和
 # "改了判据"在库里长得一模一样，历史指纹会集体失真且无从发现。
 FINGERPRINT_VERSION = "rubric-fp-v1"
