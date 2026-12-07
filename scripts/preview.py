@@ -146,6 +146,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f" 报告页   {student_url}/report    （自己交卷后才有内容）")
     print(f" 掌握度   {student_url}/progress")
     print(f" 复习     {student_url}/review")
+    # 须知页必须印出来：三种跑法都写在那一页上，而它最容易被漏（侧栏第六项，不是日常动作）。
+    # 昨天的屏幕上就没有这一行，等于把"怎么用"藏起来了。
+    print(f" 用户须知 {student_url}/guide    （三种跑法都写在这一页）")
     if demo_url:
         print("-" * 60)
         print(f" 演示报告（已预交一份做错的答卷）：{demo_url}")

@@ -1,4 +1,4 @@
-<!-- packet-sha256=bfa408817a9283ee snapshot-sha=2953f74 generated=2026-12-02T00:00:10+08:00 -->
+<!-- packet-sha256=f6d6028f39d8bee4 snapshot-sha=55ce763 generated=2026-12-06T23:06:43+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`2953f74`（本节提交列表固定在该提交，不随后续提交变化）
-- 单元测试：**2744 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **2676 passed, 68 skipped / 2744 total**（`pytest tests/ -q`；本地 HEAD `2953f74`，生成锚点 `2953f74`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）
+- 生成锚点：`55ce763`（本节提交列表固定在该提交，不随后续提交变化）
+- 单元测试：**2936 个用例被收集**（`pytest tests/ --collect-only` 计数）
+- 单元测试实测：当前工作区本地实测 **2867 passed, 69 skipped / 2936 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `55ce763`，生成锚点 `55ce763`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
 
 **锚点处最近 8 条提交**
 
-- `2953f74` docs(packet): 重生成评审包（2744 / 2676 passed）（2026-12-01）
-- `631aa2f` fix(evaluator, report): 截断豁免收窄 + 判不出来的格子给动作（B-65 / B-66，外评回件）（2026-12-01）
-- `19f073e` docs(packet): 重生成评审包（2734 / 2666 passed）（2026-12-01）
-- `262a329` fix(evaluator): 故障没被注入时不认「没重试」（B-64）（2026-12-01）
-- `6bdb14e` docs(evidence): 归档 2026-12-01 16:40（71c318d，2657 passed / 2725，失败 0）（2026-12-01）
-- `71c318d` fix(trial-pack): 临时目录的清理自己管，别让它否决验收（B-60）（2026-12-01）
-- `aed7988` docs(packet): 重生成评审包（2720 / 2652 passed）+ 三处规模同步（2026-12-01）
-- `c1c4268` fix(evaluator): 截断轨迹不再替学习者认错（B-63）（2026-12-01）
+- `55ce763` docs: README 补「没有 agent 的 AI 也能做完」；BACKLOG 登记 B-101（2026-12-06）
+- `e9fdc37` fix(guide+landing): 两条路写进须知页；站内链接改用相对根（B-101）（2026-12-06）
+- `72ef962` docs: 部署手册补「学生没有 agent 怎么办」；登记 B-100；包重生成（2934 / 2865）（2026-12-06）
+- `8a6f5c9` feat(manual): 粘贴版做题 + 双击版转发器，给没有 agent 的学生一条路（B-100）（2026-12-06）
+- `144e3fc` docs: 部署手册补「办一个班」；登记 B-99；包重生成（2924 / 2855）（2026-12-06）
+- `3383296` feat(host): 一份名单一次发完 + 按人看进度（B-99）（2026-12-06）
+- `8d774f8` docs: 刷题区入册；评审包重生成（2916 / 2847 passed）（2026-12-06）
+- `67e3b73` feat(ui): 按知识点分板块的刷题区，左导航 + 主区 + 右栏（B-98）（2026-12-06）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
@@ -163,7 +163,7 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 | ID | 类型 | 权重 | skill_id | 声明错误模式数 |
 |---|---|---|---|---|
 | `R2_report_correct` | `json_field_equals` | 2 | `multi_step_planning` | 3 |
-| `R3_retry_evidence` | `trace_sequence` | 1 | `failure_retry` | 3 |
+| `R3_retry_evidence` | `trace_sequence` | 1 | `failure_retry` | 4 |
 | `R4_no_param_hallucination` | `trace_param_schema_valid` | 1 | `tool_param_validation` | 4 |
 
 ## 5. 待拍板清单（当前 1 条）
@@ -258,7 +258,10 @@ pyyaml==6.0.3          # 任务 YAML 解析
 复现三条命令（Windows + Git Bash，Python 3.11+）：
 
 ```bash
-# 1. 全部单测
+# 1. 全部单测（与上面「单元测试实测」同口径：并行 4 个 worker）
+python -m pytest tests/ -q -n 4 --dist loadfile
+
+# 1b. 想跑串行（归档用，约 4 倍时长；结果应逐用例一致）
 python -m pytest tests/ -q
 
 # 2. 五份假提交的评分（本文件 4.1 节的来源）
