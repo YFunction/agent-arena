@@ -891,7 +891,11 @@ def test_submitting_an_empty_session_says_so_in_html(hosted):
 
 
 def test_a_bad_token_is_404_on_every_session_path(roomy):
-    """扫路径的请求一律 404，连"这个链接存在但你没权限"都不透露。"""
+    """扫路径的请求一律 404，连"这个链接存在但你没权限"都不透露。
+
+    `/s/<token>/app` 不在这张清单里：它是静态工作台入口，故意不校验 token，
+    好让作废链接也能打开页面并由前端显示「会话已失效」；它不读任何会话数据。
+    """
     for path in ("/s/" + "a" * 43, "/s/" + "a" * 43 + "/submit",
                  "/s/" + "a" * 43 + "/tools/fetch_orders"):
         status, page, _loc, _ctype = roomy.call("GET" if "tools" not in path else "POST",

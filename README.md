@@ -29,6 +29,10 @@ copy .env.example .env        # 填入 API key，勿提交 .env
 （做题 / 刷题区 / 报告 / 掌握度 / 复习 / 用户须知 + 一条已交卷的演示报告），
 点左侧栏就能在六页之间走；左栏底下还有一个「换配色」，在蓝白与粉白之间切，选择记在浏览器本地。
 
+`web/dist` 已构建时，脚本还会打开 React 工作台 `/s/<token>/app`：它从路径读 Token 自动连接，
+展示真实概览、报告、复习、证据与提示；领取下一题后会切到新会话，从做题页回来自动刷新。
+构建方式与手机联调见 [`web/README.md`](web/README.md)。
+
 **刷题区**（`/s/<token>/problems`）是按知识点分的题库，格局照用户给的洛谷参考：
 左边导航、中间按板块列题、右边一窄栏放「今天要做的 / 我的进度 / 怎么用」。
 每个板块是一张带彩色头条的卡（三组板块色只是**分类标识**，不表示状态），
@@ -47,6 +51,7 @@ copy .env.example .env        # 填入 API key，勿提交 .env
 python scripts/preview.py              # 同一件事，命令行版
 python scripts/preview.py --no-demo    # 不预交演示答卷（报告页会空着）
 python scripts/preview.py --no-open    # 只打印地址，不起浏览器
+python scripts/preview.py --host 0.0.0.0   # 手机真机联调：另印局域网地址
 ```
 
 三条口径：
@@ -101,9 +106,10 @@ curl -s -X POST http://127.0.0.1:8765/tools/fetch_orders \
 路由、JSON 形状与当前内容覆盖范围见 [`docs/learner-backend-plan.md`](docs/learner-backend-plan.md)；
 Android 已有可编译的新版界面初稿，涵盖概览、证据地图、提示、迁移验证与作者质量预览；
 页面结构、视觉规则和接口对应见 [`docs/android-ui-v2.md`](docs/android-ui-v2.md)。
-这些接口尚未接入 Android UI，当前展示的是明确标注的离线样例或待连接状态。
-`web/` 收录 React/Vite Web 界面初稿，可用 `cd web; npm ci; npm run dev` 预览。
-Web 页默认展示离线样例；当前 Python dashboard 与样本期望的数据包不同，在线模式会明确报错，不会显示伪造的在线数据。运行方法与接线边界见 [`web/README.md`](web/README.md)。
+Android 原生页尚未接线；可用的 React 工作台走同一组 HTTP 接口。
+`web/` 是 React/Vite 工作台：后端直接托管 `web/dist`，`python scripts/preview.py` 会打印
+`/s/<token>/app` 并从路径读 Token 自动连接；前端连接真实数据后不再回退到离线样例。
+构建、开发模式与手机联调见 [`web/README.md`](web/README.md)。
 Windows PowerShell 请先 `cd D:\软创\agent-arena`，
 执行 `$env:PYTHONPATH='src'`，再运行
 `.\.venv\Scripts\python.exe -m arena.submission_api --db arena.db --admin-token local-dev-token`。
@@ -221,6 +227,8 @@ git bash / macOS / CI 里等价的是 `python scripts/one.py [stage]`；`go.bat 
 ```bash
 python scripts/test_evidence.py      # 跑一遍 pytest，把结果写成档案
 ```
+
+中文 Windows 直接运行 pytest 时先在 PowerShell 设置 `$env:PYTHONUTF8='1'`，确保子进程输出与父进程解码一致；`verify.bat` 已自动设置。重生成评审包可运行 `python src/arena/review_packet.py --parallel`（需本地安装 `pytest-xdist`），此模式会实时输出测试进度。
 
 产物在 `docs/test-evidence/`：
 

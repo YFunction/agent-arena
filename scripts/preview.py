@@ -38,8 +38,11 @@ Windows 双击根目录的 `preview.bat` 即可。
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
+import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -69,14 +72,52 @@ def _default_db() -> Path:
     return Path(base) / "agent-arena" / "preview.db"
 
 
+def _lan_ips() -> list[str]:
+    """本机在局域网里的候选地址，常见的真实网卡排在 VPN / 虚拟网卡前面。
+
+    UDP connect 不真发包，只让系统选出默认出口网卡；单靠它会被 VPN 抢先，
+    所以再并上主机名解析出来的地址，按网段粗排。
+    """
+    found: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.add(str(info[4][0]))
+    except OSError:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("8.8.8.8", 80))
+            found.add(probe.getsockname()[0])
+    except OSError:
+        pass
+
+    def rank(ip: str) -> int:
+        if ip.startswith(("192.168.", "10.", "172.")):
+            return 0
+        if ip.startswith(("127.", "169.254.")):
+            return 9
+        if ip.startswith("100."):
+            return 2          # Tailscale / CGNAT：手机通常到不了
+        if ip.startswith("198.18."):
+            return 3          # 基准测试网段，常被 VPN 占用
+        return 1
+
+    return sorted((ip for ip in found if ip and not ip.startswith("127.")),
+                  key=lambda ip: (rank(ip), ip))
+
+
 def _wait_until_up(url: str, seconds: float = 15.0) -> bool:
     deadline = time.time() + seconds
+    last_error: Exception | None = None
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(url, timeout=1):
                 return True
-        except (urllib.error.URLError, OSError):
+        except (urllib.error.URLError, OSError) as exc:
+            last_error = exc
             time.sleep(0.15)
+    if last_error:
+        print(f"健康检查失败：{last_error}")
     return False
 
 
@@ -88,6 +129,9 @@ def main(argv: list[str] | None = None) -> int:
         pass
     ap = argparse.ArgumentParser(description="起服务并在浏览器里打开成品（本机预览）")
     ap.add_argument("--db", default=None, help="SQLite 路径；默认放在用户数据目录，不进仓库")
+    ap.add_argument("--fresh", action="store_true", help="使用一次性的空库，退出后自动删除")
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="绑定地址；手机真机联调时用 0.0.0.0（无鉴权，别在不可信网络上开）")
     ap.add_argument("--port", type=int, default=8080, help="被占用时自动换一个")
     ap.add_argument("--task", default=DEFAULT_TASK)
     ap.add_argument("--user", default=PREVIEW_USER, help="掌握度/复习记在这个名字上，跨启动累积")
@@ -95,10 +139,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-demo", action="store_true", help="不预交演示答卷（报告页会空着）")
     ap.add_argument("--no-open", action="store_true", help="不起浏览器，只打印地址")
     args = ap.parse_args(argv)
+    if args.fresh and args.db:
+        ap.error("--fresh 和 --db 不能同时使用")
 
     from arena import hosting, submission_api  # noqa: PLC0415 - 延迟到设好 sys.path
 
-    db = Path(args.db) if args.db else _default_db()
+    if args.fresh:
+        fresh_dir = tempfile.TemporaryDirectory(prefix="agent-arena-preview-")
+        atexit.register(fresh_dir.cleanup)
+        db = Path(fresh_dir.name) / "preview.db"
+    else:
+        db = Path(args.db) if args.db else _default_db()
     db.parent.mkdir(parents=True, exist_ok=True)
     admin_token = args.admin_token or _random_token()
 
@@ -106,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     for port in (args.port, 0):
         try:
             server = submission_api.make_server(
-                db, host="127.0.0.1", port=port, admin_token=admin_token, quiet=True
+                db, host=args.host, port=port, admin_token=admin_token, quiet=True
             )
             break
         except OSError:
@@ -115,7 +166,12 @@ def main(argv: list[str] | None = None) -> int:
     assert server is not None
 
     host, port = server.server_address[:2]
-    base = f"http://{host}:{port}"
+    # 绑 0.0.0.0 时浏览器不能打开 0.0.0.0；本机展示统一用 127.0.0.1，另印局域网地址。
+    local_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    base = f"http://{local_host}:{port}"
+    lan_ips = _lan_ips() if host in ("0.0.0.0", "::") else []
+    lan_base = f"http://{lan_ips[0]}:{port}" if lan_ips else None
+    web_ready = (ROOT / "web" / "dist" / "index.html").is_file()
     ctx = server.ctx  # type: ignore[attr-defined]
     sessions = ctx["sessions"]
     assert sessions is not None, "内部错误：admin_token 没传下去"
@@ -126,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"开不了会话：{exc.message}")
         return 2
     student_url = f"{base}/s/{session['token']}"
+    app_url = f"{student_url}/app"
 
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if not _wait_until_up(f"{base}/healthz"):
@@ -141,6 +198,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f" 服务已起：{base}    （关掉这个窗口或 Ctrl+C 就停）")
     print(f" 库：{db}")
     print("-" * 60)
+    if web_ready:
+        print(f" 工作台   {app_url}    （React 界面，直接读真实数据）")
+    else:
+        print(" 工作台   未构建（cd web; npm ci; npm run build）")
     print(f" 做题页   {student_url}")
     print(f" 刷题区   {student_url}/problems    （按知识点分板块的题库）")
     print(f" 报告页   {student_url}/report    （自己交卷后才有内容）")
@@ -149,23 +210,29 @@ def main(argv: list[str] | None = None) -> int:
     # 须知页必须印出来：三种跑法都写在那一页上，而它最容易被漏（侧栏第六项，不是日常动作）。
     # 昨天的屏幕上就没有这一行，等于把"怎么用"藏起来了。
     print(f" 用户须知 {student_url}/guide    （三种跑法都写在这一页）")
+    if lan_base:
+        print("-" * 60)
+        print(f" 局域网   {lan_base}/s/{session['token']}/app")
+        if len(lan_ips) > 1:
+            print("   本机其他地址：" + "、".join(f"http://{ip}:{port}" for ip in lan_ips[1:4]))
+        print("   手机与电脑同一 Wi-Fi 时用这一条；首次可能要在防火墙放行 Python。")
     if demo_url:
         print("-" * 60)
         print(f" 演示报告（已预交一份做错的答卷）：{demo_url}")
-        print("   上面那五个地址是给你自己动手用的空会话；这条是现成的报告。")
+        print("   上面那些做题链接是给你自己动手用的空会话；这条是现成的报告。")
         print("   注意：这条已经交过卷，报告里带「期望」列（就是标准答案），别当练习链接发出去。")
     print("=" * 60)
     print()
 
     if not args.no_open:
-        # 先开刷题区：它是入口（选一道题），做题页是"选完之后"的那一屏。
-        webbrowser.open(student_url + "/problems")
+        # 有构建产物就开 React 工作台（它才是真的产品界面）；没有就退回刷题区。
+        webbrowser.open(app_url if web_ready else student_url + "/problems")
 
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\n停掉了。库和已交的答卷都还在，下次双击接着看。")
+        print("\n停掉了。" + ("一次性演示库将自动删除。" if args.fresh else "库和已交的答卷都还在，下次双击接着看。"))
     finally:
         server.shutdown()
         server.server_close()

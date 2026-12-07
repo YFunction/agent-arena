@@ -1,0 +1,296 @@
+:root {
+  --color-bg-primary: #ffffff;
+  --color-bg-secondary: #edf2f7;
+  --color-bg-elevated: #ffffff;
+  --color-bg-glass: rgba(248, 250, 253, .9);
+  --color-bg-subtle: rgba(18, 26, 44, .05);
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #3e4c5f;
+  --color-text-tertiary: #526176;
+  --color-accent: #363766;
+  --color-accent-hover: #282a54;
+  --color-accent-active: #1b1d44;
+  --color-accent-soft: #e9e9f5;
+  --color-border-hairline: rgba(18, 26, 44, .11);
+  --shadow-card: 0 10px 30px -8px #1723491c, 0 2px 6px -1px #1723490a;
+  --radius-card: 22px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+body {
+  min-height: 100vh;
+  min-height: 100svh;
+  background: radial-gradient(ellipse 78% min(440px, 47vh) at 50% -6%, #fdfdff, transparent 100%) no-repeat, var(--color-bg-secondary);
+}
+
+.apple-topbar {
+  background: var(--color-bg-glass);
+  border-bottom-color: #d7dfea;
+}
+
+.apple-topbar--home {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+.arena-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.arena-brand__mark {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  border-radius: 9px;
+  corner-shape: squircle;
+  background: linear-gradient(155deg, #555786, #252647);
+  color: #fff;
+}
+
+.arena-brand__mark svg {
+  width: 18px;
+  height: 18px;
+}
+
+.apple-topbar__session {
+  background: #ffffffb8;
+  color: var(--color-text-secondary);
+}
+
+.apple-bottom-nav {
+  background: #fbfcffed;
+  border-color: #dbe1ea;
+  box-shadow: 0 15px 32px -13px #1a284833, 0 2px 6px #1a28480b;
+}
+
+.apple-bottom-nav__item {
+  color: var(--color-text-tertiary);
+}
+
+.apple-bottom-nav__item[aria-current="page"] {
+  color: var(--color-accent-active);
+}
+
+.apple-bottom-nav__selection {
+  background: var(--color-accent-soft);
+}
+
+.apple-btn--primary {
+  color: #fff;
+  background: var(--color-accent);
+  box-shadow: 0 4px 12px #26254e26;
+}
+
+.apple-btn--primary:hover {
+  background: var(--color-accent-hover);
+}
+
+.apple-btn--primary:active {
+  background: var(--color-accent-active);
+}
+
+.apple-btn--secondary {
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-hairline);
+}
+
+.apple-input {
+  background: #f8faff;
+  border: 1px solid var(--color-border-hairline);
+}
+
+.live-stack:not(.live-dashboard) {
+  max-width: 650px;
+}
+
+.live-report-score {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  gap: 10px;
+  padding: clamp(23px, 5vw, 36px);
+  border: 1px solid #3d426a;
+  background: radial-gradient(ellipse at 92% 0%, #4a4e80, transparent 60%), linear-gradient(140deg, #252849, #15192f);
+  box-shadow: 0 16px 30px -15px #15193280;
+  color: #fff;
+}
+
+.live-report-score::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-radial-gradient(circle at 106% -31%, transparent 0 34px, #c8ccff21 35px, transparent 36px 56px);
+  content: "";
+  pointer-events: none;
+}
+
+.live-report-score .live-eyebrow,
+.arena-scoreline + p {
+  color: #d9def5;
+}
+
+.arena-scoreline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+}
+
+.arena-scoreline strong {
+  font-size: clamp(53px, 11vw, 74px);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -.065em;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-scoreline__task {
+  max-width: 26ch;
+  font-size: clamp(16px, 3.8vw, 20px);
+  color: #f0f1ff;
+}
+
+.arena-scoreline + p {
+  font-size: 14px;
+}
+
+.live-issue-list,
+.live-review-list {
+  border-color: #dbe1eb;
+  background: #fff;
+}
+
+.live-issue > summary:active,
+button.live-review-item:active {
+  background: #f3f4fb;
+}
+
+.live-footer-links {
+  gap: 8px;
+}
+
+.live-footer-links button,
+.live-footer-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  padding-inline: 13px;
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-sm);
+  background: #ffffffbf;
+}
+
+.live-next-card {
+  min-height: 160px;
+  background: radial-gradient(ellipse 100% 135% at 105% 100%, #e7e7fb, transparent 68%), #fff;
+}
+
+.live-next-card h2 {
+  max-width: 23ch;
+  text-wrap: pretty;
+}
+
+.arena-practice-asks {
+  display: grid;
+  gap: 6px;
+  padding-inline-start: 1.2em;
+  color: var(--color-text-secondary);
+}
+
+.live-quiet-row {
+  min-height: 52px;
+  padding-inline: 4px;
+  color: var(--color-text-primary);
+}
+
+.live-review-list {
+  list-style: none;
+  padding: 0;
+}
+
+.live-review-list > li + li {
+  border-top: 1px solid var(--color-border-hairline);
+}
+
+.live-review-item {
+  min-height: 82px;
+  gap: 12px;
+}
+
+.live-review-item > .arena-review-icon {
+  width: 34px;
+  height: 34px;
+  padding: 7px;
+  border-radius: 11px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.live-review-item__body small {
+  color: var(--color-text-tertiary);
+}
+
+.task-deck__card {
+  border-color: #fff;
+  background: var(--color-bg-elevated);
+  box-shadow: var(--shadow-card);
+}
+
+.task-deck__image {
+  border: 1px solid #3543660f;
+}
+
+.task-deck__action {
+  border-color: #e1e5f0;
+  background: #f4f5fa;
+  color: var(--color-accent-active);
+}
+
+.live-flash {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #cfd4ea;
+  border-radius: 14px;
+  background: #eef0fb;
+  color: var(--color-text-primary);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.live-flash > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.live-flash a {
+  flex: none;
+  color: var(--color-accent);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.live-flash button {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--color-text-tertiary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.live-flash--notice {
+  border-color: #ead8a8;
+  background: #fff8e8;
+}

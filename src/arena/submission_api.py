@@ -20,7 +20,9 @@
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | POST | `/sessions` | 开一条做题链接（要 `X-Admin-Token`） |
+| GET | `/` · `/app/` | React 工作台（`web/dist` 存在时托管；同源访问 API） |
 | GET | `/s/{token}` | 学习者那一页（题面 / 交卷入口 / 复习项 / 和上次比） |
+| GET | `/s/{token}/app` | 这一条会话的 React 工作台入口（页面从地址栏读 token） |
 | GET | `/s/{token}/practice` | 下一档任务与本人今日复习项（JSON） |
 | POST | `/s/{token}/practice/start` | 领取下一档或复习任务，幂等返回子会话 |
 | GET | `/s/{token}/evidence` | 已交卷报告的断言与工具调用证据地图（JSON） |
@@ -132,6 +134,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import mimetypes
 import secrets
 import socket
 import subprocess
@@ -142,7 +145,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 try:  # 作为包被 import
     from . import assertion_evaluator as ae
@@ -178,6 +181,9 @@ except ImportError:  # 作为独立脚本运行
 
 ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = ROOT / "tasks"
+# React 前端的产物目录。存在就由本服务顺带托管，前端因此可以直接用同源相对
+# 地址（`/s/...`）访问接口，不再需要 Vite 代理或另起第二个端口。
+WEB_DIST = ROOT / "web" / "dist"
 MAX_BODY_BYTES = 8 * 1024 * 1024  # 8 MiB：一份 trace 远小于此，超了就是有人在打我们
 PROBE_TIMEOUT = 1.5
 UNREACHABLE_REASON = "agent_endpoint_unreachable"
@@ -778,6 +784,108 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    # -- 静态前端（web/dist） ------------------------------------------------
+
+    def _web_root(self) -> Path | None:
+        """构建产物存在才托管；不存在时 `/` 给一段构建说明，而不是假装 404。"""
+        raw = self.ctx.get("web_root")
+        if not raw:
+            return None
+        root = Path(raw)
+        return root if (root / "index.html").is_file() else None
+
+    def _send_web_missing(self) -> None:
+        self._send_html(503, """<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>前端还没有构建</title>
+<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;
+padding:0 20px;line-height:1.7;color:#1f2430}code,pre{background:#f4f5f7;
+border-radius:8px}pre{padding:14px 16px;overflow:auto}</style></head><body>
+<h1>前端还没有构建</h1>
+<p>这个地址要读取 React 前端的构建产物。在仓库根目录执行：</p>
+<pre>cd web
+npm ci
+npm run build</pre>
+<p>然后刷新本页。后端接口和 <code>/s/&lt;token&gt;</code> 做题页不受影响。</p>
+</body></html>""")
+
+    def _try_static(self, relative: str, *, fallback_index: bool = False) -> bool:
+        """只从 `web_root` 里取文件；路径逃逸与不存在的资源都返回 False。
+
+        `fallback_index` 只给无扩展名的前端路由用；有扩展名却找不到时必须 404，
+        否则浏览器会把 HTML 当 JS 执行，报一个看不懂的语法错误。
+        """
+        root = self._web_root()
+        if root is None:
+            return False
+        rel = unquote(relative).replace("\\", "/").lstrip("/")
+        if "\x00" in rel:
+            return False
+        target = (root / rel).resolve()
+        try:
+            target.relative_to(root.resolve())
+        except ValueError:
+            return False
+        if target.is_dir():
+            target = target / "index.html"
+        if not target.is_file():
+            if fallback_index and not Path(rel).suffix:
+                target = root / "index.html"
+            else:
+                return False
+        data = target.read_bytes()
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        suffix = target.suffix.lower()
+        if suffix in (".js", ".mjs"):
+            content_type = "application/javascript; charset=utf-8"
+        elif suffix == ".css":
+            content_type = "text/css; charset=utf-8"
+        elif suffix == ".html":
+            content_type = "text/html; charset=utf-8"
+        elif suffix == ".json":
+            content_type = "application/json; charset=utf-8"
+        elif suffix == ".svg":
+            content_type = "image/svg+xml"
+        elif suffix == ".webp":
+            content_type = "image/webp"
+        elif suffix == ".woff2":
+            content_type = "font/woff2"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if target.name == "index.html":
+            self.send_header("Cache-Control", "no-store")
+        elif rel.startswith("assets/"):
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            self.send_header("Cache-Control", "public, max-age=3600")
+        self.end_headers()
+        self.wfile.write(data)
+        return True
+
+    def _send_app(self, path: str) -> None:
+        if path == "/app":
+            self._redirect("/app/", status=302)
+            return
+        rel = path[len("/app/"):] if path.startswith("/app/") else ""
+        if not self._try_static(rel, fallback_index=not Path(rel).suffix):
+            if self._web_root() is None:
+                self._send_web_missing()
+            else:
+                raise SubmissionError("not_found", f"前端资源不存在：{rel}", status=404)
+
+    def end_headers(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler 的钩子
+        """所有响应都带 CORS：Android WebView 从 `appassets`、或页面填了局域网地址时，
+        浏览器视其为跨源；没有这几个头，GET 都读不到，POST 连预检都过不去。"""
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header(
+            "Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Token"
+        )
+        super().end_headers()
 
     def _read_json(self) -> Any:
         raw_len = self.headers.get("Content-Length")
@@ -1459,10 +1567,19 @@ class _Handler(BaseHTTPRequestHandler):
         `/s/<token>/report` 是**报告的正规入口**：token 就是凭证，
         所以"知道 id 就能看"这条旧路没有存在的必要（旧路保留但要求凭证）。
         """
-        sessions = self._sessions()
         parts = [p for p in path.split("/") if p]
         if len(parts) < 2:
             raise SubmissionError("not_found", "缺会话编号", status=404)
+
+        if len(parts) == 3 and parts[2] == "app":
+            # React 工作台的入口。**不校验 token**：链接作废时也应该让页面自己
+            # 打开并显示「会话已失效」，而不是把一个 JSON 404 丢给学生。
+            # 这里只回静态 index，不读任何会话数据。
+            if not self._try_static("", fallback_index=True):
+                self._send_web_missing()
+            return
+
+        sessions = self._sessions()
         token = parts[1]
         try:
             session = sessions.get(token)
@@ -1568,6 +1685,7 @@ class _Handler(BaseHTTPRequestHandler):
                 just_marked=parse_qs(urlsplit(self.path).query).get("marked") == ["1"],
                 others=others,
                 retell_pending=retell_pending,
+                app_url=(f"/s/{token}/app" if self._web_root() else None),
             )
             self._send_html(200, page)
             return
@@ -1587,6 +1705,13 @@ class _Handler(BaseHTTPRequestHandler):
         raise SubmissionError("not_found", f"没有这个路径：{path}", status=404)
 
     # -- 路由 --
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        """跨源预检。Android WebView（appassets 源）或填了局域网地址时，
+        `application/json` / `Authorization` 都会触发预检；没有这一条，POST 直接被拦。"""
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_POST(self) -> None:  # noqa: N802
         def run() -> None:
@@ -1663,6 +1788,17 @@ class _Handler(BaseHTTPRequestHandler):
                     return
 
                 self._send_report(rest, _parse_view(parts.query))
+                return
+            # 静态前端：`/` 与 `/app/...` 是工作台入口；其余路径仍按 API 优先。
+            # 放在所有 API 路由之后，避免 `/assets/...` 以外的新接口被静态匹配抢走。
+            if path in ("/", "/index.html"):
+                if not self._try_static("", fallback_index=True):
+                    self._send_web_missing()
+                return
+            if path == "/app" or path.startswith("/app/"):
+                self._send_app(path)
+                return
+            if self._try_static(path, fallback_index=False):
                 return
             raise SubmissionError("not_found", f"没有这个路径：{path}", status=404)
 
@@ -1878,12 +2014,16 @@ def make_server(db_path: str | Path, *, host: str = "127.0.0.1", port: int = 0,
                 tasks_dir: str | Path = TASKS_DIR, quiet: bool = False,
                 bootstrap_db: bool = True,
                 admin_token: str | None = None,
-                max_calls: int = hosting.DEFAULT_MAX_CALLS) -> ThreadingHTTPServer:
+                max_calls: int = hosting.DEFAULT_MAX_CALLS,
+                web_root: str | Path | None = WEB_DIST) -> ThreadingHTTPServer:
     """构造（但不启动）服务。`port=0` 由系统分配——测试据此拿真实端口，不猜。
 
     `admin_token` 决定**托管会话是否启用**：不给就没有 `/sessions` 这条路由（403），
     而不是给一个默认口令。默认关闭是刻意的——这条路由能开新会话，等于能消耗服务器资源，
     上线时忘了配口令比忘配数据库危险得多。
+
+    `web_root` 是 React 构建产物（默认 `web/dist`）。传 `None` 或目录里没有
+    `index.html` 时，`/` 会回一段构建说明，接口与做题页不受影响。
     """
     registry = TaskRegistry(tasks_dir)
     hint_catalog = hints.load_catalog(tasks_dir)
@@ -1909,18 +2049,26 @@ def make_server(db_path: str | Path, *, host: str = "127.0.0.1", port: int = 0,
         "sessions": sessions,
         "hints": hint_catalog,
         "admin_token": admin_token,
+        "web_root": str(web_root) if web_root else None,
     }
     return server
 
 
 def serve(db_path: str, *, host: str = "127.0.0.1", port: int = 8080,
           quiet: bool = False, admin_token: str | None = None,
-          max_calls: int = hosting.DEFAULT_MAX_CALLS) -> int:
+          max_calls: int = hosting.DEFAULT_MAX_CALLS,
+          web_root: str | Path | None = WEB_DIST) -> int:
     server = make_server(db_path, host=host, port=port, quiet=quiet,
-                         admin_token=admin_token, max_calls=max_calls)
+                         admin_token=admin_token, max_calls=max_calls,
+                         web_root=web_root)
     real_host, real_port = server.server_address[:2]
     print(f"listening on http://{real_host}:{real_port}  (db={db_path})")
     print(f"tasks: {server.ctx['registry'].ids()}")  # type: ignore[attr-defined]
+    web_ready = bool(web_root) and (Path(web_root) / "index.html").is_file()
+    if web_ready:
+        print(f"web UI:  http://{real_host}:{real_port}/")
+    else:
+        print("web UI:  未构建（cd web && npm ci && npm run build）")
     if admin_token:
         print(f"托管会话已开：每个会话最多 {max_calls} 次调用")
         print(f"  开一个：curl -X POST -H 'X-Admin-Token: <口令>' "
@@ -1948,9 +2096,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="开了它才启用托管会话（/sessions）。不给=不开，不是给默认口令")
     ap.add_argument("--max-calls", type=int, default=hosting.DEFAULT_MAX_CALLS,
                     help="每个会话最多允许多少次工具调用")
+    ap.add_argument("--web-dir", default=str(WEB_DIST),
+                    help="React 构建产物目录；默认 web/dist，不存在时 / 返回构建说明")
     args = ap.parse_args(argv)
     return serve(args.db, host=args.host, port=args.port, quiet=args.quiet,
-                 admin_token=args.admin_token, max_calls=args.max_calls)
+                 admin_token=args.admin_token, max_calls=args.max_calls,
+                 web_root=args.web_dir)
 
 
 if __name__ == "__main__":

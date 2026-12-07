@@ -2401,7 +2401,8 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
                    review: dict | None = None, report_url: str | None = None,
                    since_last: dict | None = None, just_marked: bool = False,
                    others: list[dict] | None = None,
-                   retell_pending: bool = False) -> str:
+                   retell_pending: bool = False,
+                   app_url: str | None = None) -> str:
     """学习者打开链接看到的那一页。
 
     **同一页要能回答五种状态**，否则回访的人只会看到一段过时的做题说明：
@@ -2429,6 +2430,9 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
     # 导航用**只有路径**的根：站点可能换端口、经反向代理换域名，
     # 而 `root` 那份绝对地址是给"贴给助手的那段话"用的（助手需要一个能直接打的地址）。
     path_root = f"/s/{token}"
+    # 只有构建产物存在时才由调用方传 app_url；没有就不给一个必 404 的链接。
+    app_link = (f' · <a href="{html.escape(app_url)}">打开学习工作台</a>'
+                if app_url else "")
     title = html.escape(str(public_task.get("title") or session["task_id"]))
     # 题面先保持原样：`relay` 整段会在模板里被 `html.escape` 一次。
     # 在这里先转一次会变成 `&amp;lt;`——学习者看到的是一串实体，而不是题面。
@@ -2546,7 +2550,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 {nav_html(path_root, "today")}
 <main>
 <h1>{title}</h1>
-<div class="muted">{subtitle}</div>
+<div class="muted">{subtitle}{app_link}</div>
 {head}
 {_retell_block(retell_pending, report_url)}
 {marked}

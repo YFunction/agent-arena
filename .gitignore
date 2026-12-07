@@ -54,3 +54,6 @@ android/.kotlin/
 # 试用包产物（scripts/make_trial_pack.py 生成，不进仓）
 dist/
 .pytest-tmp-run/
+
+# 本地 UI 预览截图
+web/previews/

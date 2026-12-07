@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { DiffViewer } from '../components/DiffViewer';
+import { PracticeCard } from '../components/ExperiencePanels';
 import { Button, Card, Tag } from '../components/Primitives';
 import type { ArenaBundle } from '../services/arenaApi';
 import { fetchAdminTaskQuality, revealHintStep, type SessionConfig, type TaskQuality } from '../services/arenaApi';
@@ -34,7 +35,9 @@ export const EvidencePage: React.FC<{ bundle: ArenaBundle; onBack: () => void }>
         <Card key={a.id}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <h3 style={{ fontSize: 'var(--text-h3)' }}>{a.title}</h3>
-            <Tag tone={a.state === 'pass' ? 'pass' : 'fail'}>{a.state.toUpperCase()}</Tag>
+            <Tag tone={a.state === 'pass' ? 'pass' : a.state === 'fail' ? 'fail' : a.state === 'blocked' ? 'warn' : 'neutral'}>
+              {a.state === 'pass' ? '通过' : a.state === 'fail' ? '未通过' : a.state === 'blocked' ? '受阻' : '未计分'}
+            </Tag>
           </div>
           <DiffViewer diffs={a.evidence.extra?.diffs} />
         </Card>
@@ -143,25 +146,23 @@ export const QualityPage: React.FC<{
 };
 
 export const SimpleFlowPage: React.FC<{
-  route: Extract<ScreenRoute, 'training' | 'reminder' | 'transfer'>;
+  route: Extract<ScreenRoute, 'training' | 'transfer'>;
   bundle: ArenaBundle;
   onBack: () => void;
 }> = ({ route, bundle, onBack }) => (
-  <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 820, marginInline: 'auto' }}>
-    <div className="page-heading" style={{ justifyContent: 'flex-end' }}>
-      <Button variant="secondary" onClick={onBack}>返回概览</Button>
-    </div>
-    <Card>
-      <h1 style={{ fontSize: 'var(--text-h1)' }}>
-        {route === 'training' && bundle.training.next.title}
-        {route === 'reminder' && bundle.reminder.headline}
-        {route === 'transfer' && '三步迁移变体验证'}
-      </h1>
-      <p style={{ marginTop: 12 }}>
-        {route === 'training' && `目标标准：${bundle.training.criterion} · ${bundle.training.next.asks.join('；')}`}
-        {route === 'reminder' && (bundle.reminder.notice ?? '按 FSRS 记忆曲线安排今日巩固任务。')}
-        {route === 'transfer' && '在不暴露测试输入的前提下，通过同类边界变体任务验证泛化能力。'}
-      </p>
-    </Card>
+  <div className="live-stack">
+    {route === 'training' ? (
+      <PracticeCard title={bundle.training.next.title}>
+        <p>{bundle.training.criterion}</p>
+        <ul className="arena-practice-asks">
+          {bundle.training.next.asks.map((ask) => <li key={ask}>{ask}</li>)}
+        </ul>
+      </PracticeCard>
+    ) : (
+      <PracticeCard title="迁移练习">
+        <p>用相同的解题思路处理一组新的边界情况。</p>
+      </PracticeCard>
+    )}
+    <div className="live-footer-links"><button type="button" onClick={onBack}>返回首页</button></div>
   </div>
 );
