@@ -38,8 +38,10 @@ Windows 双击根目录的 `preview.bat` 即可。
 from __future__ import annotations
 
 import argparse
+import atexit
 import os
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -71,12 +73,16 @@ def _default_db() -> Path:
 
 def _wait_until_up(url: str, seconds: float = 15.0) -> bool:
     deadline = time.time() + seconds
+    last_error: Exception | None = None
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(url, timeout=1):
                 return True
-        except (urllib.error.URLError, OSError):
+        except (urllib.error.URLError, OSError) as exc:
+            last_error = exc
             time.sleep(0.15)
+    if last_error:
+        print(f"健康检查失败：{last_error}")
     return False
 
 
@@ -88,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     ap = argparse.ArgumentParser(description="起服务并在浏览器里打开成品（本机预览）")
     ap.add_argument("--db", default=None, help="SQLite 路径；默认放在用户数据目录，不进仓库")
+    ap.add_argument("--fresh", action="store_true", help="使用一次性的空库，退出后自动删除")
     ap.add_argument("--port", type=int, default=8080, help="被占用时自动换一个")
     ap.add_argument("--task", default=DEFAULT_TASK)
     ap.add_argument("--user", default=PREVIEW_USER, help="掌握度/复习记在这个名字上，跨启动累积")
@@ -95,10 +102,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-demo", action="store_true", help="不预交演示答卷（报告页会空着）")
     ap.add_argument("--no-open", action="store_true", help="不起浏览器，只打印地址")
     args = ap.parse_args(argv)
+    if args.fresh and args.db:
+        ap.error("--fresh 和 --db 不能同时使用")
 
     from arena import hosting, submission_api  # noqa: PLC0415 - 延迟到设好 sys.path
 
-    db = Path(args.db) if args.db else _default_db()
+    if args.fresh:
+        fresh_dir = tempfile.TemporaryDirectory(prefix="agent-arena-preview-")
+        atexit.register(fresh_dir.cleanup)
+        db = Path(fresh_dir.name) / "preview.db"
+    else:
+        db = Path(args.db) if args.db else _default_db()
     db.parent.mkdir(parents=True, exist_ok=True)
     admin_token = args.admin_token or _random_token()
 
@@ -162,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        print("\n停掉了。库和已交的答卷都还在，下次双击接着看。")
+        print("\n停掉了。" + ("一次性演示库将自动删除。" if args.fresh else "库和已交的答卷都还在，下次双击接着看。"))
     finally:
         server.shutdown()
         server.server_close()

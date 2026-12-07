@@ -1,10 +1,14 @@
-# Agent Arena Web 界面初稿
+# Agent Arena Web
 
-本目录收录独立的 React/Vite 视觉样本。概览、报告、练习、队列及详情页默认展示 `src/data/mockAssets.ts` 的**离线样例**；这些数字、判据和练习内容不代表当前用户的真实状态。
+React 界面默认展示离线样例。输入会话 Token 后，界面会读取真实的概览、当前会话报告、练习、复习、证据、提示和迁移任务。在线请求失败时会显示错误与重试入口，不会沿用离线样例。
 
 ## 本地预览
 
-在仓库根目录运行：
+在仓库根目录开两个 PowerShell 窗口：
+
+```powershell
+python scripts/preview.py --fresh --no-open
+```
 
 ```powershell
 cd web
@@ -12,10 +16,15 @@ npm ci
 npm run dev
 ```
 
-打开 Vite 输出的本地地址。交付前运行 `npm run build`。Node.js 与 npm 需要预先安装；`node_modules/` 和 `dist/` 不提交。
+打开 Vite 打印的地址。点击顶部的「离线样例」，将第一窗口打印的「演示报告」地址中 `/s/` 与 `/report` 之间的 Token 填入，服务地址保持 `/api`，即可查看已交卷的真实数据。也可以使用「做题页」地址中的 Token，查看尚未交卷的空状态并亲自做题。交卷后回到 React 界面点击「刷新数据」。`--fresh` 会使用一次性数据库，停止预览后自动删除；去掉该参数则沿用用户数据目录中的演示库。
 
-## 与后端的当前边界
+Vite 默认把 `/api` 转发到 `http://127.0.0.1:8080`。如果预览脚本提示端口被占用并自动换端口，请把 `vite.config.ts` 的代理端口改成实际端口，重启 Vite。生产环境需要配置同源代理。
 
-顶部模式入口保留为接线占位。当前 Python `GET /s/{token}/dashboard` 返回 `learner`、`latest_submission`、`skill_states`、`review`、`recent_sessions`，**不返回**此样本所需的 `report`、`training`、`feynman`、`reminder` 数据包。输入会话令牌时，前端会明确提示数据结构不兼容，继续标记为离线样例；不会把样例冒充在线数据。
+报告只读取当前会话的提交。领取下一题、复习和迁移任务会返回真实做题页链接；提示按级领取。思路复盘目前通过后端完整报告页完成。管理员质量接口不在学习者界面显示。
 
-未来接线应按 [`docs/learner-backend-plan.md`](../docs/learner-backend-plan.md) 的真实接口逐页适配。开发模式下默认的 `/api` 由 Vite 转发至 `http://127.0.0.1:8000`，因此需先启动 Python 服务；生产部署需自行配置同源反向代理或后端 CORS。管理员质量页的查询需要管理口令。
+前端编译检查：
+
+```powershell
+cd web
+npm run build
+```

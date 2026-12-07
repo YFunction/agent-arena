@@ -34,7 +34,34 @@ android {
     buildFeatures {
         compose = true
     }
+
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/webAssets"))
 }
+
+val buildWeb by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("../web")
+    if (System.getProperty("os.name").startsWith("Windows")) {
+        commandLine("cmd", "/c", "npm", "run", "build")
+    } else {
+        commandLine("npm", "run", "build")
+    }
+    inputs.dir(rootProject.file("../web/src"))
+    inputs.dir(rootProject.file("../web/public"))
+    inputs.file(rootProject.file("../web/index.html"))
+    inputs.file(rootProject.file("../web/package.json"))
+    inputs.file(rootProject.file("../web/package-lock.json"))
+    inputs.file(rootProject.file("../web/tsconfig.json"))
+    inputs.file(rootProject.file("../web/vite.config.ts"))
+    outputs.dir(rootProject.file("../web/dist"))
+}
+
+val syncWebAssets by tasks.registering(Sync::class) {
+    dependsOn(buildWeb)
+    from(rootProject.file("../web/dist")) { into("web") }
+    into(layout.buildDirectory.dir("generated/webAssets"))
+}
+
+tasks.named("preBuild") { dependsOn(syncWebAssets) }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")

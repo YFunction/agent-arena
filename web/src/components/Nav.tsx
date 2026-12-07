@@ -5,26 +5,27 @@ import './ui.css';
 interface NavProps {
   current: ScreenRoute;
   onNavigate: (route: ScreenRoute) => void;
-  isLive: boolean;
+  mode: 'sample' | 'loading' | 'live' | 'error';
   onOpenSessionModal: () => void;
+  onRefresh?: () => void;
 }
 
 const BOTTOM_TABS: Array<{ id: ScreenRoute; label: string }> = [
-  { id: 'home', label: '概览' },
+  { id: 'home', label: '首页' },
   { id: 'report', label: '报告' },
   { id: 'journey', label: '练习' },
-  { id: 'reminder', label: '队列' },
+  { id: 'reminder', label: '复习' },
 ];
 
 const TabIcon: React.FC<{ route: ScreenRoute }> = ({ route }) => {
   const paths: Record<'home' | 'report' | 'journey' | 'reminder', React.ReactNode> = {
-    home: <><rect x="3.5" y="3.5" width="17" height="17" rx="5" /><path d="M8 13.5 11 16l5-7" /></>,
-    report: <><rect x="4" y="3.5" width="16" height="17" rx="3" /><path d="M8 8h8M8 12h8M8 16h5" /></>,
-    journey: <><path d="M4 17.5 10 11l3 3 7-7" /><path d="M15.5 7H20v4.5" /><path d="M4 21h16" /></>,
-    reminder: <><rect x="4" y="5" width="16" height="15" rx="3" /><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4" /></>,
+    home: <><path d="m3.5 10 8.5-7 8.5 7v9a1.5 1.5 0 0 1-1.5 1.5h-14A1.5 1.5 0 0 1 3.5 19v-9Z" /><path d="M9 20.5v-6h6v6" /></>,
+    report: <><rect x="5" y="3" width="14" height="18" rx="2.5" /><path d="M8.5 8h7M8.5 12h7M8.5 16h4.5" /></>,
+    journey: <><circle cx="12" cy="12" r="9" /><path d="m9 15 2-6 5-1-1 5-6 2Z" /></>,
+    reminder: <><rect x="3.5" y="5" width="17" height="16" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17m-11 5 2 2 3.5-4" /></>,
   };
   return (
-    <svg className="apple-bottom-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg className="apple-bottom-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {paths[route as keyof typeof paths]}
     </svg>
   );
@@ -33,8 +34,9 @@ const TabIcon: React.FC<{ route: ScreenRoute }> = ({ route }) => {
 export const Nav: React.FC<NavProps> = ({
   current,
   onNavigate,
-  isLive,
+  mode,
   onOpenSessionModal,
+  onRefresh,
 }) => {
   const activeTab =
     current === 'home' || current === 'report' || current === 'journey' || current === 'reminder'
@@ -42,27 +44,45 @@ export const Nav: React.FC<NavProps> = ({
       : current === 'evidence' || current === 'feynman'
       ? 'report'
       : 'journey';
+  const modeLabel = { sample: '预览', loading: '连接中', live: '已连接', error: '连接失败' }[mode];
+  const isHome = current === 'home';
+  const pageTitle: Record<ScreenRoute, string> = {
+    home: '你的进度', report: '报告', journey: '练习', reminder: '复习',
+    training: '下一题', transfer: '换题试试', hints: '提示',
+    evidence: '练习过程', feynman: '复盘思路',
+  };
 
   return (
     <>
-      <header className="apple-topbar">
+      <header className={`apple-topbar${isHome ? ' apple-topbar--home' : ''}`}>
         <div className="container apple-topbar__inner">
-          <span className="apple-topbar__title">Agent Arena</span>
+          <div className="arena-brand">
+            <span className="arena-brand__mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m5 17 7-12 7 12M8.5 14h7M4 20h16" />
+              </svg>
+            </span>
+            <span key={current} className="apple-topbar__title">{pageTitle[current]}</span>
+          </div>
+          <div className="apple-topbar__actions">
+          {isHome && mode === 'live' && onRefresh && <button type="button" className="apple-topbar__refresh" onClick={onRefresh} aria-label="刷新数据" title="刷新数据"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.1 6.2M20 4v7h-7" /></svg></button>}
           <button
             type="button"
-            className={`apple-topbar__session ${isLive ? 'apple-topbar__session--live' : ''}`}
-            aria-label={`切换数据模式：${isLive ? '在线会话' : '离线样例'}`}
+            className={`apple-topbar__session ${mode === 'live' ? 'apple-topbar__session--live' : ''}`}
+            aria-label={`切换数据模式：${modeLabel}`}
             onClick={onOpenSessionModal}
           >
             <span className="apple-topbar__status" aria-hidden="true" />
-            <span className="apple-topbar__mode">{isLive ? '在线会话' : '离线样例'}</span>
+            <span className="apple-topbar__mode">{modeLabel}</span>
             <svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m3.5 4.5 2.5 2.5 2.5-2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
+          </div>
         </div>
       </header>
 
       <nav className="apple-bottom-nav-wrap" aria-label="底部主导航">
-        <div className="apple-bottom-nav">
+        <div className="apple-bottom-nav" style={{ '--active-tab': BOTTOM_TABS.findIndex((tab) => tab.id === activeTab) } as React.CSSProperties}>
+          <span className="apple-bottom-nav__selection" aria-hidden="true" />
           {BOTTOM_TABS.map((tab) => (
             <button
               key={tab.id}

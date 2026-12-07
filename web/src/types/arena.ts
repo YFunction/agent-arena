@@ -7,8 +7,7 @@ export type ScreenRoute =
   | 'reminder'
   | 'evidence'
   | 'hints'
-  | 'transfer'
-  | 'quality';
+  | 'transfer';
 
 export type AssertionState = 'pass' | 'fail' | 'blocked' | 'unscored';
 
