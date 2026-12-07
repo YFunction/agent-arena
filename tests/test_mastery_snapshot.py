@@ -176,7 +176,7 @@ def test_criterion_migrate_from_real_v1_keeps_data_and_backfills(tmp_path):
                                       "unrecoverable_marks", "appeals",
                                       "sessions", "session_calls",
                                       "submissions.scoring_version", "recalls",
-                                       "practice_links", "session_hints",
+                                      "practice_links", "session_hints",
                                       "user_skill_deadlines"]
     assert result["backfilled"] == 3
     assert store.schema_version(conn) == store.SCHEMA_VERSION == 13
@@ -537,8 +537,8 @@ def test_v1_ddl_really_lacks_the_snapshot_table():
                                 + store.SCHEMA_SQL_V3 + store.SCHEMA_SQL_V5
                                 + store.SCHEMA_SQL_V6 + store.SCHEMA_SQL_V7
                                 + store.SCHEMA_SQL_V8 + store.SCHEMA_SQL_V10
-                                 + store.SCHEMA_SQL_V11 + store.SCHEMA_SQL_V12
-                                 + store.SCHEMA_SQL_V13)
+                                + store.SCHEMA_SQL_V11 + store.SCHEMA_SQL_V12
+                                + store.SCHEMA_SQL_V13)
 
 
 # --- round-88 外部回件：三条新锁 ----------------------------------------------

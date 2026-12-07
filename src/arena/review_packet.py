@@ -22,6 +22,7 @@ v1 评审包是手写的。三天后它里面的数字（`14 passed`、`权重 [
 ## 用法
 
     python src/arena/review_packet.py            # 生成 docs/review-packet.md
+    python src/arena/review_packet.py --parallel # 并行生成并显示测试进度（需 pytest-xdist）
     python src/arena/review_packet.py --check    # 只检查是否落后于 HEAD，落后则 exit 1
 """
 
@@ -264,7 +265,9 @@ def _pytest_cmd() -> tuple[list[str], str]:
     return cmd + label.split(), label
 
 
-def _pytest_result(fast: bool, anchor: str, count: int | None = None) -> str:
+def _pytest_result(
+    fast: bool, anchor: str, count: int | None = None, *, parallel: bool = False
+) -> str:
     """Q9：现场跑一遍测试，如实记录通过率；失败也照实写，不强行全绿。
 
     刻意不用 `_run()`：pytest 非零退出是**要被记录的结果**，不是生成失败。
@@ -298,12 +301,31 @@ def _pytest_result(fast: bool, anchor: str, count: int | None = None) -> str:
             "或显式传 test_result 重放已记录的那一行。"
         )
     cmd, mode = _pytest_cmd()
-    proc = subprocess.run(
-        cmd,
-        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        env=None if count is None else {**os.environ, COUNT_ENV: str(count)},
-    )
-    summary, total = _parse_pytest_summary(proc.stdout)
+    test_env = {k: v for k, v in os.environ.items() if k != "PYTHONIOENCODING"}
+    test_env["PYTHONUTF8"] = "1"
+    if count is not None:
+        test_env[COUNT_ENV] = str(count)
+    if parallel:
+        if mode == "串行":
+            raise PacketError("--parallel 需要安装 pytest-xdist")
+        with subprocess.Popen(
+            cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", env=test_env,
+        ) as proc:
+            assert proc.stdout is not None
+            lines = []
+            for line in proc.stdout:
+                print(line, end="", flush=True)
+                lines.append(line)
+            proc.wait()
+            stdout = "".join(lines)
+    else:
+        proc = subprocess.run(
+            cmd, cwd=ROOT, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=test_env,
+        )
+        stdout = proc.stdout
+    summary, total = _parse_pytest_summary(stdout)
     note = ""
     if mode != "串行":
         # 必须是**同一条行**的一部分：`TEST_RESULT_RE` 只抽「- 单元测试实测：…」那一整行，
@@ -498,7 +520,8 @@ def _check_core_facts(manual: str) -> None:
 
 
 def build(
-    ref: str = "HEAD", fast: bool = False, test_result: str | None = None
+    ref: str = "HEAD", fast: bool = False, test_result: str | None = None,
+    parallel: bool = False,
 ) -> tuple[str, str, str]:
     """返回 (正文, 正文指纹, 快照 sha)。正文不含时间戳，保证同样输入产出同样指纹。
 
@@ -522,7 +545,8 @@ def build(
     line = (
         test_result
         if test_result is not None
-        else _pytest_result(fast, _git_sha(ref), tests)
+        else (_pytest_result(fast, _git_sha(ref), tests, parallel=True)
+              if parallel else _pytest_result(fast, _git_sha(ref), tests))
     )
     body = manual
     body = body.replace("{{AUTO_SNAPSHOT}}", _snapshot(ref, line, tests))
@@ -539,12 +563,15 @@ def build(
     return body, digest, _git_sha(ref)
 
 
-def write_packet(out: Path, fast: bool = False, test_result: str | None = None) -> None:
+def write_packet(
+    out: Path, fast: bool = False, test_result: str | None = None,
+    parallel: bool = False,
+) -> None:
     """`test_result` 供测试构造特定记录（例如造一份「带失败记录」的包）。
 
     产品路径不传它——真实生成时永远现场跑测试，否则就退化成自欺。
     """
-    body, digest, snap = build(fast=fast, test_result=test_result)
+    body, digest, snap = build(fast=fast, test_result=test_result, parallel=parallel)
     stamp = datetime.now().astimezone().isoformat(timespec="seconds")
     meta = f"<!-- packet-sha256={digest} snapshot-sha={snap} generated={stamp} -->"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -575,9 +602,12 @@ def _verify_recorded_run(recorded_line: str) -> int:
     rec_total_n = int(rec_total.group(1))
 
     cmd, _mode = _pytest_cmd()  # 与生成同一条命令，否则会自己造出假 STALE
+    test_env = {k: v for k, v in os.environ.items() if k != "PYTHONIOENCODING"}
+    test_env["PYTHONUTF8"] = "1"
     proc = subprocess.run(
         cmd,
         cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        env=test_env,
     )
     summary, now_total = _parse_pytest_summary(proc.stdout)
     now_failed = _FAILED_RE.search(summary)
@@ -698,16 +728,20 @@ def main(argv: list[str] | None = None) -> int:
         help="配合 --check：重跑一遍 pytest，复核包内实测记录是否仍成立（约 2 分钟）",
     )
     ap.add_argument("--fast", action="store_true", help="跳过测试执行，只收集用例数（本地迭代用）")
+    ap.add_argument("--parallel", action="store_true", help="并行运行测试并实时显示进度（需 pytest-xdist）")
     args = ap.parse_args(argv)
 
     if args.full and not args.check:
         print("FAIL: --full 只用于 --check（生成时本来就跑测试，无需 --full）", file=sys.stderr)
         return 1
+    if args.parallel and args.check:
+        print("FAIL: --parallel 只用于生成评审包", file=sys.stderr)
+        return 1
 
     try:
         if args.check:
             return check(Path(args.out), full=args.full)
-        write_packet(Path(args.out), fast=args.fast)
+        write_packet(Path(args.out), fast=args.fast, parallel=args.parallel)
     except PacketError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
