@@ -193,6 +193,7 @@ export const LiveExperience: React.FC<{
         {report && <button type="button" onClick={() => onNavigate('feynman')}>复盘思路 <ArrowIcon /></button>}
       </div>
     </details>}
+    {(!data.hints || !data.transfer) && <p className="live-feedback" role="status">部分练习方式暂不可用，请稍后重新打开页面。</p>}
     {actionFeedback}
   </div>;
 
