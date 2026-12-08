@@ -231,9 +231,9 @@ private fun JSONObject?.toMap(): Map<String, String> {
 
 fun stateLabel(state: String): String = when (state) {
     "pass" -> "通过"
-    "fail" -> "失败"
-    "blocked" -> "受阻"
-    "unscored" -> "未计分"
+    "fail" -> "未通过"
+    "blocked" -> "没跑完"
+    "unscored" -> "证据不足"
     else -> state
 }
 

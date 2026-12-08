@@ -2,7 +2,7 @@
 
 > 状态：**v0.9（2026-12-08 / 双轨 schema 编号对账。`SCHEMA_VERSION` 仍为 13，但版本号含义
 > 按 A 线 main 统一：v11 = `user_skill_deadlines`（A 线，见 §5.9），v12 = `practice_links`，
-> v13 = `session_hints`。B 线旧库（v11 装的是 practice_links、缺 deadlines）由
+> v13 = `session_hints`。双轨旧库若版本号已到、对应表却缺失，由
 > `store._reconcile_legacy_b_layout()` 按真实表名补齐；迁移仍是单向。旧表一个字段没动、没删。
 > 上一版：**v0.8（2026-12-03 / B-09b ①：`SCHEMA_VERSION` 12→13。新增第十八张表
 > `user_skill_deadlines`（每人每技能的截止，见 §5.9）。旧表一个字段没动、没删；

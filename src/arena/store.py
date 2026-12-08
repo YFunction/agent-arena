@@ -481,26 +481,25 @@ def _apply_step(conn: sqlite3.Connection, step: int) -> None:
 
 
 def _reconcile_legacy_b_layout(conn: sqlite3.Connection, current: int) -> list[str]:
-    """按磁盘上真实存在的表，补 B 线旧版布局缺的 A 线 v11 表。
+    """按磁盘上的表名修复双轨旧库，版本号已到但相应表缺失的情况。
 
     2026-12-03 的合并（687c2e6）曾把 A 线的 `user_skill_deadlines` 从 v11 挪到
-    v13，把 v11/v12 让给 `practice_links` / `session_hints`。只按 `user_version`
-    迁移时，这种旧库会被当成"v11 已经是 A 线布局"：补 12/13 后账本记成 13，
-    但磁盘上从来没有 deadlines 表。这里先看表名：只要看到 B 线旧表、却没有
-    deadlines，就补上 v11 的 DDL；后续正常步骤再补 12/13。幂等，且只在 current>=11
-    时触发（v1–v10 的库还没有这些表，不应该提前建）。
+    v13，把 v11/v12 让给 `practice_links` / `session_hints`。另有 A 线 v11 库
+    被旧 B 线代码升到 v13 后缺 `practice_links` 的交叉路径。只检查版本号会漏表；
+    对已记录的步骤逐一核对真实表名，缺哪张就只补哪张。未到的版本仍交给正常迁移。
     """
     if current < 11:
         return []
     names = {str(row[0]) for row in conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
     )}
-    if "user_skill_deadlines" in names:
-        return []
-    if not ({"practice_links", "session_hints"} & names):
-        return []
-    conn.executescript(SCHEMA_SQL_V11)
-    return ["user_skill_deadlines"]
+    added = []
+    for step in range(11, min(current, SCHEMA_VERSION) + 1):
+        table = MIGRATION_STEPS[step][1][0]
+        if table not in names:
+            _apply_step(conn, step)
+            added.append(table)
+    return added
 
 
 # 需要 JSON 编解码的列：写库前 dumps，读库后 loads（NULL 保持 NULL，不转成空数组）。

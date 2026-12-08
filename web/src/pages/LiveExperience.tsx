@@ -231,8 +231,12 @@ export const LiveExperience: React.FC<{
       </Card>
       {data.evidence.assertions.map((item) => <Card key={item.id}>
         <div className="live-row"><h2>{item.title}</h2><Tag tone={ASSERTION_TONE[item.state]}>{ASSERTION_LABEL[item.state]}</Tag></div>
-        <p>{item.call_indices.length ? `关联调用：${item.call_indices.join('、')}` : '没有可确认的调用关联'}</p>
-        {item.note && <p>{item.note}</p>}
+        {item.state === 'unscored'
+          ? <p>这项缺少可判定的证据，不作错误归因。</p>
+          : <>
+            <p>{item.call_indices.length ? `关联调用：${item.call_indices.join('、')}` : '没有可确认的调用关联'}</p>
+            {item.note && <p>{item.note}</p>}
+          </>}
       </Card>)}
     </>}
   </div>;

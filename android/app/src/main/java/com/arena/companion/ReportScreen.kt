@@ -140,7 +140,7 @@ private fun PageHead(r: Report) {
         Spacer(Modifier.height(8.dp))
         Text("诊断报告", style = TH1)
         Text("每一次尝试，都让下一步更清晰。", style = TSmall)
-        Text("${r.taskId} · ${r.evaluatedAt}", style = TMicro)
+        Text("评测时间 · ${r.evaluatedAt}", style = TMicro)
     }
 }
 
@@ -359,7 +359,7 @@ private fun AssertionItem(a: AssertionRow) {
 
         // 失败项：每条错误模式一句人话。句子由报告下发（数字来自本次证据），
         // 页面不改写、不补句——改写一句就可能把「这一步没做」说成「你不行」。
-        a.notes.forEach { note ->
+        a.notes.takeUnless { a.state == "unscored" }?.forEach { note ->
             Spacer(Modifier.height(8.dp))
             Column(Modifier.padding(start = 18.dp)) {
                 Text(
@@ -374,7 +374,7 @@ private fun AssertionItem(a: AssertionRow) {
             }
         }
 
-        if (a.diffs.isNotEmpty()) {
+        if (a.state != "unscored" && a.diffs.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Column(
                 Modifier
@@ -389,12 +389,12 @@ private fun AssertionItem(a: AssertionRow) {
             }
         }
 
-        a.why?.let {
+        a.why?.takeUnless { a.state == "unscored" }?.let {
             Spacer(Modifier.height(6.dp))
             Text("原因：$it", style = TSmall, modifier = Modifier.padding(start = 18.dp))
         }
 
-        a.note?.let {
+        a.note?.takeUnless { a.state == "unscored" }?.let {
             Spacer(Modifier.height(6.dp))
             Text(it, style = TMicro, modifier = Modifier.padding(start = 18.dp))
         }
@@ -403,7 +403,7 @@ private fun AssertionItem(a: AssertionRow) {
         // 学生读不懂，也会让页面看起来像技术日志。要追 ID 请看报告 JSON。
         Spacer(Modifier.height(6.dp))
         Text(
-            listOfNotNull(stateLabel(a.state), a.skillLabel?.let { "归因 $it" }).joinToString(" · "),
+            listOfNotNull(stateLabel(a.state), a.skillLabel?.takeUnless { a.state == "unscored" }?.let { "归因 $it" }).joinToString(" · "),
             style = TMicro,
             modifier = Modifier.padding(start = 18.dp),
         )
@@ -425,7 +425,10 @@ private fun DiffLine(d: DiffRow) {
 @Composable
 private fun StatusDot(state: String) {
     Box(
-        Modifier.size(8.dp).clip(PillShape).background(stateTone(state)),
+        Modifier.size(8.dp).clip(PillShape).then(
+            if (state == "unscored") Modifier.border(1.dp, stateTone(state), PillShape)
+            else Modifier.background(stateTone(state))
+        ),
     )
 }
 
@@ -683,6 +686,6 @@ private fun EmptyNote(text: String) {
 private fun stateTone(state: String): Color = when (state) {
     "pass" -> Pass
     "fail" -> Fail
-    "blocked" -> Warn
+    "blocked" -> Ink2
     else -> Ink3
 }
