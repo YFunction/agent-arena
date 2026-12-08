@@ -206,7 +206,7 @@ export const LiveExperience: React.FC<{
 
   if (route === 'reminder') return <div className="live-stack">
     <header className="live-page-header"><h1>复习</h1></header>
-    {!review || review.empty ? <Card className="live-empty"><h2>{review?.headline ?? '今日暂无复习安排'}</h2><p>去练习新题目，积累复习内容吧。</p><Button onClick={() => onNavigate('journey')}>去练习 <span aria-hidden="true">→</span></Button></Card> :
+    {!review ? <Card className="live-empty"><h2>复习数据暂不可用</h2><p>稍后重新打开页面查看。</p></Card> : review.empty ? <Card className="live-empty"><h2>{review.headline}</h2><p>去练习新题目，积累复习内容吧。</p><Button onClick={() => onNavigate('journey')}>去练习 <span aria-hidden="true">→</span></Button></Card> :
       <ReviewQueue
         tasks={review.today.map((item) => ({
           id: item.review_id,

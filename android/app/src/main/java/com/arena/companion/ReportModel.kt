@@ -113,10 +113,10 @@ fun parseReport(text: String): Report {
         val patterns = o.optJSONArray("patterns").toStringList()
         Gap(
             skillId = skillId,
-            skillLabel = skillLabels[skillId] ?: skillId,
+            skillLabel = skillLabels[skillId] ?: "技能名称无数据",
             failedAssertions = o.optJSONArray("failed_assertions").toStringList(),
             patterns = patterns,
-            patternLabels = patterns.map { patternLabels[it] ?: it },
+            patternLabels = patterns.map { patternLabels[it] ?: "错误模式名称无数据" },
             weightLost = o.optDouble("weight_lost", 0.0),
         )
     }
@@ -134,10 +134,8 @@ fun parseReport(text: String): Report {
             layer = o.optString("layer"),
             weight = o.optDouble("weight", 0.0),
             skillId = skillId,
-            skillLabel = skillId?.let { skillLabels[it] ?: it },
-            // 标题由报告下发（按断言 type 翻的中文）。旧报告没有这个键时退回 id，
-            // 那只是兼容路径：新报告一律带 title。
-            title = o.optString("title").takeIf { it.isNotBlank() } ?: id,
+            skillLabel = skillId?.let { skillLabels[it] ?: "技能名称无数据" },
+            title = o.optString("title").takeIf { it.isNotBlank() } ?: "判据名称无数据",
             notes = parsePatternNotes(o.optJSONArray("pattern_notes"), patternLabels),
             note = if (o.isNull("note")) null else o.optString("note"),
             diffs = parseDiffs(extra, fieldLabels),
@@ -173,7 +171,7 @@ private fun parsePatternNotes(arr: JSONArray?, labels: Map<String, String>): Lis
         if (text.isBlank()) return@mapNotNull null
         PatternNote(
             patternId = pid,
-            label = labels[pid] ?: pid,
+            label = labels[pid] ?: "错误模式名称无数据",
             text = text,
             hint = o.optString("hint").takeIf { it.isNotBlank() },
         )
@@ -186,7 +184,7 @@ private fun parseDiffs(extra: JSONObject?, fieldLabels: Map<String, String>): Li
         val d = arr.optJSONObject(i) ?: return@mapNotNull null
         val field = d.optString("field")
         DiffRow(
-            field = fieldLabels[field] ?: field,
+            field = fieldLabels[field] ?: "字段名称无数据",
             expected = cell(d.opt("expected")),
             actual = cell(d.opt("actual")),
         )
