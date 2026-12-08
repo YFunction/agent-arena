@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DiffViewer } from './components/DiffViewer';
+import { ASSERTION_LABEL } from './components/assertionState';
 import { PracticeCard, ReportSummary, ReviewQueue } from './components/ExperiencePanels';
 import { Modal } from './components/Modal';
 import { Nav } from './components/Nav';
@@ -239,7 +240,7 @@ export const App: React.FC = () => {
               result={sampleIssues.length ? `${sampleIssues.length} 项未通过` : '全部通过'}
             />
             {sampleIssues.length > 0 && <section className="live-report-section"><h2>未通过</h2><div className="live-issue-list">
-              {sampleIssues.map((item) => <details key={item.id} className="live-issue"><summary><span className={`live-state-dot live-state-dot--${item.state}`} aria-hidden="true" /><span className="live-issue__title">{item.title}{item.state !== 'fail' && <small>{item.state === 'blocked' ? '受阻' : '未计分'}</small>}</span><ChevronIcon /></summary>
+              {sampleIssues.map((item) => <details key={item.id} className="live-issue"><summary><span className={`live-state-dot live-state-dot--${item.state}`} aria-hidden="true" /><span className="live-issue__title">{item.title}{item.state !== 'fail' && <small>{ASSERTION_LABEL[item.state]}</small>}</span><ChevronIcon /></summary>
                 <div className="live-issue__detail">{item.pattern_notes.map((note) => <p key={note.pattern_id}>{note.text}</p>)}<DiffViewer diffs={item.evidence.extra?.diffs} /></div>
               </details>)}
             </div></section>}

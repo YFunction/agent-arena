@@ -21,6 +21,11 @@
   --color-status-fail-bg: rgba(204, 65, 72, 0.09);
   --color-status-warn: #a66a19;
   --color-status-warn-bg: rgba(166, 106, 25, 0.1);
+  /* 四态四档：blocked 与 unscored 各有语义位，不能落到 warn / neutral。 */
+  --color-status-blocked: #334155;
+  --color-status-blocked-bg: #eef2f7;
+  --color-status-unscored: #4b5563;
+  --color-status-unscored-bg: #f3f4f6;
 
   --color-border-hairline: rgba(0, 0, 0, 0.08);
   --color-border-subtle: rgba(0, 0, 0, 0.05);

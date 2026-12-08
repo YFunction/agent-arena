@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PracticeCard, ReportSummary, ReviewQueue } from '../components/ExperiencePanels';
 import { Button, Card, Tag } from '../components/Primitives';
+import { ASSERTION_LABEL, ASSERTION_TONE } from '../components/assertionState';
 import { TaskDeck, type TaskDeckCard } from '../components/TaskDeck';
 import { DiffViewer } from '../components/DiffViewer';
 import { RecallPage } from './RecallPage';
@@ -12,14 +13,9 @@ import {
   type SessionConfig,
   type StartedSession,
 } from '../services/arenaApi';
-import type { AssertionState, ScreenRoute } from '../types/arena';
+import type { ScreenRoute } from '../types/arena';
 
-const STATE_LABEL: Record<AssertionState, string> = {
-  pass: '通过', fail: '未通过', blocked: '受阻', unscored: '未计分',
-};
-const STATE_TONE: Record<AssertionState, 'pass' | 'fail' | 'warn' | 'neutral'> = {
-  pass: 'pass', fail: 'fail', blocked: 'warn', unscored: 'neutral',
-};
+type LiveAssertion = NonNullable<LiveSessionData['report']>['assertions'][number];
 
 function percent(ratio: number): string {
   return `${Math.round(ratio * 100)}%`;
@@ -45,13 +41,22 @@ export const LiveExperience: React.FC<{
   const skillsListRef = useRef<HTMLDivElement>(null);
   const review = data.practice.review ?? data.dashboard.review;
   const report = data.report;
-  const issues = report?.assertions.filter((item) => item.state !== 'pass') ?? [];
+  const failed = report?.assertions.filter((item) => item.state === 'fail') ?? [];
+  const blocked = report?.assertions.filter((item) => item.state === 'blocked') ?? [];
+  const unscored = report?.assertions.filter((item) => item.state === 'unscored') ?? [];
   const passed = report?.assertions.filter((item) => item.state === 'pass') ?? [];
-  const failedCount = issues.filter((item) => item.state === 'fail').length;
-  const pendingCount = issues.length - failedCount;
-  const resultLine = failedCount
-    ? `${failedCount} 项未通过${pendingCount ? `，${pendingCount} 项未判定` : ''}`
-    : pendingCount ? `${pendingCount} 项未判定` : '全部通过';
+  // 两种“没判”不能合并成“未判定”：blocked 是流程没跑完（可归因），
+  // unscored 是平台缺证据（禁止归因）。分开数、分开写。
+  const resultLine = [
+    failed.length ? `${failed.length} 项未通过` : '',
+    blocked.length ? `${blocked.length} 项没跑完` : '',
+    unscored.length ? `${unscored.length} 项证据不足` : '',
+  ].filter(Boolean).join('，') || '全部通过';
+  const issueGroups = ([
+    { state: 'fail' as const, label: '未通过', items: failed },
+    { state: 'blocked' as const, label: '没跑完', items: blocked },
+    { state: 'unscored' as const, label: '证据不足', items: unscored },
+  ]).filter((group) => group.items.length > 0);
   const reviewCount = review?.today.length ?? 0;
   const sessionUrl = `${session.baseUrl.replace(/\/$/, '')}/s/${encodeURIComponent(session.token)}`;
   const reviewCards: TaskDeckCard[] = reviewCount ? review!.today.map((item, index) => ({
@@ -148,16 +153,22 @@ export const LiveExperience: React.FC<{
         score={percent(report.score.ratio)}
         result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
       />
-      {issues.length > 0 && <section className="live-report-section"><h2>{pendingCount ? '未通过与未判定' : '未通过'}</h2>
-        <div className="live-issue-list">{issues.map((item) => <details key={item.id} className="live-issue">
-          <summary><span className={`live-state-dot live-state-dot--${item.state}`} aria-hidden="true" /><span className="live-issue__title">{item.title}{pendingCount > 0 && <small>{STATE_LABEL[item.state]}</small>}</span><ChevronIcon /></summary>
+      {issueGroups.map((group) => <section key={group.state} className="live-report-section">
+        <h2>{group.label}</h2>
+        <div className="live-issue-list">{group.items.map((item) => <details key={item.id} className="live-issue">
+          <summary><span className={`live-state-dot live-state-dot--${item.state}`} aria-hidden="true" /><span className="live-issue__title">{item.title}</span><ChevronIcon /></summary>
           <div className="live-issue__detail">
-            {item.note && <p>{item.note}</p>}
-            {item.evidence?.observed !== undefined && <div className="live-evidence"><span>观察到的情况</span><pre>{readable(item.evidence.observed)}</pre></div>}
-            <DiffViewer diffs={item.evidence?.extra?.diffs} />
+            {group.state === 'unscored'
+              ? <p>这一项这次没判——缺的是证据，不是你会不会。</p>
+              : <>
+                {group.state === 'blocked' && <p>这一项没轮到判：它前面那项没过。</p>}
+                {item.note && item.note !== ASSERTION_LABEL.blocked && <p>{item.note}</p>}
+                {item.evidence?.observed != null && <div className="live-evidence"><span>观察到的情况</span><pre>{readable(item.evidence.observed)}</pre></div>}
+                <DiffViewer diffs={item.evidence?.extra?.diffs} />
+              </>}
           </div>
         </details>)}</div>
-      </section>}
+      </section>)}
       {passed.length > 0 && <details className="live-disclosure live-passed"><summary><span>已通过 {passed.length} 项</span><ChevronIcon /></summary>
         <ul>{passed.map((item) => <li key={item.id}>{item.title}</li>)}</ul>
       </details>}
@@ -219,7 +230,7 @@ export const LiveExperience: React.FC<{
         </div>)}</div>
       </Card>
       {data.evidence.assertions.map((item) => <Card key={item.id}>
-        <div className="live-row"><h2>{item.title}</h2><Tag tone={STATE_TONE[item.state]}>{STATE_LABEL[item.state]}</Tag></div>
+        <div className="live-row"><h2>{item.title}</h2><Tag tone={ASSERTION_TONE[item.state]}>{ASSERTION_LABEL[item.state]}</Tag></div>
         <p>{item.call_indices.length ? `关联调用：${item.call_indices.join('、')}` : '没有可确认的调用关联'}</p>
         {item.note && <p>{item.note}</p>}
       </Card>)}

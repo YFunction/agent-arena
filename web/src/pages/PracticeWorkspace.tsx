@@ -86,7 +86,7 @@ export const PracticeWorkspace: React.FC<{
 
   return (
     <div className="workspace-stack">
-      <header className="live-page-header">
+      <header className="workspace-header">
         <h1>{data.task.title}</h1>
         <Button variant="secondary" disabled={submitting || calling || isSubmitted} onClick={handleSubmit}>{isSubmitted ? '已交卷' : submitting ? '交卷中...' : '交卷'}</Button>
       </header>

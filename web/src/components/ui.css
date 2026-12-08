@@ -269,7 +269,9 @@
 
 .apple-tag--pass { background: var(--color-status-pass-bg); color: var(--color-status-pass); }
 .apple-tag--fail { background: var(--color-status-fail-bg); color: var(--color-status-fail); }
+.apple-tag--blocked { background: var(--color-status-blocked-bg); color: var(--color-status-blocked); }
 .apple-tag--warn { background: var(--color-status-warn-bg); color: var(--color-status-warn); }
+.apple-tag--unscored { background: var(--color-status-unscored-bg); color: var(--color-status-unscored); }
 .apple-tag--neutral { background: var(--color-bg-subtle); color: var(--color-text-secondary); }
 
 .apple-input {
@@ -337,7 +339,9 @@
 .live-issue[open] > summary .live-chevron { transform: rotate(180deg); }
 .live-state-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--color-text-tertiary); }
 .live-state-dot--fail { background: var(--color-status-fail); }
-.live-state-dot--blocked { background: var(--color-status-warn); }
+.live-state-dot--blocked { background: var(--color-status-blocked); }
+/* 证据不足用空心环：和 blocked 的实心深灰、fail 的实心红都不是同一个图标。 */
+.live-state-dot--unscored { background: transparent; border: 1.5px solid var(--color-status-unscored); }
 .live-issue__title { display: grid; gap: 3px; flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.35; }
 .live-issue__title small { color: var(--color-text-secondary); font-size: 12px; font-weight: 400; }
 .live-issue__detail { display: grid; gap: 12px; padding: 0 22px 20px 44px; color: var(--color-text-secondary); font-size: 14px; }

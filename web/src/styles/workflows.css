@@ -4,7 +4,33 @@
   gap: 16px;
   max-width: 650px;
   margin: 0 auto;
-  padding-bottom: 40px;
+  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+}
+
+/* 工作台标题是题目名，不能沿用移动端“页面标题已在顶栏”的隐藏规则。 */
+.workspace-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workspace-header h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(20px, 5.2vw, 26px);
+  line-height: 1.25;
+  letter-spacing: var(--tracking-snug);
+}
+
+.workspace-header > .apple-btn {
+  flex: none;
+  margin-left: auto;
+}
+
+@media (max-width: 600px) {
+  .workspace-header h1 { display: block; }
 }
 
 .tool-list {

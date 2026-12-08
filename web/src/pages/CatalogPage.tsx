@@ -69,7 +69,7 @@ export const CatalogPage: React.FC<{
             <div key={task.task_id} className="task-card">
               <div className="task-info">
                 <h3>{task.title}</h3>
-                <p>难度 {task.difficulty} · {task.family_label}</p>
+                <p>{task.difficulty == null ? '难度 无数据' : `难度 ${task.difficulty}`}{task.family_label ? ` · ${task.family_label}` : ''}</p>
                 <div style={{ marginTop: 6 }}>
                   <Tag tone={task.state === 'passed' ? 'pass' : task.state === 'open' ? 'warn' : 'neutral'}>{STATE_LABELS[task.state]}</Tag>
                 </div>

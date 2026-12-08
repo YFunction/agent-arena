@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { DiffViewer } from '../components/DiffViewer';
 import { PracticeCard } from '../components/ExperiencePanels';
 import { Button, Card, Tag } from '../components/Primitives';
+import { ASSERTION_LABEL, ASSERTION_TONE } from '../components/assertionState';
 import type { ArenaBundle } from '../services/arenaApi';
 import { fetchAdminTaskQuality, revealHintStep, type SessionConfig, type TaskQuality } from '../services/arenaApi';
 import type { ScreenRoute } from '../types/arena';
@@ -35,11 +36,9 @@ export const EvidencePage: React.FC<{ bundle: ArenaBundle; onBack: () => void }>
         <Card key={a.id}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <h3 style={{ fontSize: 'var(--text-h3)' }}>{a.title}</h3>
-            <Tag tone={a.state === 'pass' ? 'pass' : a.state === 'fail' ? 'fail' : a.state === 'blocked' ? 'warn' : 'neutral'}>
-              {a.state === 'pass' ? '通过' : a.state === 'fail' ? '未通过' : a.state === 'blocked' ? '受阻' : '未计分'}
-            </Tag>
+            <Tag tone={ASSERTION_TONE[a.state]}>{ASSERTION_LABEL[a.state]}</Tag>
           </div>
-          <DiffViewer diffs={a.evidence.extra?.diffs} />
+          {a.state !== 'unscored' && <DiffViewer diffs={a.evidence.extra?.diffs} />}
         </Card>
       ))}
     </div>
