@@ -124,6 +124,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import secrets
 import socket
 import subprocess
@@ -893,8 +894,19 @@ class _Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def _base_url(self) -> str:
-        """给页面拼绝对地址。用 `Host` 头——它由请求方给，但只影响他自己看到的链接，
-        不会改变服务行为；反过来写死 `127.0.0.1` 则会让托管后的页面把地址写错。"""
+        """给页面拼绝对地址。
+
+        默认用 `Host` 头——它由请求方给，但只影响他自己看到的链接，不会改变服务行为；
+        反过来写死 `127.0.0.1` 则会让托管后的页面把地址写错。**换端口、走反代都不会错**，
+        这一点靠的正是"跟着请求走"，所以默认值不能改。
+
+        `ARENA_PUBLIC_BASE_URL` 是**覆盖项**（B-103 / 决策书 v1.1 §7.2）：只有服务挂在
+        与学生实际访问地址不一致的位置时才设它——反代改了域名、或者将来把链接指到新界面。
+        不设时行为与以前逐字一致（`tests/test_submission_api.py` 两条用例各锁一边）。
+        """
+        override = os.environ.get("ARENA_PUBLIC_BASE_URL", "").strip()
+        if override:
+            return override.rstrip("/")
         host = self.headers.get("Host")
         if not host:
             h, port = self.server.server_address[:2]

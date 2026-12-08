@@ -3779,21 +3779,22 @@
      「证据 ≤2 次点击」两句。拿不存在的清单当门禁，门永远打不开 ⇒ 列为待办（见下）。
 - **已具备、无需再改的**：`enroll` / `mint` 早就带 `--base-url`（`hosting.py:811` required；
   `mint` 默认 `http://127.0.0.1:8080`），"链接地址可配置"这件事在离线发链接这条路上**已经满足**。
-  只剩一处：运行中服务器的绝对地址来自 `Host` 头（`submission_api.py:895`），将来要把链接指到
-  新界面需要一个**覆盖项**——登记为待办，**不现在改**：改成配置优先会破坏"换端口/走反代也对"。
+- **已落地（本轮）**：运行中服务器的绝对地址默认仍取 `Host` 头（换端口、走反代都不会写错），
+  新增覆盖项 `ARENA_PUBLIC_BASE_URL`（`submission_api.py:_base_url`）——只在显式设了环境变量时生效，
+  末尾斜杠会被吃掉。两条用例各锁一边：`test_urls_follow_the_host_header_by_default`
+  （不设 = 跟 `Host`）与 `test_public_base_url_env_overrides_the_host_header`（设了 = 用它，
+  且 `url` / `tools_url` 都跟着变）。**可覆盖 ≠ 配置优先**，这是决策书 v1.1 §7.2 的原话。
 - **页与依赖（复核过的事实）**：七页渲染点分别在 `hosting.py` 的 `render_landing`(2319) /
   `render_manual_page`(1868) / `render_guide_page`(2117) / `render_mastery_page`(1432) /
   `render_review_page`(2256) / `render_problems_page`(1665) 与 `report_html.render_html`；
   锁 HTML 行为的测试 **1996 行**（report_html 406 + personal_pages 581 + manual_mode 308 +
   landing_columns 194 + report_layout 191 + shell 204 + ui_layer 112）。
 - **待办（未做，别当成已做）**：
-  - **B-103a**：把「视觉与语义验收清单」写成文件（临时名 `docs/ui-acceptance.md`），
-    逐条可判定：四态黑白可分、`unscored` 零红零归因、证据 ≤2 次点击、缺失不冒 0、不排名、
-    页面不出现机器码、三档断点截图一致。**没有这份清单，退役门禁 ① 无法判定。**
-  - **B-103b**：给 `web/` 加最小红线测试（四态标签、`unscored` 不显示归因、375/900/1440 截图）。
-    现状 `package.json` 只有 `dev/build/preview`，**零测试** ⇒ 退役门禁 ④「同等强度替代」
-    永不可满足，写进文档只会变成安慰。
-  - **B-103c**：`ARENA_PUBLIC_BASE_URL` 覆盖项（默认仍用 `Host` 头），等真要指新界面时再做。
+  - **B-103a**：三条最小红线测试（四态标签齐且后两态不共用图标 / `unscored` 零红零归因 /
+    1280·1000·375 三档布局不破）——归 B 线，作为退役流程的第一块砖。**没有这三条不启动任何删页动作。**
+    更完整的验收清单可以在三条之外追加，但不得以"清单还没写完"为由推迟这三条。
+  - **B-103b**：`web/` 侧落成上述三条（Playwright 截图 + 文本断言，或最小 RTL）。
+    现状 `package.json` 只有 `dev/build/preview`，**零测试**。
 - **判据**：本节与 `COLLABORATION.md` §11 的措辞必须一致（冻结三条、四条门禁、七页计数）；
   `python scripts/push_gate.py` 与全量测试不受影响（纯文档改动）。
 
