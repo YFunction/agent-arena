@@ -68,6 +68,7 @@ data class Report(
     val gaps: List<Gap>,
     val assertions: List<AssertionRow>,
     val processMissing: Boolean,
+    val countsTowardMastery: Boolean,
     /**
      * 评测管线写下的判定说明（`notes`）。这些句子是**判定的一部分**，不是装饰：
      * 例如「本次不计能力分、不计入掌握度，**不视为能力不足**」——缺了它，
@@ -145,6 +146,7 @@ fun parseReport(text: String): Report {
 
     val sub = root.getJSONObject("submission")
     val pf = root.getJSONObject("process_fact")
+    val attribution = root.getJSONObject("report_attribution")
     return Report(
         taskId = sub.getString("task_id"),
         submissionId = sub.getString("submission_id"),
@@ -158,6 +160,7 @@ fun parseReport(text: String): Report {
         gaps = gaps,
         assertions = assertions,
         processMissing = pf.getBoolean("missing"),
+        countsTowardMastery = attribution.getBoolean("counts_toward_mastery"),
         notes = root.optJSONArray("notes").toStringList(),
     )
 }

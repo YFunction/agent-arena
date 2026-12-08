@@ -118,7 +118,7 @@ fun ReportScreen(
         item { SectionHead("断言明细", "共 ${report.assertions.size} 条") }
         item { AssertionListCard(report.assertions) }
 
-        item { ProcessBanner(report.processMissing) }
+        item { ProcessBanner(report.processMissing, report.countsTowardMastery) }
         plan?.let { item { NextStepCard(it, onOpenTraining, onOpenFeynman) } }
         reminder?.let { item { ReminderEntryCard(it, onOpenReminder) } }
         item { ProvenanceCard(report) }
@@ -148,7 +148,7 @@ private fun PageHead(r: Report) {
 
 @Composable
 private fun ScorePanel(r: Report) {
-    val tone = ratioTone(r.ratio, r.disqualified, r.voided)
+    val tone = if (r.countsTowardMastery) ratioTone(r.ratio, r.disqualified, r.voided) else Ink2
     SurfaceCard(hero = true) {
         Text("本次表现", style = TEyebrow, color = Brand)
         Spacer(Modifier.height(16.dp))
@@ -168,7 +168,8 @@ private fun ScorePanel(r: Report) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 MetricLine("有效得分", fmt(r.awarded))
                 MetricLine("权重合计", fmt(r.totalWeight))
-                MetricLine("未获得", fmt(r.lost), tone = Fail)
+                MetricLine(if (r.countsTowardMastery) "未获得" else "未计入得分", fmt(r.lost),
+                    tone = if (r.countsTowardMastery) Fail else Ink2)
             }
         }
 
@@ -185,7 +186,7 @@ private fun ScorePanel(r: Report) {
 
         if (r.disqualified) {
             Spacer(Modifier.height(10.dp))
-            NoteLine("本份已判不合格：命中了 gate 层否定断言", Fail)
+            NoteLine("本份已判不合格：门槛项未通过", Fail)
         }
         if (r.voided) {
             Spacer(Modifier.height(10.dp))
@@ -449,8 +450,8 @@ private fun WeightChip(weight: Double) {
 // ---------------- 过程材料 / 来源 / 联调 ----------------
 
 @Composable
-private fun ProcessBanner(missing: Boolean) {
-    val tone = if (missing) Fail else Pass
+private fun ProcessBanner(missing: Boolean, countsTowardMastery: Boolean) {
+    val tone = if (missing || !countsTowardMastery) Ink2 else Pass
     Row(
         Modifier
             .fillMaxWidth()
@@ -469,7 +470,7 @@ private fun ProcessBanner(missing: Boolean) {
                 color = tone,
             )
             Text(
-                if (missing) "本份不计入掌握度（分数照给）" else "本份计入掌握度",
+                if (countsTowardMastery) "本份计入掌握度" else "本份不计入掌握度",
                 style = TMicro,
                 color = tone.copy(alpha = 0.85f),
             )
