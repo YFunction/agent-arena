@@ -2,7 +2,7 @@ import React from 'react';
 import type { AssertionDiff } from '../types/arena';
 import './ui.css';
 
-export const DiffViewer: React.FC<{ diffs?: AssertionDiff[] }> = ({ diffs }) => {
+export const DiffViewer: React.FC<{ diffs?: AssertionDiff[]; fieldLabels?: Record<string, string> }> = ({ diffs, fieldLabels }) => {
   if (!diffs || diffs.length === 0) return null;
 
   return (
@@ -22,7 +22,7 @@ export const DiffViewer: React.FC<{ diffs?: AssertionDiff[] }> = ({ diffs }) => 
     >
       {diffs.map((d) => (
         <div key={d.field} style={{ display: 'grid', gap: 4 }}>
-          <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{d.field}</div>
+          <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{fieldLabels ? fieldLabels[d.field] ?? '字段名称无数据' : d.field}</div>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
             <span style={{ color: 'var(--color-status-pass)' }}>
               预期: {JSON.stringify(d.expected)}

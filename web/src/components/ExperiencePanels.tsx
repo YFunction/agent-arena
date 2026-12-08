@@ -1,14 +1,15 @@
 import type { ReactNode } from 'react';
 import { Card } from './Primitives';
 
-export function ReportSummary({ score, task, result }: {
+export function ReportSummary({ score, task, result, scoreLabel = '本次得分' }: {
   score: string;
   task?: string;
   result: string;
+  scoreLabel?: string;
 }) {
   return (
     <Card className="live-report-score">
-      <span className="live-eyebrow">本次得分</span>
+      <span className="live-eyebrow">{scoreLabel}</span>
       <div className="arena-scoreline">
         <strong>{score}</strong>
         {task && <h2 className="arena-scoreline__task">{task}</h2>}

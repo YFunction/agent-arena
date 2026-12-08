@@ -57,6 +57,7 @@ export interface LivePractice {
 
 export interface LiveReport {
   submission: { submission_id: string; task_id: string; evaluated_at: string };
+  display_labels?: { fields?: Record<string, string> };
   report_attribution?: { counts_toward_mastery: boolean };
   score: {
     weighted_sum: number;
@@ -71,6 +72,7 @@ export interface LiveReport {
     state: AssertionState;
     evidence?: { observed?: unknown; expected?: unknown; extra?: { diffs?: Array<{ field: string; expected: unknown; actual: unknown; tolerance?: unknown }> } };
     note?: string;
+    pattern_notes?: Array<{ text: string }>;
   }>;
 }
 

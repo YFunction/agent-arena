@@ -21,10 +21,11 @@ function percent(ratio: number): string {
   return `${Math.round(ratio * 100)}%`;
 }
 
-function readable(value: unknown): string {
-  if (value == null) return '暂无记录';
-  return typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? String(value);
-}
+const callStatusLabel: Record<string, string> = {
+  success: '成功',
+  error: '失败',
+  timeout: '超时',
+};
 
 export const LiveExperience: React.FC<{
   session: SessionConfig;
@@ -76,7 +77,7 @@ export const LiveExperience: React.FC<{
   }];
   const homeCards: TaskDeckCard[] = [
     reviewCards[0],
-    ...(report ? [{ id: 'past', tone: 'past' as const, label: '上次', metric: percent(report.score.ratio), title: report.score.voided ? '结果已作废' : report.score.disqualified ? '结果不合格' : '练习结果', subtitle: resultLine, action: '查看报告', onAction: () => onNavigate('report') }] : []),
+    ...(report ? [{ id: 'past', tone: 'past' as const, label: '上次', metric: report.score.voided ? undefined : percent(report.score.ratio), title: report.score.voided ? '结果已作废' : report.score.disqualified ? '结果不合格' : '练习结果', subtitle: resultLine, action: '查看报告', onAction: () => onNavigate('report') }] : []),
     ...reviewCards.slice(1),
     ...(data.practice.next && reviewCount ? [{ id: 'next', tone: 'next' as const, label: '接下来', title: data.practice.next.title, action: '查看题目', onAction: () => onNavigate('journey') }] : []),
     ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
@@ -150,7 +151,8 @@ export const LiveExperience: React.FC<{
     <header className="live-page-header"><h1>报告</h1></header>
     {!report ? <Card className="live-empty"><h2>还没有报告</h2><p>完成这道题后再来看。</p><Button onClick={() => onNavigate('workspace')}>继续做题</Button></Card> : <>
       <ReportSummary
-        score={percent(report.score.ratio)}
+        score={report.score.voided ? '—' : percent(report.score.ratio)}
+        scoreLabel={report.score.voided ? '本次不计分' : '本次得分'}
         result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
       />
       {report.report_attribution?.counts_toward_mastery === false &&
@@ -165,8 +167,8 @@ export const LiveExperience: React.FC<{
               : <>
                 {group.state === 'blocked' && <p>这一项没跑完，请结合本次记录查看原因。</p>}
                 {item.note && item.note !== ASSERTION_LABEL.blocked && <p>{item.note}</p>}
-                {item.evidence?.observed != null && <div className="live-evidence"><span>观察到的情况</span><pre>{readable(item.evidence.observed)}</pre></div>}
-                <DiffViewer diffs={item.evidence?.extra?.diffs} />
+                {item.pattern_notes?.map((note, index) => <p key={index}>{note.text}</p>)}
+                <DiffViewer diffs={item.evidence?.extra?.diffs} fieldLabels={report.display_labels?.fields ?? {}} />
               </>}
           </div>
         </details>)}</div>
@@ -229,7 +231,7 @@ export const LiveExperience: React.FC<{
       <Card><h2>工具调用 · {data.evidence.calls.length} 步</h2>
         {!data.evidence.trace_available && <p>这份报告没有完整、可信的调用轨迹。</p>}
         <div className="live-skill-list">{data.evidence.calls.map((call) => <div key={call.call_index}>
-          <span>#{call.call_index} {call.name}</span><Tag tone={call.status === 'success' ? 'pass' : 'warn'}>{call.status}</Tag>
+          <span>第 {call.call_index} 步 · {call.name}</span><Tag tone={call.status === 'success' ? 'pass' : 'warn'}>{callStatusLabel[call.status] ?? '状态无数据'}</Tag>
         </div>)}</div>
       </Card>
       {data.evidence.assertions.map((item) => <Card key={item.id}>
