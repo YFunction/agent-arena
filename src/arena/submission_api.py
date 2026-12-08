@@ -152,6 +152,7 @@ try:  # 作为包被 import
     from . import authoring
     from . import diagnosis_report as dr
     from . import evidence_map
+    from . import feynman
     from . import judge_pipeline as jp
     from . import hosting
     from . import hints
@@ -168,6 +169,7 @@ except ImportError:  # 作为独立脚本运行
     import authoring  # type: ignore[no-redef]
     import diagnosis_report as dr  # type: ignore[no-redef]
     import evidence_map  # type: ignore[no-redef]
+    import feynman  # type: ignore[no-redef]
     import hosting  # type: ignore[no-redef]
     import hints  # type: ignore[no-redef]
     import report_html  # type: ignore[no-redef]
@@ -1339,6 +1341,12 @@ npm run build</pre>
         if len(parts) == 4 and parts[2:] == ["practice", "start"]:
             self._start_practice(sessions, token)
             return True
+        if len(parts) == 4 and parts[2:] == ["catalog", "start"]:
+            self._start_catalog_problem(sessions, token)
+            return True
+        if len(parts) == 3 and parts[2] == "recall":
+            self._save_recall_json(sessions, token)
+            return True
         if len(parts) == 4 and parts[2:] == ["transfer", "start"]:
             self._start_transfer(sessions, token)
             return True
@@ -1471,10 +1479,12 @@ npm run build</pre>
         `user_id` 沿用当前会话的：跨题累积（掌握度、复习、我的进度）全靠这个键，
         换成新编号等于"每道题一个人"。
         """
-        try:
-            session = sessions.get(token)
-        except hosting.HostError as exc:
-            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        fresh, _created = self._choose_problem(sessions, token, task_id)
+        self._redirect(f"/s/{fresh['token']}")
+
+    def _choose_problem(self, sessions, token: str, task_id: str) -> tuple[dict, bool]:
+        session = sessions.get(token)
+        sessions.task(task_id)  # 未知题目必须先拒绝，不能用它查询或创建会话。
         user_id = session["user_id"]
         conn = self.ctx["conn_factory"]()
         try:
@@ -1487,13 +1497,65 @@ npm run build</pre>
         finally:
             conn.close()
         if row is not None:
-            self._redirect(f"/s/{row['token']}")       # 接着做：回原来那条
-            return
+            return sessions.get(str(row["token"])), False
+        return sessions.create(task_id, user_id=user_id), True
+
+    def _start_catalog_problem(self, sessions, token: str) -> None:
+        payload = self._read_json()
+        if not isinstance(payload, dict) or set(payload) != {"task_id"} or not isinstance(payload["task_id"], str) or not payload["task_id"]:
+            raise SubmissionError("bad_request", "只接受非空 task_id", status=400)
+        child, created = self._choose_problem(sessions, token, payload["task_id"])
+        self._send(201 if created else 200, {"session": child,
+                   "url": f"{self._base_url()}/s/{child['token']}",
+                   "reused": not created})
+
+    def _workbench_state(self, sessions, session: dict) -> dict:
+        conn = self.ctx["conn_factory"]()
         try:
-            fresh = sessions.create(task_id, user_id=user_id)
-        except hosting.HostError as exc:
-            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
-        self._redirect(f"/s/{fresh['token']}")
+            calls = hosting.recent_calls_of(conn, session["token"])
+        finally:
+            conn.close()
+        return {"session": {key: session[key] for key in
+                            ("token", "task_id", "max_calls", "used", "submission_id")},
+                "task": public_task(sessions.task(session["task_id"]),
+                                    self.ctx["registry"].items()),
+                "calls": calls}
+
+    def _recall_state(self, sessions, session: dict) -> dict:
+        submission_id = session.get("submission_id")
+        if not submission_id:
+            raise SubmissionError("nothing_to_grade", "交卷后才能复述", status=409)
+        conn = self.ctx["conn_factory"]()
+        try:
+            report = store.effective_report(conn, str(submission_id))
+            saved = store.load_recall(conn, str(submission_id))
+        finally:
+            conn.close()
+        prompt = feynman.build_prompt(report, sessions.task(session["task_id"]))
+        return {"submission_id": submission_id, "questions": prompt["questions"],
+                "recall": saved}
+
+    def _save_recall_json(self, sessions, token: str) -> None:
+        session = sessions.get(token)
+        payload = self._read_json()
+        if not isinstance(payload, dict) or set(payload) != {"text"} or not isinstance(payload["text"], str):
+            raise SubmissionError("bad_request", "只接受 text 字符串", status=400)
+        text = payload["text"].strip()
+        if not text:
+            raise SubmissionError("bad_request", "请先写下复述内容", status=400)
+        if len(text) > store.RECALL_MAX_CHARS:
+            raise SubmissionError("recall_too_long", f"复述超过 {store.RECALL_MAX_CHARS} 字", status=413)
+        submission_id = session.get("submission_id")
+        if not submission_id:
+            raise SubmissionError("nothing_to_grade", "交卷后才能复述", status=409)
+        conn = self.ctx["conn_factory"]()
+        try:
+            saved = store.save_recall(conn, str(submission_id), user_id=session["user_id"], text=text)
+        except store.StoreError as exc:
+            raise SubmissionError("not_found", "没有这份报告", status=404) from exc
+        finally:
+            conn.close()
+        self._send(200, {"submission_id": submission_id, "recall": saved})
 
     def _save_session_recall(self, sessions, token: str) -> None:
         """收下这一份提交的复述原文，然后 303 回到报告页。
@@ -1588,6 +1650,24 @@ npm run build</pre>
 
         if len(parts) == 3 and parts[2] == "practice":
             self._send(200, self._practice_offer(sessions, session))
+            return
+
+        if len(parts) == 3 and parts[2] == "workbench":
+            self._send(200, self._workbench_state(sessions, session))
+            return
+
+        if len(parts) == 3 and parts[2] == "catalog":
+            conn = self.ctx["conn_factory"]()
+            try:
+                catalog = hosting.problems_of(conn, session["user_id"],
+                                              catalog=self.ctx["registry"].items())
+            finally:
+                conn.close()
+            self._send(200, catalog)
+            return
+
+        if len(parts) == 3 and parts[2] == "recall":
+            self._send(200, self._recall_state(sessions, session))
             return
 
         if len(parts) == 3 and parts[2] == "evidence":

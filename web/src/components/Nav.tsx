@@ -16,13 +16,20 @@ const BOTTOM_TABS: Array<{ id: ScreenRoute; label: string }> = [
   { id: 'journey', label: '练习' },
   { id: 'reminder', label: '复习' },
 ];
+const SAMPLE_TABS: Array<{ id: ScreenRoute; label: string }> = [
+  { id: 'home', label: '首页' },
+  { id: 'report', label: '报告' },
+  { id: 'journey', label: '练习' },
+  { id: 'reminder', label: '复习' },
+];
 
 const TabIcon: React.FC<{ route: ScreenRoute }> = ({ route }) => {
-  const paths: Record<'home' | 'report' | 'journey' | 'reminder', React.ReactNode> = {
+  const paths: Record<'home' | 'report' | 'journey' | 'reminder' | 'catalog', React.ReactNode> = {
     home: <><path d="m3.5 10 8.5-7 8.5 7v9a1.5 1.5 0 0 1-1.5 1.5h-14A1.5 1.5 0 0 1 3.5 19v-9Z" /><path d="M9 20.5v-6h6v6" /></>,
     report: <><rect x="5" y="3" width="14" height="18" rx="2.5" /><path d="M8.5 8h7M8.5 12h7M8.5 16h4.5" /></>,
     journey: <><circle cx="12" cy="12" r="9" /><path d="m9 15 2-6 5-1-1 5-6 2Z" /></>,
     reminder: <><rect x="3.5" y="5" width="17" height="16" rx="2.5" /><path d="M8 3v4M16 3v4M3.5 10h17m-11 5 2 2 3.5-4" /></>,
+    catalog: <><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" /></>,
   };
   return (
     <svg className="apple-bottom-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -38,18 +45,21 @@ export const Nav: React.FC<NavProps> = ({
   onOpenSessionModal,
   onRefresh,
 }) => {
+  const tabs = mode === 'sample' ? SAMPLE_TABS : BOTTOM_TABS;
   const activeTab =
     current === 'home' || current === 'report' || current === 'journey' || current === 'reminder'
       ? current
       : current === 'evidence' || current === 'feynman'
       ? 'report'
       : 'journey';
+  const activeTabIndex = tabs.findIndex((tab) => tab.id === activeTab);
   const modeLabel = { sample: '离线样例', loading: '连接中', live: '真实会话', error: '连接失败' }[mode];
   const isHome = current === 'home';
   const pageTitle: Record<ScreenRoute, string> = {
     home: '你的进度', report: '报告', journey: '练习', reminder: '复习',
     training: '下一题', transfer: '换题试试', hints: '提示',
     evidence: '练习过程', feynman: '复盘思路',
+    workspace: '工作台', catalog: '题库',
   };
 
   return (
@@ -81,9 +91,9 @@ export const Nav: React.FC<NavProps> = ({
       </header>
 
       <nav className="apple-bottom-nav-wrap" aria-label="底部主导航">
-        <div className="apple-bottom-nav" style={{ '--active-tab': BOTTOM_TABS.findIndex((tab) => tab.id === activeTab) } as React.CSSProperties}>
-          <span className="apple-bottom-nav__selection" aria-hidden="true" />
-          {BOTTOM_TABS.map((tab) => (
+        <div className="apple-bottom-nav" style={{ '--active-tab': activeTabIndex } as React.CSSProperties}>
+          {activeTabIndex >= 0 && <span className="apple-bottom-nav__selection" aria-hidden="true" />}
+          {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"

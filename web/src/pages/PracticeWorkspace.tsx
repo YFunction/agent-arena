@@ -1,0 +1,161 @@
+import React, { useEffect, useState } from 'react';
+import { Button, Card, Tag } from '../components/Primitives';
+import { loadWorkbench, callTool, submitSession, type WorkbenchData, type SessionConfig, type SubmittedSession } from '../services/arenaApi';
+
+export const PracticeWorkspace: React.FC<{
+  session: SessionConfig;
+  onSubmitted: (result: SubmittedSession) => void;
+}> = ({ session, onSubmitted }) => {
+  const [data, setData] = useState<WorkbenchData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedTool, setSelectedTool] = useState<string | null>(null);
+  const [toolParams, setToolParams] = useState('{\n  \n}');
+  const [calling, setCalling] = useState(false);
+  const [callError, setCallError] = useState<string | null>(null);
+  const [callResult, setCallResult] = useState<{ status: number; body: unknown } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadData = async () => {
+    try {
+      const res = await loadWorkbench(session);
+      setData(res);
+      setError(null);
+      if (!selectedTool && res.task.tools.length > 0) {
+        setSelectedTool(res.task.tools[0].name);
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '加载工作台失败';
+      if (data) setCallError(`记录刷新失败：${message}`);
+      else setError(message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [session]);
+
+  const handleCall = async () => {
+    if (!selectedTool || calling || submitting || data?.session.submission_id ||
+        (data && data.session.used >= data.session.max_calls)) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(toolParams);
+    } catch (e) {
+      setCallError('JSON 语法错误，请检查参数格式');
+      return;
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      setCallError('参数必须是 JSON 对象');
+      return;
+    }
+    setCalling(true);
+    setCallError(null);
+    setCallResult(null);
+    try {
+      const res = await callTool(session, selectedTool, parsed);
+      setCallResult(res);
+      await loadData();
+    } catch (e) {
+      setCallError(e instanceof Error ? e.message : '调用失败');
+    } finally {
+      setCalling(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (submitting || calling || !window.confirm('确定要交卷吗？')) return;
+    setSubmitting(true);
+    try {
+      const result = await submitSession(session);
+      onSubmitted(result);
+    } catch (e) {
+      setCallError(e instanceof Error ? e.message : '交卷失败');
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) return <div className="workspace-stack"><Card><h2>加载中...</h2></Card></div>;
+  if (error) return <div className="workspace-stack"><Card><h2>加载失败</h2><p>{error}</p><Button onClick={loadData}>重试</Button></Card></div>;
+  if (!data) return null;
+
+  const isSubmitted = data.session.submission_id != null;
+  const sessionUrl = `${session.baseUrl.replace(/\/$/, '')}/s/${encodeURIComponent(session.token)}`;
+
+  return (
+    <div className="workspace-stack">
+      <header className="live-page-header">
+        <h1>{data.task.title}</h1>
+        <Button variant="secondary" disabled={submitting || calling || isSubmitted} onClick={handleSubmit}>{isSubmitted ? '已交卷' : submitting ? '交卷中...' : '交卷'}</Button>
+      </header>
+
+      <Card>
+        <h2 style={{ fontSize: 16, marginBottom: 8 }}>题目情景</h2>
+        <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{data.task.scenario}</p>
+      </Card>
+
+      <Card>
+        <h2 style={{ fontSize: 16, marginBottom: 8 }}>工具调用</h2>
+        <p style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>工具调用会计入次数（已用 {data.session.used} / {data.session.max_calls}）。点击一次只发一次。</p>
+        <div className="tool-list">
+          {data.task.tools.map(tool => (
+            <button key={tool.name} type="button" aria-pressed={selectedTool === tool.name} className={`tool-card ${selectedTool === tool.name ? 'selected' : ''}`} onClick={() => setSelectedTool(tool.name)}>
+              <strong>{tool.name}</strong>
+              <p>{tool.description}</p>
+            </button>
+          ))}
+        </div>
+
+        {selectedTool && (
+          <div className="tool-editor">
+            <div className="tool-signature">
+              <strong>{selectedTool} 参数</strong>
+              {data.task.tools.find(tool => tool.name === selectedTool)?.parameters.map(param => (
+                <p key={param.name}><code>{param.name}</code> · {param.type}{param.required ? ' · 必填' : ' · 可选'}{param.description ? ` · ${param.description}` : ''}{param.minimum !== undefined ? ` · 最小 ${param.minimum}` : ''}{param.maximum !== undefined ? ` · 最大 ${param.maximum}` : ''}</p>
+              ))}
+            </div>
+            <h3 style={{ fontSize: 14, marginTop: 16, marginBottom: 8 }}>参数 (JSON)</h3>
+            <textarea
+              className="json-textarea"
+              value={toolParams}
+              onChange={e => setToolParams(e.target.value)}
+              disabled={calling || submitting || isSubmitted || data.session.used >= data.session.max_calls}
+            />
+            {callError && <p style={{ color: '#d32f2f', fontSize: 13, marginTop: 8 }}>{callError}</p>}
+            <div style={{ marginTop: 12 }}>
+              <Button disabled={calling || submitting || isSubmitted || data.session.used >= data.session.max_calls} onClick={handleCall}>{calling ? '调用中...' : '单次调用'}</Button>
+            </div>
+          </div>
+        )}
+
+        {callResult && (
+          <div className="call-result-box" style={{ marginTop: 16 }}>
+            <h3 style={{ fontSize: 14, marginBottom: 8 }}>调用结果 (HTTP {callResult.status})</h3>
+            <pre className="call-result">{JSON.stringify(callResult.body, null, 2)}</pre>
+          </div>
+        )}
+      </Card>
+
+      {data.calls.length > 0 && (
+        <Card>
+          <h2 style={{ fontSize: 16, marginBottom: 8 }}>已执行调用</h2>
+          <div className="live-skill-list">
+            {data.calls.map(call => (
+              <details key={call.index} className="tool-history-item">
+                <summary>#{call.index} {call.name} <Tag tone={call.status < 400 ? 'pass' : 'warn'}>HTTP {call.status}</Tag></summary>
+                <pre className="call-result">{JSON.stringify(call.body, null, 2)}</pre>
+              </details>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <div style={{ display: 'flex', gap: 12, marginTop: 24, justifyContent: 'center' }}>
+        <a href={sessionUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--color-accent)', fontSize: 14 }}>旧版做题页</a>
+        <a href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer" style={{ color: 'var(--color-accent)', fontSize: 14 }}>粘贴版</a>
+      </div>
+    </div>
+  );
+};

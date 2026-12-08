@@ -282,3 +282,80 @@ export async function fetchAdminTaskQuality(baseUrl: string, adminToken: string,
     headers: { 'X-Admin-Token': adminToken },
   });
 }
+
+export interface RecallData {
+  submission_id: string;
+  questions: Array<{ key: string; text: string }>;
+  recall: { text: string; created_at: string; updated_at: string; chars: number } | null;
+}
+
+export interface SavedRecall {
+  submission_id: string;
+  recall: NonNullable<RecallData['recall']>;
+}
+
+export async function loadRecall(session: SessionConfig): Promise<RecallData> {
+  return fetchJson<RecallData>(`${sessionPrefix(session)}/recall`);
+}
+
+export async function saveRecall(session: SessionConfig, text: string): Promise<SavedRecall> {
+  return fetchJson<SavedRecall>(`${sessionPrefix(session)}/recall`, {
+    method: 'POST',
+    body: JSON.stringify({ text }),
+  });
+}
+
+export interface WorkbenchData {
+  session: { token: string; task_id: string; max_calls: number; used: number; submission_id: string | null };
+  task: {
+    task_id: string; title: string; scenario: string; difficulty: number;
+    tools: Array<{ name: string; description: string; parameters: Array<{ name: string; type: string; required: boolean; description?: string; minimum?: number; maximum?: number }> }>;
+    judges: string[];
+  };
+  calls: Array<{ index: number; name: string; status: number; body: unknown }>;
+}
+
+export interface CatalogData {
+  sections: Array<{
+    skill_id: string; skill: string; cat: string;
+    tasks: Array<{ task_id: string; title: string; family_label: string; difficulty: number | null; state: 'new' | 'open' | 'tried' | 'passed'; ratio: number | null; open_token: string | null }>;
+  }>;
+  stats: { total: number; done: number; passed: number; open: number; submissions: number };
+  reviews: { pending: number; earliest: string | null };
+}
+
+export async function loadWorkbench(session: SessionConfig): Promise<WorkbenchData> {
+  return fetchJson<WorkbenchData>(`${sessionPrefix(session)}/workbench`);
+}
+
+export async function callTool(session: SessionConfig, toolName: string, params: any): Promise<{ status: number; body: any }> {
+  const res = await fetch(`${sessionPrefix(session)}/tools/${encodeURIComponent(toolName)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const body = await res.json().catch(() => null);
+  return { status: res.status, body };
+}
+
+export interface SubmittedSession {
+  submission_id: string;
+  reused: boolean;
+  report_url: string;
+  report: LiveReport;
+}
+
+export async function submitSession(session: SessionConfig): Promise<SubmittedSession> {
+  return fetchJson(`${sessionPrefix(session)}/submit`, { method: 'POST', body: '{}' });
+}
+
+export async function loadCatalog(session: SessionConfig): Promise<CatalogData> {
+  return fetchJson<CatalogData>(`${sessionPrefix(session)}/catalog`);
+}
+
+export async function startCatalogTask(session: SessionConfig, taskId: string): Promise<StartedSession> {
+  return fetchJson<StartedSession>(`${sessionPrefix(session)}/catalog/start`, {
+    method: 'POST',
+    body: JSON.stringify({ task_id: taskId }),
+  });
+}

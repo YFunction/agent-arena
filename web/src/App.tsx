@@ -8,7 +8,10 @@ import { TaskDeck, type TaskDeckCard } from './components/TaskDeck';
 import { SAMPLE_FEYNMAN, SAMPLE_REMINDER, SAMPLE_REPORT, SAMPLE_TRAINING } from './data/mockAssets';
 import { EvidencePage, HintsPage, SimpleFlowPage } from './pages/DetailPages';
 import { ArrowIcon, ChevronIcon, LiveExperience } from './pages/LiveExperience';
-import { loadLiveSession, ApiError, bootstrapSession, defaultBaseUrl, persistSession, syncSessionUrl, type ArenaBundle, type LiveSessionData, type SessionConfig, type StartedSession } from './services/arenaApi';
+import { PracticeWorkspace } from './pages/PracticeWorkspace';
+import { CatalogPage } from './pages/CatalogPage';
+import './styles/workflows.css';
+import { loadLiveSession, ApiError, bootstrapSession, defaultBaseUrl, persistSession, syncSessionUrl, type ArenaBundle, type LiveSessionData, type SessionConfig, type StartedSession, type SubmittedSession } from './services/arenaApi';
 import type { ScreenRoute } from './types/arena';
 
 export const App: React.FC = () => {
@@ -166,6 +169,28 @@ export const App: React.FC = () => {
       href: started.url,
     });
     switchSession(started.session.token);
+    setRoute('workspace');
+  };
+
+  const handleSubmitted = (result: SubmittedSession) => {
+    if (!session) return;
+    const currentRequest = ++requestId.current;
+    setNotice(null);
+    setLiveState((current) => current.status === 'ready' ? {
+      status: 'ready',
+      data: {
+        ...current.data,
+        report: result.report,
+        practice: { ...current.data.practice, source_submission_id: result.submission_id },
+      },
+    } : current);
+    setRoute('report');
+    void loadLiveSession(session).then((data) => {
+      if (requestId.current === currentRequest) setLiveState({ status: 'ready', data });
+    }).catch((error) => {
+      // 交卷响应已经带回报告；后台进度请求失败不能抹掉这份结果。
+      console.warn('交卷后刷新进度失败', error);
+    });
   };
 
   const refreshSession = () => {
@@ -195,7 +220,9 @@ export const App: React.FC = () => {
         </div>}
         {session && liveState.status === 'loading' && <Card className="live-state-card"><h1>正在连接会话</h1><p>正在读取当前会话的数据…</p></Card>}
         {session && liveState.status === 'error' && <Card className="live-state-card"><h1>连接未完成</h1><p role="alert">{liveState.error}</p><div className="report-actions"><Button onClick={refreshSession}>重试</Button><Button variant="secondary" onClick={openSessionModal}>更换会话</Button></div></Card>}
-        {session && liveState.status === 'ready' && <LiveExperience key={`${session.baseUrl}:${session.token}`} session={session} data={liveState.data} route={route} onNavigate={setRoute} onStarted={handleStarted} />}
+        {session && liveState.status === 'ready' && route !== 'workspace' && route !== 'catalog' && <LiveExperience key={`${session.baseUrl}:${session.token}`} session={session} data={liveState.data} route={route} onNavigate={setRoute} onStarted={handleStarted} />}
+        {session && liveState.status === 'ready' && route === 'workspace' && <PracticeWorkspace key={`${session.baseUrl}:${session.token}`} session={session} onSubmitted={handleSubmitted} />}
+        {session && liveState.status === 'ready' && route === 'catalog' && <CatalogPage key={`${session.baseUrl}:${session.token}`} session={session} onNavigate={setRoute} onStarted={handleStarted} />}
 
         {!session && route === 'home' && (
           <div className="live-stack live-dashboard">

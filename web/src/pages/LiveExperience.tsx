@@ -3,6 +3,7 @@ import { PracticeCard, ReportSummary, ReviewQueue } from '../components/Experien
 import { Button, Card, Tag } from '../components/Primitives';
 import { TaskDeck, type TaskDeckCard } from '../components/TaskDeck';
 import { DiffViewer } from '../components/DiffViewer';
+import { RecallPage } from './RecallPage';
 import {
   revealHintStep,
   startPractice,
@@ -66,7 +67,7 @@ export const LiveExperience: React.FC<{
     id: 'today', tone: 'today', label: '今天', status: report ? '下一题' : '进行中',
     title: report ? (data.practice.next?.title ?? '这组题已完成') : '继续当前题目',
     action: report ? '前往练习' : '继续做题',
-    onAction: () => report ? onNavigate('journey') : window.open(sessionUrl, '_blank', 'noopener,noreferrer'),
+    onAction: () => report ? onNavigate('journey') : onNavigate('workspace'),
   }];
   const homeCards: TaskDeckCard[] = [
     reviewCards[0],
@@ -142,7 +143,7 @@ export const LiveExperience: React.FC<{
 
   if (route === 'report') return <div className="live-stack">
     <header className="live-page-header"><h1>报告</h1></header>
-    {!report ? <Card className="live-empty"><h2>还没有报告</h2><p>完成这道题后再来看。</p><a className="live-text-action" href={sessionUrl} target="_blank" rel="noreferrer">继续做题 <span aria-hidden="true">↗</span></a></Card> : <>
+    {!report ? <Card className="live-empty"><h2>还没有报告</h2><p>完成这道题后再来看。</p><Button onClick={() => onNavigate('workspace')}>继续做题</Button></Card> : <>
       <ReportSummary
         score={percent(report.score.ratio)}
         result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
@@ -170,9 +171,9 @@ export const LiveExperience: React.FC<{
     {report ? data.practice.next ? <PracticeCard label="下一题" title={data.practice.next.title}>
       <Button disabled={busy} onClick={() => run(() => startPractice(session, { kind: 'next' }))}>开始练习 <span aria-hidden="true">→</span></Button>
     </PracticeCard> : <Card className="live-empty"><h2>这组题已完成</h2></Card>
-      : <PracticeCard title="继续当前题目"><a className="apple-btn apple-btn--primary" href={sessionUrl} target="_blank" rel="noreferrer">继续做题 <span aria-hidden="true">↗</span></a></PracticeCard>}
+      : <PracticeCard title="继续当前题目"><Button onClick={() => onNavigate('workspace')}>继续做题 <span aria-hidden="true">→</span></Button></PracticeCard>}
     {reviewCount > 0 && <button className="live-quiet-row" type="button" onClick={() => onNavigate('reminder')}><span>今日复习</span><strong>{reviewCount} 项</strong><ArrowIcon /></button>}
-    <a className="live-quiet-row" href={`${sessionUrl}/problems`} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}><span>浏览全部题目</span><ArrowIcon /></a>
+    <button className="live-quiet-row" type="button" onClick={() => onNavigate('catalog')}><span>浏览全部题目</span><ArrowIcon /></button>
     {(data.transfer.candidate || report || data.hints.levels.some((item) => item.available)) && <details className="live-disclosure live-more">
       <summary><span>更多方式</span><ChevronIcon /></summary>
       <div className="live-more__items">
@@ -244,12 +245,7 @@ export const LiveExperience: React.FC<{
     {actionFeedback}
   </div>;
 
-  if (route === 'feynman') return <div className="live-stack">
-    <header className="live-page-header"><h1>复盘思路</h1><Button variant="secondary" onClick={() => onNavigate('journey')}>返回</Button></header>
-    <Card className="live-empty"><h2>{report ? '回想这道题的关键步骤' : '做完题目后再复盘'}</h2>
-      {report && <a className="live-text-action" href={`${sessionUrl}/report`} target="_blank" rel="noreferrer">打开复盘 <span aria-hidden="true">↗</span></a>}
-    </Card>
-  </div>;
+  if (route === 'feynman') return <RecallPage session={session} onBack={() => onNavigate('journey')} />;
 
   return null;
 };

@@ -769,6 +769,48 @@ def _open(hosted, task_id: str = "dbg-001-order-report") -> dict:
     return body
 
 
+def test_workbench_state_shows_only_public_task_and_recorded_calls(roomy):
+    token = _open(roomy)["session"]["token"]
+    status, state = roomy.json_call("GET", f"/s/{token}/workbench")
+    assert status == 200
+    assert state["task"]["task_id"] == "dbg-001-order-report"
+    assert state["session"]["used"] == 0 and state["calls"] == []
+    assert not ({"rubric_gate", "rubric_credit", "test_inputs", "fault_injection"} & set(state["task"]))
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    _, state = roomy.json_call("GET", f"/s/{token}/workbench")
+    assert state["session"]["used"] == 1
+    assert state["calls"][0]["name"] == "fetch_orders"
+
+
+def test_catalog_start_reuses_open_session_and_keeps_learner(roomy):
+    token = _open(roomy)["session"]["token"]
+    status, catalog = roomy.json_call("GET", f"/s/{token}/catalog")
+    assert status == 200 and catalog["stats"]["total"] > 0
+    status, first = roomy.json_call("POST", f"/s/{token}/catalog/start", {"task_id": "dbg-002-invoice-report"})
+    assert status == 201 and not first["reused"]
+    status, second = roomy.json_call("POST", f"/s/{token}/catalog/start", {"task_id": "dbg-002-invoice-report"})
+    assert status == 200 and second["session"]["token"] == first["session"]["token"]
+    assert second["session"]["user_id"] == _open_user(roomy, token)
+
+
+def _open_user(roomy, token):
+    return roomy.json_call("GET", f"/s/{token}/dashboard")[1]["learner"]["user_id"]
+
+
+def test_json_recall_roundtrip_requires_a_submitted_session(roomy):
+    token = _open(roomy)["session"]["token"]
+    status, body = roomy.json_call("GET", f"/s/{token}/recall")
+    assert status == 409 and body["error"]["code"] == "nothing_to_grade"
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, submitted = roomy.json_call("POST", f"/s/{token}/submit", {})
+    assert status == 201 and submitted["submission_id"]
+    status, body = roomy.json_call("GET", f"/s/{token}/recall")
+    assert status == 200 and body["questions"] and body["recall"] is None
+    status, saved = roomy.json_call("POST", f"/s/{token}/recall", {"text": "我先检查分页，发现第二页失败后重试。"})
+    assert status == 200 and saved["recall"]["text"] == "我先检查分页，发现第二页失败后重试。"
+    assert roomy.json_call("GET", f"/s/{token}/recall")[1]["recall"]["text"] == saved["recall"]["text"]
+
+
 def test_opening_a_session_needs_the_admin_token(hosted):
     """没有口令就不该能开会话——这条路由能消耗服务器资源，默认必须是关的。"""
     status, body = hosted.json_call("POST", "/sessions", {"task_id": "dbg-001-order-report"})
