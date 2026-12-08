@@ -124,12 +124,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import secrets
 import socket
 import subprocess
 import sys
 import uuid
+# `import os` 排在这里而不是按字母序塞进上面那串：本文件第 129 行附近（`mimetypes`）是
+# B 线 PR 也在改的同一段 import 头，两处相邻会在合并时制造一处纯格式冲突。
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
