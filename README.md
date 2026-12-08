@@ -192,6 +192,8 @@ Android 提醒页（`ReminderScreen.kt`）只摆位置：顺序就是这份 JSON
 
 **给 AI Agent 的开工上下文先读 `docs/agent-guide.md`**（硬口径、已否决的外部建议、已知坑、当前该干什么）。
 
+协作规范见 `docs/COLLABORATION.md`；开 PR 时的验收清单由 `.github/pull_request_template.md` 自动带出。
+
 ### 改完代码，一条命令（`go.bat`）
 
 ```bat
