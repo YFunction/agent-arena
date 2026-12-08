@@ -153,6 +153,8 @@ export const LiveExperience: React.FC<{
         score={percent(report.score.ratio)}
         result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
       />
+      {report.report_attribution?.counts_toward_mastery === false &&
+        <p className="live-feedback" role="status">本次结果不计入掌握度，不能仅凭这次分数判断能力。</p>}
       {issueGroups.map((group) => <section key={group.state} className="live-report-section">
         <h2>{group.label}</h2>
         <div className="live-issue-list">{group.items.map((item) => <details key={item.id} className="live-issue">

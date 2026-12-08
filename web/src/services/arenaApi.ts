@@ -57,6 +57,7 @@ export interface LivePractice {
 
 export interface LiveReport {
   submission: { submission_id: string; task_id: string; evaluated_at: string };
+  report_attribution?: { counts_toward_mastery: boolean };
   score: {
     weighted_sum: number;
     total_weight: number;
