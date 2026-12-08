@@ -20,6 +20,7 @@ export const CatalogPage: React.FC<{
     try {
       const res = await loadCatalog(session);
       setData(res);
+      setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : '加载题库失败');
     } finally {

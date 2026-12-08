@@ -79,7 +79,7 @@ export const LiveExperience: React.FC<{
     ...(report ? [{ id: 'past', tone: 'past' as const, label: '上次', metric: percent(report.score.ratio), title: report.score.voided ? '结果已作废' : report.score.disqualified ? '结果不合格' : '练习结果', subtitle: resultLine, action: '查看报告', onAction: () => onNavigate('report') }] : []),
     ...reviewCards.slice(1),
     ...(data.practice.next && reviewCount ? [{ id: 'next', tone: 'next' as const, label: '接下来', title: data.practice.next.title, action: '查看题目', onAction: () => onNavigate('journey') }] : []),
-    ...(data.transfer.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
+    ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
   ];
 
   const run = async (action: () => Promise<StartedSession>) => {
@@ -161,7 +161,7 @@ export const LiveExperience: React.FC<{
             {group.state === 'unscored'
               ? <p>这一项这次没判——缺的是证据，不是你会不会。</p>
               : <>
-                {group.state === 'blocked' && <p>这一项没轮到判：它前面那项没过。</p>}
+                {group.state === 'blocked' && <p>这一项没跑完，请结合本次记录查看原因。</p>}
                 {item.note && item.note !== ASSERTION_LABEL.blocked && <p>{item.note}</p>}
                 {item.evidence?.observed != null && <div className="live-evidence"><span>观察到的情况</span><pre>{readable(item.evidence.observed)}</pre></div>}
                 <DiffViewer diffs={item.evidence?.extra?.diffs} />
@@ -185,11 +185,11 @@ export const LiveExperience: React.FC<{
       : <PracticeCard title="继续当前题目"><Button onClick={() => onNavigate('workspace')}>继续做题 <span aria-hidden="true">→</span></Button></PracticeCard>}
     {reviewCount > 0 && <button className="live-quiet-row" type="button" onClick={() => onNavigate('reminder')}><span>今日复习</span><strong>{reviewCount} 项</strong><ArrowIcon /></button>}
     <button className="live-quiet-row" type="button" onClick={() => onNavigate('catalog')}><span>浏览全部题目</span><ArrowIcon /></button>
-    {(data.transfer.candidate || report || data.hints.levels.some((item) => item.available)) && <details className="live-disclosure live-more">
+    {(data.transfer?.candidate || report || data.hints?.levels.some((item) => item.available)) && <details className="live-disclosure live-more">
       <summary><span>更多方式</span><ChevronIcon /></summary>
       <div className="live-more__items">
-        {!report && data.hints.levels.some((item) => item.available) && <button type="button" onClick={() => onNavigate('hints')}>查看提示 <ArrowIcon /></button>}
-        {data.transfer.candidate && <button type="button" onClick={() => onNavigate('transfer')}>换题试试 <ArrowIcon /></button>}
+        {!report && data.hints?.levels.some((item) => item.available) && <button type="button" onClick={() => onNavigate('hints')}>查看提示 <ArrowIcon /></button>}
+        {data.transfer?.candidate && <button type="button" onClick={() => onNavigate('transfer')}>换题试试 <ArrowIcon /></button>}
         {report && <button type="button" onClick={() => onNavigate('feynman')}>复盘思路 <ArrowIcon /></button>}
       </div>
     </details>}
@@ -222,7 +222,7 @@ export const LiveExperience: React.FC<{
 
   if (route === 'evidence') return <div className="live-stack">
     <header className="page-heading"><h1>证据与轨迹</h1><Button variant="secondary" onClick={() => onNavigate('report')}>返回报告</Button></header>
-    {!data.evidence ? <Card><h2>尚无证据地图</h2><p>当前会话交卷后才会生成。</p></Card> : <>
+    {!data.evidence ? <Card><h2>证据地图暂不可用</h2><p>报告已生成，但当前无法读取证据地图，请稍后重试。</p></Card> : <>
       <Card><h2>工具调用 · {data.evidence.calls.length} 步</h2>
         {!data.evidence.trace_available && <p>这份报告没有完整、可信的调用轨迹。</p>}
         <div className="live-skill-list">{data.evidence.calls.map((call) => <div key={call.call_index}>
@@ -243,10 +243,11 @@ export const LiveExperience: React.FC<{
 
   if (route === 'hints') return <div className="live-stack">
     <header className="page-heading"><h1>渐进提示</h1><Button variant="secondary" onClick={() => onNavigate('journey')}>返回</Button></header>
-    {data.hints.levels.map((item) => <Card key={item.level}>
+    {!data.hints && <Card><h2>提示数据暂不可用</h2><p>稍后重新打开页面查看。</p></Card>}
+    {data.hints?.levels.map((item) => <Card key={item.level}>
       <div className="live-row"><h2>第 {item.level} 级提示</h2><Tag tone={item.used || revealedHints[item.level] ? 'pass' : 'neutral'}>{item.used || revealedHints[item.level] ? '已领取' : '未领取'}</Tag></div>
-      {revealedHints[item.level] ? <p>{revealedHints[item.level]}</p> : <Button variant="secondary" disabled={busy || !item.available || (item.level > 1 && !data.hints.levels.some((previous) => previous.level === item.level - 1 && (previous.used || !!revealedHints[previous.level])))} onClick={() => reveal(item.level)}>
-        {!item.available ? '这道题暂无提示' : item.level > 1 && !data.hints.levels.some((previous) => previous.level === item.level - 1 && (previous.used || !!revealedHints[previous.level])) ? '请先领取上一级' : item.used ? '查看已领取的提示' : '领取提示'}
+      {revealedHints[item.level] ? <p>{revealedHints[item.level]}</p> : <Button variant="secondary" disabled={busy || !item.available || (item.level > 1 && !data.hints?.levels.some((previous) => previous.level === item.level - 1 && (previous.used || !!revealedHints[previous.level])))} onClick={() => reveal(item.level)}>
+        {!item.available ? '这道题暂无提示' : item.level > 1 && !data.hints?.levels.some((previous) => previous.level === item.level - 1 && (previous.used || !!revealedHints[previous.level])) ? '请先领取上一级' : item.used ? '查看已领取的提示' : '领取提示'}
       </Button>}
     </Card>)}
     {actionError && <p role="alert" className="live-feedback live-feedback--error">{actionError}</p>}
@@ -254,8 +255,8 @@ export const LiveExperience: React.FC<{
 
   if (route === 'transfer') return <div className="live-stack">
     <header className="live-page-header"><h1>换题试试</h1><Button variant="secondary" onClick={() => onNavigate('journey')}>返回</Button></header>
-    <Card className="live-next-card"><span className="live-eyebrow">新题型</span><h2>{data.transfer.candidate?.title ?? '暂时没有合适的题目'}</h2>
-      {data.transfer.candidate && <Button disabled={busy} onClick={() => run(() => startTransfer(session))}>开始练习 <span aria-hidden="true">→</span></Button>}
+    <Card className="live-next-card"><span className="live-eyebrow">新题型</span><h2>{!data.transfer ? '换题数据暂不可用' : data.transfer.candidate?.title ?? '暂时没有合适的题目'}</h2>
+      {data.transfer?.candidate && <Button disabled={busy} onClick={() => run(() => startTransfer(session))}>开始练习 <span aria-hidden="true">→</span></Button>}
     </Card>
     {actionFeedback}
   </div>;

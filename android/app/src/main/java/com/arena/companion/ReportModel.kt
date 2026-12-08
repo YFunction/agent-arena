@@ -89,24 +89,24 @@ fun loadSampleReport(ctx: Context): Report? = try {
 fun parseReport(text: String): Report {
     val root = JSONObject(text)
     val score = root.getJSONObject("score")
-    // 中文展示名由报告下发（词表是唯一真相源）。这里只做「查表 + 查不到回退 id」，
+    // 中文展示名由报告下发（词表是唯一真相源）。缺名时显示无数据，
     // 绝不自己写一份 id → 中文的映射：那会变成第二处真相源，改词表时不同步。
     val labels = root.optJSONObject("display_labels")
     val skillLabels = labels?.optJSONObject("skills").toMap()
     val patternLabels = labels?.optJSONObject("patterns").toMap()
-    // 差异行字段的中文名（valid_count → 有效条数）。旧报告没有这张表，
-    // 回退到字段原名即可——宁可露出一处英文，也不在页面里另存一份映射。
+    // 差异行字段的中文名（valid_count → 有效条数）。旧报告没有这张表时
+    // 显示无数据，不在页面里另存一份映射，也不暴露机器字段名。
     val fieldLabels = labels?.optJSONObject("fields").toMap()
 
     val byState = mutableListOf<Pair<String, Int>>()
-    score.optJSONObject("by_state")?.let { obj ->
+    score.getJSONObject("by_state").let { obj ->
         // 固定顺序：判定口径的顺序不能随 JSON 键序漂移
         listOf("pass", "fail", "blocked", "unscored").forEach { k ->
-            if (obj.has(k)) byState.add(k to obj.optInt(k))
+            byState.add(k to obj.getInt(k))
         }
     }
 
-    val gapsJson = root.optJSONArray("skill_gaps") ?: JSONArray()
+    val gapsJson = root.getJSONArray("skill_gaps")
     val gaps = (0 until gapsJson.length()).map { i ->
         val o = gapsJson.getJSONObject(i)
         val skillId = o.optString("skill_id")
@@ -117,11 +117,11 @@ fun parseReport(text: String): Report {
             failedAssertions = o.optJSONArray("failed_assertions").toStringList(),
             patterns = patterns,
             patternLabels = patterns.map { patternLabels[it] ?: "错误模式名称无数据" },
-            weightLost = o.optDouble("weight_lost", 0.0),
+            weightLost = o.getDouble("weight_lost"),
         )
     }
 
-    val asJson = root.optJSONArray("assertions") ?: JSONArray()
+    val asJson = root.getJSONArray("assertions")
     val assertions = (0 until asJson.length()).map { i ->
         val o = asJson.getJSONObject(i)
         val ev = o.optJSONObject("evidence")
@@ -132,7 +132,7 @@ fun parseReport(text: String): Report {
             id = id,
             state = o.optString("state"),
             layer = o.optString("layer"),
-            weight = o.optDouble("weight", 0.0),
+            weight = o.getDouble("weight"),
             skillId = skillId,
             skillLabel = skillId?.let { skillLabels[it] ?: "技能名称无数据" },
             title = o.optString("title").takeIf { it.isNotBlank() } ?: "判据名称无数据",
@@ -143,21 +143,21 @@ fun parseReport(text: String): Report {
         )
     }
 
-    val sub = root.optJSONObject("submission")
-    val pf = root.optJSONObject("process_fact")
+    val sub = root.getJSONObject("submission")
+    val pf = root.getJSONObject("process_fact")
     return Report(
-        taskId = sub?.optString("task_id").orEmpty(),
-        submissionId = sub?.optString("submission_id").orEmpty(),
-        evaluatedAt = sub?.optString("evaluated_at").orEmpty(),
-        ratio = score.optDouble("ratio", 0.0),
-        weightedSum = score.optDouble("weighted_sum", 0.0),
-        totalWeight = score.optDouble("total_weight", 0.0),
-        disqualified = score.optBoolean("disqualified", false),
+        taskId = sub.getString("task_id"),
+        submissionId = sub.getString("submission_id"),
+        evaluatedAt = sub.getString("evaluated_at"),
+        ratio = score.getDouble("ratio"),
+        weightedSum = score.getDouble("weighted_sum"),
+        totalWeight = score.getDouble("total_weight"),
+        disqualified = score.getBoolean("disqualified"),
         voided = score.optBoolean("voided", false),
         byState = byState,
         gaps = gaps,
         assertions = assertions,
-        processMissing = pf?.optBoolean("missing", false) ?: false,
+        processMissing = pf.getBoolean("missing"),
         notes = root.optJSONArray("notes").toStringList(),
     )
 }

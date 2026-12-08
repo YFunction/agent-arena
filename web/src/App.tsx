@@ -44,6 +44,11 @@ export const App: React.FC = () => {
     isLive: false,
   };
   const sampleIssues = bundle.report.assertions.filter((item) => item.state !== 'pass');
+  const sampleIssueGroups = (['fail', 'blocked', 'unscored'] as const).map((state) => ({
+    state,
+    items: sampleIssues.filter((item) => item.state === state),
+  })).filter((group) => group.items.length > 0);
+  const sampleResult = sampleIssueGroups.map((group) => `${group.items.length} 项${ASSERTION_LABEL[group.state]}`).join('，') || '全部通过';
   const samplePassed = bundle.report.assertions.filter((item) => item.state === 'pass');
   const reminderCards: TaskDeckCard[] = bundle.reminder.today.map((item, index) => ({
     id: index === 0 ? 'today' : `review-${index + 1}`,
@@ -57,7 +62,7 @@ export const App: React.FC = () => {
   }));
   const sampleCards: TaskDeckCard[] = [
     ...reminderCards.slice(0, 1),
-    { id: 'past', tone: 'past', label: '上次', metric: `${Math.round(bundle.report.score.ratio * 100)}%`, title: bundle.feynman.task_title, subtitle: `${sampleIssues.length} 项未通过`, action: '查看报告', onAction: () => setRoute('report') },
+    { id: 'past', tone: 'past', label: '上次', metric: `${Math.round(bundle.report.score.ratio * 100)}%`, title: bundle.feynman.task_title, subtitle: sampleResult, action: '查看报告', onAction: () => setRoute('report') },
     ...reminderCards.slice(1),
     { id: 'next', tone: 'next', label: '接下来', title: bundle.training.next.title, action: '查看题目', onAction: () => setRoute('training') },
   ];
@@ -237,13 +242,13 @@ export const App: React.FC = () => {
             <ReportSummary
               score={`${Math.round(bundle.report.score.ratio * 100)}%`}
               task={bundle.feynman.task_title}
-              result={sampleIssues.length ? `${sampleIssues.length} 项未通过` : '全部通过'}
+              result={sampleResult}
             />
-            {sampleIssues.length > 0 && <section className="live-report-section"><h2>未通过</h2><div className="live-issue-list">
-              {sampleIssues.map((item) => <details key={item.id} className="live-issue"><summary><span className={`live-state-dot live-state-dot--${item.state}`} aria-hidden="true" /><span className="live-issue__title">{item.title}{item.state !== 'fail' && <small>{ASSERTION_LABEL[item.state]}</small>}</span><ChevronIcon /></summary>
-                <div className="live-issue__detail">{item.pattern_notes.map((note) => <p key={note.pattern_id}>{note.text}</p>)}<DiffViewer diffs={item.evidence.extra?.diffs} /></div>
+            {sampleIssueGroups.map((group) => <section key={group.state} className="live-report-section"><h2>{ASSERTION_LABEL[group.state]}</h2><div className="live-issue-list">
+              {group.items.map((item) => <details key={item.id} className="live-issue"><summary><span className={`live-state-dot live-state-dot--${item.state}`} aria-hidden="true" /><span className="live-issue__title">{item.title}</span><ChevronIcon /></summary>
+                <div className="live-issue__detail">{group.state === 'unscored' ? <p>这项缺少可判定的证据，不作错误归因。</p> : <>{item.pattern_notes.map((note) => <p key={note.pattern_id}>{note.text}</p>)}<DiffViewer diffs={item.evidence.extra?.diffs} /></>}</div>
               </details>)}
-            </div></section>}
+            </div></section>)}
             {samplePassed.length > 0 && <details className="live-disclosure live-passed"><summary><span>已通过 {samplePassed.length} 项</span><ChevronIcon /></summary><ul>{samplePassed.map((item) => <li key={item.id}>{item.title}</li>)}</ul></details>}
             <div className="live-footer-links"><button type="button" onClick={() => setRoute('evidence')}>查看练习过程 <span aria-hidden="true">→</span></button><button type="button" onClick={() => setRoute('feynman')}>复盘思路 <span aria-hidden="true">→</span></button></div>
           </div>

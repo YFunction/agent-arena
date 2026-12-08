@@ -95,8 +95,8 @@ export interface LiveSessionData {
   practice: LivePractice;
   report: LiveReport | null;
   evidence: LiveEvidence | null;
-  hints: LiveHints;
-  transfer: LiveTransfer;
+  hints: LiveHints | null;
+  transfer: LiveTransfer | null;
 }
 
 export interface StartedSession {
@@ -114,10 +114,6 @@ export interface TaskQuality {
 }
 
 const SESSION_STORAGE_KEY = 'agent-arena.session.v1';
-const EMPTY_HINTS: LiveHints = {
-  levels: [1, 2, 3].map((level) => ({ level, available: false, used: false })),
-};
-const EMPTY_TRANSFER: LiveTransfer = { status: 'not_submitted', candidate: null, criterion: '' };
 
 function isAndroidAssetHost(): boolean {
   return window.location.hostname === 'appassets.androidplatform.net';
@@ -234,8 +230,8 @@ export async function loadLiveSession(session: SessionConfig): Promise<LiveSessi
     fetchJson<LivePractice>(`${prefix}/practice`),
   ]);
   const [hints, transfer] = await Promise.all([
-    fetchJson<LiveHints>(`${prefix}/hints`).catch(() => EMPTY_HINTS),
-    fetchJson<LiveTransfer>(`${prefix}/transfer`).catch(() => EMPTY_TRANSFER),
+    fetchJson<LiveHints>(`${prefix}/hints`).catch(() => null),
+    fetchJson<LiveTransfer>(`${prefix}/transfer`).catch(() => null),
   ]);
   if (!dashboard.learner || !Array.isArray(dashboard.recent_sessions) || !('source_submission_id' in practice)) {
     throw new ApiError('后端返回的数据结构与当前界面不兼容', 500);
