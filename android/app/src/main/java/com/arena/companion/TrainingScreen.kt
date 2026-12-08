@@ -63,7 +63,7 @@ fun TrainingScreen(
         }
 
         if (plan == null) {
-            item { NoticeCard("训练单读取失败", "assets/training-plan.json 缺失或格式不符。本页不猜测该练什么。", Fail) }
+            item { NoticeCard("训练单读取失败", "暂时无法读取训练建议，请稍后重试。", Fail) }
             return@LazyColumn
         }
 
@@ -72,8 +72,7 @@ fun TrainingScreen(
             item {
                 NoticeCard(
                     "训练单与报告对不上",
-                    "报告判的是 ${reportTaskId}，训练单讲的是 ${plan.taskId}。两份数据不是同一次评测的产物，" +
-                        "按纪律不显示建议——错位的训练单会让人练错题。请重新生成 assets/training-plan.json。",
+                    "这份训练单与当前报告不是同一道题，请返回报告重新打开训练单。",
                     Fail,
                 )
             }
@@ -159,7 +158,6 @@ private fun NextCard(p: TrainingPlan) {
         Spacer(Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Tag("第 ${nxt.difficulty} 档", Brand)
-            Tag(nxt.taskId, Ink2)
         }
         if (nxt.asks.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))

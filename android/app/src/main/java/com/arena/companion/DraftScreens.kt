@@ -224,7 +224,7 @@ fun EvidenceDraftScreen(
             SurfaceCard(hero = true) {
                 Text("本次判据", style = TEyebrow, color = Brand)
                 Spacer(Modifier.height(8.dp))
-                Text("${report?.assertions?.size ?: 0} 条", style = TDisplay)
+                Text(report?.assertions?.size?.let { "$it 条" } ?: "无数据", style = TDisplay)
                 Spacer(Modifier.height(5.dp))
                 Text("通过、未通过、没跑完与证据不足分开呈现。", style = TSmall)
             }
