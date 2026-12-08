@@ -3760,6 +3760,43 @@
 - **顺带修边距**（用户截图反馈「文字太靠边」）：body 与 `.group` 的内边距改 `clamp()`，
   窄屏 16px / 宽屏最多 32px。原来固定 16px 与 20px，在窄预览面板里确实贴边。
 
+### [x] B-103 六页冻结为「基线面」，新界面进主路（2026-12-08 裁定）
+
+- **触发**：双轨收敛的方向问题悬了两天，要定的只有一件——新界面进来后，原来那批服务端渲染页
+  留着还是撤掉。裁定书：`review-snapshot/决策书-六网页留撤-20261208.md`（外评出，本仓复核后采纳）。
+- **裁定**：**留着，但降级为基线面**——冻结新功能、只修撒谎级 bug；产品面归新界面。
+  撤掉的充分条件是「新界面接住全部职责」，今天一条都不满足，故不撤。
+  执行条目写进 `docs/COLLABORATION.md` §11（推送方式 / 冻结三条 / 退役四条门禁 / 共享文件对账）。
+- **复核后订正了裁定书三处事实**（原本照着会办错事）：
+  1. 「web 数据仍是样例」——**已过期**。`web/src/services/arenaApi.ts` 里已无 `SAMPLE`/mock，
+     真实请求 `/dashboard`、`/practice`、`/practice/start`、`/evidence`、`/hints`、`/hints/reveal`、
+     `/transfer`、`/transfer/start`；后端路由表见 `submission_api.py:26–32`。样例只在"没带 token
+     连上"时作演示。→ 不影响"不能撤"的结论，但"接不上真数据"这条理由要删掉。
+  2. 「六个网页」——**实际七页**：漏了刷题区 `hosting.render_problems_page`（`hosting.py:1665`，
+     路由 `GET /s/<token>/problems`），且它有写操作 `POST /s/<token>/start/<task_id>`，
+     退役时比纯展示页难交代，单独排进退役顺序末尾。
+  3. 「V1–V9 验收」——**全库不存在这份清单**，只在本文档散着「`unscored` 全站零红色」
+     「证据 ≤2 次点击」两句。拿不存在的清单当门禁，门永远打不开 ⇒ 列为待办（见下）。
+- **已具备、无需再改的**：`enroll` / `mint` 早就带 `--base-url`（`hosting.py:811` required；
+  `mint` 默认 `http://127.0.0.1:8080`），"链接地址可配置"这件事在离线发链接这条路上**已经满足**。
+  只剩一处：运行中服务器的绝对地址来自 `Host` 头（`submission_api.py:895`），将来要把链接指到
+  新界面需要一个**覆盖项**——登记为待办，**不现在改**：改成配置优先会破坏"换端口/走反代也对"。
+- **页与依赖（复核过的事实）**：七页渲染点分别在 `hosting.py` 的 `render_landing`(2319) /
+  `render_manual_page`(1868) / `render_guide_page`(2117) / `render_mastery_page`(1432) /
+  `render_review_page`(2256) / `render_problems_page`(1665) 与 `report_html.render_html`；
+  锁 HTML 行为的测试 **1996 行**（report_html 406 + personal_pages 581 + manual_mode 308 +
+  landing_columns 194 + report_layout 191 + shell 204 + ui_layer 112）。
+- **待办（未做，别当成已做）**：
+  - **B-103a**：把「视觉与语义验收清单」写成文件（临时名 `docs/ui-acceptance.md`），
+    逐条可判定：四态黑白可分、`unscored` 零红零归因、证据 ≤2 次点击、缺失不冒 0、不排名、
+    页面不出现机器码、三档断点截图一致。**没有这份清单，退役门禁 ① 无法判定。**
+  - **B-103b**：给 `web/` 加最小红线测试（四态标签、`unscored` 不显示归因、375/900/1440 截图）。
+    现状 `package.json` 只有 `dev/build/preview`，**零测试** ⇒ 退役门禁 ④「同等强度替代」
+    永不可满足，写进文档只会变成安慰。
+  - **B-103c**：`ARENA_PUBLIC_BASE_URL` 覆盖项（默认仍用 `Host` 头），等真要指新界面时再做。
+- **判据**：本节与 `COLLABORATION.md` §11 的措辞必须一致（冻结三条、四条门禁、七页计数）；
+  `python scripts/push_gate.py` 与全量测试不受影响（纯文档改动）。
+
 ### [x] B-101 两条路写进须知页；做题页那条链接原来指向旧地址（2026-12-06 结案）
 
 - **触发**：用户「如果有需要，你随时可以让我实际跑一遍……记得告诉我跑的方法」。

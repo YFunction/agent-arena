@@ -10,7 +10,7 @@
 | #1 | dkh2007 | docs/ruleset-codeowner-note | `6727b1d` | 2026-12-08 15:00 | 删 code owner 提示，单文件文档改动 | **已合并**（11-19），无需再看 |
 | #2 | YFunction | （fork） | `e4101f6` | 2026-12-08 15:00 | 1 个独有提交：`web/` 移动端视觉原型 + 4 张截图 | 被 #4 的对应实现取代，**建议关闭** |
 | #3 | YFunction | （fork） | `c5c4e9b` | 2026-12-08 15:00 | 1 个独有提交：`web/` 原型 + 素材 | 同上，**建议关闭** |
-| #4 | YFunction | feat/react-workbench-live | `7d6c524` | 2026-12-08 15:30 | 15 提交 / 93 文件 / +8115：React 工作台 + Android 启动器 + 9 类新端点 + 新模块（evidence/hints/transfer）+ 文案表扩到 307 + 评审包 `--parallel`。可快进时零冲突；自带 1 条写错的迁移测试 | **待拍板**（收敛方向）。已核实：schema 与 main 撞号、CORS `*` 在 `submission_api.py:885`、COLLABORATION.md 被删 |
+| #4 | YFunction | feat/react-workbench-live | `dbc2576` | 2026-12-08 19:30 | **21 提交 / 95 文件 / +8378 −253，main 是其祖先（可快进）**。已按 12-08 对账把三件事改到位：schema 采用 A 线编号 11=deadlines/12=practice_links/13=session_hints + 按表名对账迁移（旧 B 布局实测可补）；`COLLABORATION.md` 与 PR 模板已恢复；web 补齐 `blocked`/`unscored` 语义位并拆出 assert 四态 | **待处理两项**：① `submission_api.py:806` 兜底页写死 `#1f2430`/`#f4f5f7`，不过 `ui.TOKENS`，`test_ui_layer` 红（合并前修）；② 合入后需重跑评审包（用例数 2954 已变）。CORS `*` 仍在 `submission_api.py:885`，上线前收紧。
 | #5 | YFunction | （fork） | `5efae74` | 2026-12-08 15:30 | **零独有提交**——它的 head 就是 #4 历史里的一个 merge commit | **建议关闭**，内容已被 #4 覆盖 |
 
 ## 下次重读的触发条件
