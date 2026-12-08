@@ -167,19 +167,18 @@ def test_bad_input_is_refused(db, kwargs, hint):
     assert hint in str(exc.value)
 
 
-def test_v13_migration_adds_only_the_new_table(tmp_path):
-    """本仓库 v12 → v13 只加这一张表；再跑一次是空操作。"""
-    conn = store.connect(tmp_path / "v12.db")
+def test_v11_migration_adds_only_the_new_table(tmp_path):
+    """A 线 v10 → v11 只加这一张表；再跑一次是空操作。"""
+    conn = store.connect(tmp_path / "v10.db")
     conn.executescript(store.SCHEMA_SQL_V1 + store.SCHEMA_SQL_V2 + store.SCHEMA_SQL_V3
                        + store.SCHEMA_SQL_V5 + store.SCHEMA_SQL_V6 + store.SCHEMA_SQL_V7
-                       + store.SCHEMA_SQL_V8 + store.SCHEMA_SQL_V10
-                       + store.SCHEMA_SQL_V11 + store.SCHEMA_SQL_V12)
-    conn.execute("PRAGMA user_version = 12")
+                       + store.SCHEMA_SQL_V8 + store.SCHEMA_SQL_V10)
+    conn.execute("PRAGMA user_version = 10")
     conn.commit()
 
-    action = store.migrate(conn)
-    assert action["from"] == 12 and action["to"] == 13
+    action = store.migrate(conn, target=11)
+    assert action["from"] == 10 and action["to"] == 11
     assert action["added_tables"] == ["user_skill_deadlines"]
-    again = store.migrate(conn)
-    assert again["added_tables"] == [] and again["from"] == again["to"] == 13
+    again = store.migrate(conn, target=11)
+    assert again["added_tables"] == [] and again["from"] == again["to"] == 11
     conn.close()

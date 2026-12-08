@@ -46,17 +46,17 @@ def db(tmp_path):
 
 # --- 地基：建表、外键、真的落了盘 -------------------------------------------------
 
-def test_init_db_is_idempotent_and_creates_seventeen_tables(tmp_path):
-    """建表两次不报错、表齐十七张、结构版本可读。
+def test_init_db_is_idempotent_and_creates_eighteen_tables(tmp_path):
+    """建表两次不报错、表齐十八张、结构版本可读。
 
     **现状锁，改一次反转一次**：round-88（B-07c）7 → 8 张，round-90（B-04b）→ 9 张，
     round-91（B-04d）只加列不加表（v4），round-92 加 `reappraisals` → 10 张（v5），
     round-101（B-04h ②）加 `unrecoverable_marks` → 11 张（v6），
     2026-11-24 加 `appeals` → 12 张（v7），2026-11-26 加 `sessions` / `session_calls`
     → 14 张（v8，托管会话：过程记录存服务端），2026-11-27 加 `recalls`
-    → 15 张（v10，费曼复述原文）；2026-12-02 加 `practice_links` → 16 张（v11），
-    加 `session_hints` → 17 张（v12）；2026-12-03 加 `user_skill_deadlines`
-    → 18 张（v13，每人每技能的截止；B-09b ①）。
+    → 15 张（v10，费曼复述原文）；2026-12-03 加 `user_skill_deadlines`
+    → 16 张（v11，A 线，每人每技能的截止；B-09b ①）；2026-12-02 加
+    `practice_links` → 17 张（v12），加 `session_hints` → 18 张（v13）。
     锁的**不是数字本身**，而是「`init_db()` 会顺带把版本抬到 `SCHEMA_VERSION`」——
     表建了而版本没抬，才是真故障（半迁移）。
     """
@@ -77,19 +77,77 @@ def test_init_db_is_idempotent_and_creates_seventeen_tables(tmp_path):
     conn.close()
 
 
-def test_v10_database_upgrades_to_v11_without_changing_existing_rows(tmp_path):
+def test_v10_database_upgrades_through_v13_without_changing_existing_rows(tmp_path):
     conn = store.connect(tmp_path / "upgrade.db")
     store.migrate(conn, target=10)
     conn.execute("INSERT INTO users (user_id, created_at) VALUES (?, ?)",
                  ("learner-before-upgrade", "2026-01-01T00:00:00Z"))
     conn.commit()
     result = store.migrate(conn, target=11)
-    assert result["added_tables"] == ["practice_links"]
+    assert result["added_tables"] == ["user_skill_deadlines"]
     assert store.schema_version(conn) == 11
     assert conn.execute("SELECT user_id FROM users").fetchone()[0] == "learner-before-upgrade"
+    result = store.migrate(conn, target=12)
+    assert result["added_tables"] == ["practice_links"]
+    assert store.schema_version(conn) == 12
     result = store.migrate(conn)
     assert result["added_tables"] == ["session_hints"]
-    assert store.schema_version(conn) == 12
+    assert store.schema_version(conn) == 13
+    conn.close()
+
+
+def test_migration_step_tables_lock_version_semantics():
+    """版本号的含义是跨线契约：11 必须是 A 线的截止表，B 线的两张表顺延。"""
+    assert store.MIGRATION_STEPS[11][1] == ("user_skill_deadlines",)
+    assert store.MIGRATION_STEPS[12][1] == ("practice_links",)
+    assert store.MIGRATION_STEPS[13][1] == ("session_hints",)
+
+
+def test_legacy_b_layout_without_deadlines_is_reconciled_by_table_name(tmp_path):
+    """B 线 687c2e6 的旧库：版本号 11 装的是 practice_links，不是 A 线的截止表。
+
+    只按版本号迁移会漏建 `user_skill_deadlines`；`_reconcile_legacy_b_layout`
+    必须从磁盘表名看出来并补上，再把 12/13 补齐。
+    """
+    conn = store.connect(tmp_path / "legacy-b.db")
+    # 手建一个**真正的** v10 库：migrate(target=10) 对全新库会一次建齐所有表，
+    # 那样 deadlines 已经存在，测不出“旧 B 线缺表”。
+    conn.executescript(store.SCHEMA_SQL_V1 + store.SCHEMA_SQL_V2 + store.SCHEMA_SQL_V3
+                       + store.SCHEMA_SQL_V5 + store.SCHEMA_SQL_V6 + store.SCHEMA_SQL_V7
+                       + store.SCHEMA_SQL_V8 + store.SCHEMA_SQL_V10)
+    conn.execute("PRAGMA user_version = 10")
+    conn.executescript(store.SCHEMA_SQL_V12)       # 旧 B 线 v11 = practice_links
+    conn.execute("PRAGMA user_version = 11")
+    conn.commit()
+
+    action = store.migrate(conn)
+    names = {row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    )}
+    assert {"user_skill_deadlines", "practice_links", "session_hints"} <= names
+    assert action["added_tables"][0] == "user_skill_deadlines"
+    assert store.schema_version(conn) == 13
+    conn.close()
+
+
+def test_legacy_b_v12_layout_with_hints_still_gets_deadlines(tmp_path):
+    """旧 B 线 v12 已经有 practice + hints，只缺 deadlines，也必须补。"""
+    conn = store.connect(tmp_path / "legacy-b-v12.db")
+    conn.executescript(store.SCHEMA_SQL_V1 + store.SCHEMA_SQL_V2 + store.SCHEMA_SQL_V3
+                       + store.SCHEMA_SQL_V5 + store.SCHEMA_SQL_V6 + store.SCHEMA_SQL_V7
+                       + store.SCHEMA_SQL_V8 + store.SCHEMA_SQL_V10)
+    conn.execute("PRAGMA user_version = 10")
+    conn.executescript(store.SCHEMA_SQL_V12 + store.SCHEMA_SQL_V13)
+    conn.execute("PRAGMA user_version = 12")
+    conn.commit()
+
+    action = store.migrate(conn)
+    names = {row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    )}
+    assert {"user_skill_deadlines", "practice_links", "session_hints"} <= names
+    assert action["added_tables"] == ["user_skill_deadlines", "session_hints"]
+    assert store.schema_version(conn) == 13
     conn.close()
 
 

@@ -358,31 +358,6 @@ CREATE INDEX IF NOT EXISTS idx_recalls_user ON recalls(user_id, updated_at DESC)
 """
 
 SCHEMA_SQL_V11 = """
--- 一次报告或一条复习项只能领一条后续做题链接。来源与新会话同库提交，
--- 刷新/重试请求不会制造第二份作答，也能追查这次练习从哪里来。
-CREATE TABLE IF NOT EXISTS practice_links (
-    origin_token        TEXT NOT NULL REFERENCES sessions(token),
-    source_key          TEXT NOT NULL,
-    child_token         TEXT NOT NULL UNIQUE REFERENCES sessions(token),
-    source_submission_id TEXT REFERENCES submissions(submission_id),
-    review_id           TEXT UNIQUE REFERENCES review_items(review_id),
-    created_at          TEXT NOT NULL,
-    PRIMARY KEY (origin_token, source_key)
-);
-"""
-
-SCHEMA_SQL_V12 = """
--- 提示文本在领取时快照，任务作者日后修订文案也不会改写学习者当时看到的内容。
-CREATE TABLE IF NOT EXISTS session_hints (
-    token       TEXT NOT NULL REFERENCES sessions(token),
-    level       INTEGER NOT NULL CHECK (level BETWEEN 1 AND 3),
-    text        TEXT NOT NULL,
-    revealed_at TEXT NOT NULL,
-    PRIMARY KEY (token, level)
-);
-"""
-
-SCHEMA_SQL_V13 = """
 -- 「某人的某个技能什么时候要用」（B-09b ①）。四因子里唯一没有数据的那个，这是它的家。
 --
 -- **为什么不是 `tasks.deadline`**：`tasks` 是全局表（同一道题所有学习者共享一行），
@@ -409,6 +384,31 @@ CREATE TABLE IF NOT EXISTS user_skill_deadlines (
 -- 主键已含 (user_id, skill_id)，这个索引只为把 MIN 的扫描收紧到单用户。
 CREATE INDEX IF NOT EXISTS idx_user_skill_deadlines_due
     ON user_skill_deadlines(user_id, skill_id, due);
+"""
+
+SCHEMA_SQL_V12 = """
+-- 一次报告或一条复习项只能领一条后续做题链接。来源与新会话同库提交，
+-- 刷新/重试请求不会制造第二份作答，也能追查这次练习从哪里来。
+CREATE TABLE IF NOT EXISTS practice_links (
+    origin_token        TEXT NOT NULL REFERENCES sessions(token),
+    source_key          TEXT NOT NULL,
+    child_token         TEXT NOT NULL UNIQUE REFERENCES sessions(token),
+    source_submission_id TEXT REFERENCES submissions(submission_id),
+    review_id           TEXT UNIQUE REFERENCES review_items(review_id),
+    created_at          TEXT NOT NULL,
+    PRIMARY KEY (origin_token, source_key)
+);
+"""
+
+SCHEMA_SQL_V13 = """
+-- 提示文本在领取时快照，任务作者日后修订文案也不会改写学习者当时看到的内容。
+CREATE TABLE IF NOT EXISTS session_hints (
+    token       TEXT NOT NULL REFERENCES sessions(token),
+    level       INTEGER NOT NULL CHECK (level BETWEEN 1 AND 3),
+    text        TEXT NOT NULL,
+    revealed_at TEXT NOT NULL,
+    PRIMARY KEY (token, level)
+);
 """
 
 SCHEMA_SQL = (SCHEMA_SQL_V1 + SCHEMA_SQL_V2 + SCHEMA_SQL_V3 + SCHEMA_SQL_V5
@@ -463,9 +463,11 @@ MIGRATION_STEPS: dict[int, tuple[Any, tuple[str, ...]]] = {
     8: (SCHEMA_SQL_V8, ("sessions", "session_calls")),
     9: (_ensure_scoring_version_column, ("submissions.scoring_version",)),
     10: (SCHEMA_SQL_V10, ("recalls",)),
-    11: (SCHEMA_SQL_V11, ("practice_links",)),
-    12: (SCHEMA_SQL_V12, ("session_hints",)),
-    13: (SCHEMA_SQL_V13, ("user_skill_deadlines",)),
+    # 11 归 A 线：user_skill_deadlines（2026-12-03 上游 main）。
+    # B 线的两张表顺延到 12/13，避免同一个版本号在两线表示不同表。
+    11: (SCHEMA_SQL_V11, ("user_skill_deadlines",)),
+    12: (SCHEMA_SQL_V12, ("practice_links",)),
+    13: (SCHEMA_SQL_V13, ("session_hints",)),
 }
 
 
@@ -476,6 +478,30 @@ def _apply_step(conn: sqlite3.Connection, step: int) -> None:
         action(conn)
     else:
         conn.executescript(action)
+
+
+def _reconcile_legacy_b_layout(conn: sqlite3.Connection, current: int) -> list[str]:
+    """按磁盘上真实存在的表，补 B 线旧版布局缺的 A 线 v11 表。
+
+    2026-12-03 的合并（687c2e6）曾把 A 线的 `user_skill_deadlines` 从 v11 挪到
+    v13，把 v11/v12 让给 `practice_links` / `session_hints`。只按 `user_version`
+    迁移时，这种旧库会被当成"v11 已经是 A 线布局"：补 12/13 后账本记成 13，
+    但磁盘上从来没有 deadlines 表。这里先看表名：只要看到 B 线旧表、却没有
+    deadlines，就补上 v11 的 DDL；后续正常步骤再补 12/13。幂等，且只在 current>=11
+    时触发（v1–v10 的库还没有这些表，不应该提前建）。
+    """
+    if current < 11:
+        return []
+    names = {str(row[0]) for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    )}
+    if "user_skill_deadlines" in names:
+        return []
+    if not ({"practice_links", "session_hints"} & names):
+        return []
+    conn.executescript(SCHEMA_SQL_V11)
+    return ["user_skill_deadlines"]
+
 
 # 需要 JSON 编解码的列：写库前 dumps，读库后 loads（NULL 保持 NULL，不转成空数组）。
 JSON_COLUMNS = {
@@ -621,8 +647,11 @@ def migrate(conn: sqlite3.Connection, *, target: int = SCHEMA_VERSION) -> dict:
         raise StoreError(
             f"库版本 {current} 高于目标 {target}——拒绝降级，先确认是不是用旧代码开了新库"
         )
+    # 先按真实表名对账，再按版本号补步骤。B 线旧库可能版本号已经是 11/12/13，
+    # 但缺 A 线 v11 的 deadlines；只靠版本号永远补不到它。
+    reconciled = _reconcile_legacy_b_layout(conn, current)
     if current == target:
-        return {"from": current, "to": target, "added_tables": [], "backfilled": 0}
+        return {"from": current, "to": target, "added_tables": reconciled, "backfilled": 0}
 
     applied: list[int] = []
     with conn:
@@ -653,7 +682,7 @@ def migrate(conn: sqlite3.Connection, *, target: int = SCHEMA_VERSION) -> dict:
     return {
         "from": current,
         "to": target,
-        "added_tables": [t for step in applied for t in MIGRATION_STEPS[step][1]],
+        "added_tables": reconciled + [t for step in applied for t in MIGRATION_STEPS[step][1]],
         "backfilled": backfilled,
     }
 
