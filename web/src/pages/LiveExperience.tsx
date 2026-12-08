@@ -166,7 +166,6 @@ export const LiveExperience: React.FC<{
               ? <p>这一项这次没判——缺的是证据，不是你会不会。</p>
               : <>
                 {group.state === 'blocked' && <p>这一项没跑完，请结合本次记录查看原因。</p>}
-                {item.note && item.note !== ASSERTION_LABEL.blocked && <p>{item.note}</p>}
                 {item.pattern_notes?.map((note, index) => <p key={index}>{note.text}</p>)}
                 <DiffViewer diffs={item.evidence?.extra?.diffs} fieldLabels={report.display_labels?.fields ?? {}} />
               </>}
@@ -240,7 +239,6 @@ export const LiveExperience: React.FC<{
           ? <p>这项缺少可判定的证据，不作错误归因。</p>
           : <>
             <p>{item.call_indices.length ? `关联调用：${item.call_indices.join('、')}` : '没有可确认的调用关联'}</p>
-            {item.note && <p>{item.note}</p>}
           </>}
       </Card>)}
     </>}

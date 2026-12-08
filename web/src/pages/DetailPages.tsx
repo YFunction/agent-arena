@@ -25,7 +25,7 @@ export const EvidencePage: React.FC<{ bundle: ArenaBundle; onBack: () => void }>
               </div>
               {step.params && <details className="trace-params"><summary>查看参数</summary><pre>{JSON.stringify(step.params, null, 2)}</pre></details>}
             </div>
-            <Tag tone={step.status === 'ok' ? 'pass' : 'warn'}>{step.status}</Tag>
+            <Tag tone={step.status === 'ok' ? 'pass' : 'warn'}>{step.status === 'ok' ? '成功' : '未完成'}</Tag>
           </div>
         ))}
       </div>
