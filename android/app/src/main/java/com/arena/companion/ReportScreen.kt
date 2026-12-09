@@ -185,7 +185,7 @@ private fun ScorePanel(r: Report) {
                     MetricLine("权重合计", fmt(r.totalWeight))
                     MetricLine("未获得", fmt(r.lost), tone = Fail)
                 } else {
-                    Text("证据不足，无法判定表现", style = TSmall, color = Ink2)
+                    Text("本次不用于能力评估", style = TSmall, color = Ink2)
                     Text("不计入掌握度", style = TMicro, color = Ink2)
                 }
             }
