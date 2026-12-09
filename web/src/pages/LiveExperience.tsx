@@ -46,13 +46,14 @@ export const LiveExperience: React.FC<{
   const blocked = report?.assertions.filter((item) => item.state === 'blocked') ?? [];
   const unscored = report?.assertions.filter((item) => item.state === 'unscored') ?? [];
   const passed = report?.assertions.filter((item) => item.state === 'pass') ?? [];
+  const hasJudgment = failed.length + blocked.length + unscored.length + passed.length > 0;
   // 两种“没判”不能合并成“未判定”：blocked 是流程没跑完（可归因），
   // unscored 是平台缺证据（禁止归因）。分开数、分开写。
   const resultLine = [
     failed.length ? `${failed.length} 项未通过` : '',
     blocked.length ? `${blocked.length} 项没跑完` : '',
     unscored.length ? `${unscored.length} 项证据不足` : '',
-  ].filter(Boolean).join('，') || '全部通过';
+  ].filter(Boolean).join('，') || (passed.length ? '全部通过' : '暂无判定结果');
   const issueGroups = ([
     { state: 'fail' as const, label: '未通过', items: failed },
     { state: 'blocked' as const, label: '没跑完', items: blocked },
@@ -77,7 +78,7 @@ export const LiveExperience: React.FC<{
   }];
   const homeCards: TaskDeckCard[] = [
     reviewCards[0],
-    ...(report ? [{ id: 'past', tone: 'past' as const, label: '上次', metric: report.score.voided ? undefined : percent(report.score.ratio), title: report.score.voided ? '结果已作废' : report.score.disqualified ? '结果不合格' : '练习结果', subtitle: resultLine, action: '查看报告', onAction: () => onNavigate('report') }] : []),
+    ...(report ? [{ id: 'past', tone: 'past' as const, label: '上次', metric: report.score.voided || !hasJudgment ? undefined : percent(report.score.ratio), status: report.score.voided ? '本次不计分' : !hasJudgment ? '无判定结果' : report.report_attribution?.counts_toward_mastery === false ? '不计入掌握度' : undefined, title: report.score.voided ? '结果已作废' : report.score.disqualified ? '结果不合格' : '练习结果', subtitle: report.score.voided ? '本次结果不计入成绩' : resultLine, action: '查看报告', onAction: () => onNavigate('report') }] : []),
     ...reviewCards.slice(1),
     ...(data.practice.next && reviewCount ? [{ id: 'next', tone: 'next' as const, label: '接下来', title: data.practice.next.title, action: '查看题目', onAction: () => onNavigate('journey') }] : []),
     ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
@@ -151,8 +152,8 @@ export const LiveExperience: React.FC<{
     <header className="live-page-header"><h1>报告</h1></header>
     {!report ? <Card className="live-empty"><h2>还没有报告</h2><p>完成这道题后再来看。</p><Button onClick={() => onNavigate('workspace')}>继续做题</Button></Card> : <>
       <ReportSummary
-        score={report.score.voided ? '—' : percent(report.score.ratio)}
-        scoreLabel={report.score.voided ? '本次不计分' : '本次得分'}
+        score={report.score.voided || !hasJudgment ? '—' : percent(report.score.ratio)}
+        scoreLabel={report.score.voided ? '本次不计分' : hasJudgment ? '本次得分' : '暂无判定结果'}
         result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
       />
       {report.report_attribution?.counts_toward_mastery === false &&
