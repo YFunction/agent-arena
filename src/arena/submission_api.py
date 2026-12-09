@@ -801,13 +801,16 @@ class _Handler(BaseHTTPRequestHandler):
         return root if (root / "index.html").is_file() else None
 
     def _send_web_missing(self) -> None:
-        self._send_html(503, """<!DOCTYPE html>
+        from . import ui
+
+        self._send_html(503, f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>前端还没有构建</title>
-<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;
-padding:0 20px;line-height:1.7;color:#1f2430}code,pre{background:#f4f5f7;
-border-radius:8px}pre{padding:14px 16px;overflow:auto}</style></head><body>
+<style>{ui.TOKENS}body{{font-family:var(--font);max-width:640px;margin:48px auto;
+padding:0 20px;line-height:var(--lh);color:var(--ink);background:var(--bg)}}
+code,pre{{background:var(--code-bg);border-radius:var(--radius-sm)}}
+pre{{padding:14px 16px;overflow:auto}}</style></head><body>
 <h1>前端还没有构建</h1>
 <p>这个地址要读取 React 前端的构建产物。在仓库根目录执行：</p>
 <pre>cd web
