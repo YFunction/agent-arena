@@ -10,7 +10,7 @@
 | #1 | dkh2007 | docs/ruleset-codeowner-note | `6727b1d` | 2026-12-08 15:00 | 删 code owner 提示，单文件文档改动 | **已合并**（11-19），无需再看 |
 | #2 | YFunction | （fork） | `e4101f6` | 2026-12-08 15:00 | 1 个独有提交：`web/` 移动端视觉原型 + 4 张截图 | 被 #4 的对应实现取代，**建议关闭** |
 | #3 | YFunction | （fork） | `c5c4e9b` | 2026-12-08 15:00 | 1 个独有提交：`web/` 原型 + 素材 | 同上，**建议关闭** |
-| #4 | YFunction | feat/react-workbench-live | `7d6c524` | 2026-12-08 15:30 | 15 提交 / 93 文件 / +8115：React 工作台 + Android 启动器 + 9 类新端点 + 新模块（evidence/hints/transfer）+ 文案表扩到 307 + 评审包 `--parallel`。可快进时零冲突；自带 1 条写错的迁移测试 | **待拍板**（收敛方向）。已核实：schema 与 main 撞号、CORS `*` 在 `submission_api.py:885`、COLLABORATION.md 被删 |
+| #4 | YFunction | feat/react-workbench-live | `8d730b7` | 2026-12-09 18:55 | **31 提交 / 98 文件，+8459 −307；main 独有 6 笔 ⇒ 需真合并（`merge-tree` 干净）**。12-09 新增 4 笔全在 web 侧，主题是**不替学习者下结论**：空报告不再写「全部通过」而是「暂无判定结果」；作废/无判定时分数显示 `—` 并注明「本次不计分」；调用状态 `success/error` 改中文、`#3` 改「第 3 步」；不再渲染 `item.note`（评测器内部措辞）与 `evidence.observed` 原始 JSON；差异字段名走 `display_labels.fields`（后端有 diffs 时必下发，缺键会报错，故不会退化成机器名）；`report_attribution=false` 时标「不计入掌握度」 | **仍未修**：① `submission_api.py:806` 兜底页裸色值，`test_ui_layer` 实测红；② 安卓「不计入掌握度」分支在内置样例里走不到（样例为 true），建议加全 `unscored` 样例；③ 合入后重跑评审包。CORS `*` 仍在 `submission_api.py:885`。web 未构建、安卓未编译
 | #5 | YFunction | （fork） | `5efae74` | 2026-12-08 15:30 | **零独有提交**——它的 head 就是 #4 历史里的一个 merge commit | **建议关闭**，内容已被 #4 覆盖 |
 
 ## 下次重读的触发条件

@@ -821,6 +821,32 @@ def test_opening_a_session_needs_the_admin_token(hosted):
     assert status == 403
 
 
+def test_urls_follow_the_host_header_by_default(roomy, monkeypatch):
+    """默认路径：绝对地址跟着 `Host` 头走。
+
+    这不是"随便挑一个实现"——写死 `127.0.0.1` 会让托管后的页面把链接写错（换端口、
+    走反代都会错）。所以默认值有判据锁着：**服务地址来自请求，不来自配置**。
+    """
+    monkeypatch.delenv("ARENA_PUBLIC_BASE_URL", raising=False)
+    body = _open(roomy)
+    token = body["session"]["token"]
+    assert re.match(r"^http://127\.0\.0\.1:\d+/s/[A-Za-z0-9_-]+$", body["url"]), body["url"]
+    assert body["url"].endswith(f"/s/{token}")
+
+
+def test_public_base_url_env_overrides_the_host_header(roomy, monkeypatch):
+    """覆盖项：服务挂在反代后面、或将来把链接指到新界面时，绝对地址得能改。
+
+    **可覆盖 ≠ 配置优先**。它只在显式设了环境变量时生效，且末尾斜杠要吃掉——
+    否则拼出来是 `https://x//s/<token>`，链接点开 404。
+    """
+    monkeypatch.setenv("ARENA_PUBLIC_BASE_URL", "https://arena.example.edu/")
+    body = _open(roomy)
+    token = body["session"]["token"]
+    assert body["url"] == f"https://arena.example.edu/s/{token}"
+    assert body["tools_url"] == f"https://arena.example.edu/s/{token}/tools/"
+
+
 def test_hosting_is_off_unless_the_server_was_started_with_a_token(tmp_path):
     """没加 `--admin-token` 的服务上，这条路由存在但拒绝——不是"给个默认口令"。
 
