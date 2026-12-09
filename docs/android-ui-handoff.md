@@ -286,6 +286,8 @@ adb -s 127.0.0.1:5555 exec-out screencap -p > ../docs/images/shot.png
 
 任何一项对不上，说明改到了数据层，不是改界面。
 
+原生报告演示页可切换到 `assets/sample-report-unscored.json`。此样例由服务端 `unreachable_report()` 生成：五条断言均为 `unscored`，`report_attribution.counts_toward_mastery=false`；页面显示「本次不计分」与「不计入掌握度」，不把 0.00 当成能力得分。APK 的启动入口仍是 `ArenaWebActivity`，此入口只供原生演示页核对。
+
 ## 8. 换技术栈时怎么搬
 
 所有 token 都是纯数值，与 Compose 无关：颜色是十六进制，字号 ≈ dp/sp，

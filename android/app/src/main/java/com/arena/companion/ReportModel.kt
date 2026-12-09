@@ -7,8 +7,8 @@ import org.json.JSONObject
 /**
  * 报告数据模型 + 解析。
  *
- * 全部字段都来自 `assets/sample-report.json`（本机评测管线对夹具 raw-fake-retry
- * 真跑出来的产物）。这里不做任何"美化补数"：JSON 没有的字段就是 null，
+ * 字段来自 `assets/sample-report.json` 或 `sample-report-unscored.json`，
+ * 分别由评测管线和无法连接报告生成。这里不做任何"美化补数"：JSON 没有的字段就是 null，
  * 页面负责不显示，而不是编一个好看的默认值。
  */
 
@@ -80,8 +80,8 @@ data class Report(
     val lost: Double get() = (totalWeight - weightedSum).coerceAtLeast(0.0)
 }
 
-fun loadSampleReport(ctx: Context): Report? = try {
-    val text = ctx.assets.open("sample-report.json").bufferedReader().use { it.readText() }
+fun loadSampleReport(ctx: Context, assetName: String = "sample-report.json"): Report? = try {
+    val text = ctx.assets.open(assetName).bufferedReader().use { it.readText() }
     parseReport(text)
 } catch (e: Exception) {
     null

@@ -22,7 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,7 +68,9 @@ fun ReportScreen(
     onOpenEvidence: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
-    val report = remember { loadSampleReport(ctx) }
+    var showUnscored by remember { mutableStateOf(false) }
+    val assetName = if (showUnscored) "sample-report-unscored.json" else "sample-report.json"
+    val report = remember(assetName) { loadSampleReport(ctx, assetName) }
 
     if (report == null) {
         Column(
@@ -73,7 +78,7 @@ fun ReportScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text("内置样例读取失败", style = TH2)
-            Text("assets/sample-report.json 缺失或格式不符", style = TSmall, color = Fail)
+            Text("assets/$assetName 缺失或格式不符", style = TSmall, color = Fail)
         }
         return
     }
@@ -88,6 +93,15 @@ fun ReportScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(ListGap),
     ) {
+        item {
+            Text(
+                if (showUnscored) "查看已判定样例" else "查看未判定样例",
+                modifier = Modifier.clip(PillShape).clickable { showUnscored = !showUnscored }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                style = TSmall,
+                color = Brand,
+            )
+        }
         item { PageHead(report) }
         item { ScorePanel(report) }
         item {
@@ -153,23 +167,27 @@ private fun ScorePanel(r: Report) {
         Text("本次表现", style = TEyebrow, color = Brand)
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ScoreRing(progress = r.ratio.toFloat(), tint = tone) {
+            ScoreRing(progress = if (r.countsTowardMastery) r.ratio.toFloat() else 0f, tint = tone) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        "%.2f".format(r.ratio),
+                        if (r.countsTowardMastery) "%.2f".format(r.ratio) else "—",
                         fontSize = 27.sp,
                         fontWeight = FontWeight.Bold,
                         color = tone,
                     )
-                    Text("得分率", fontSize = 10.sp, color = Ink3)
+                    Text(if (r.countsTowardMastery) "得分率" else "本次不计分", fontSize = 10.sp, color = Ink3)
                 }
             }
             Spacer(Modifier.width(20.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                MetricLine("有效得分", fmt(r.awarded))
-                MetricLine("权重合计", fmt(r.totalWeight))
-                MetricLine(if (r.countsTowardMastery) "未获得" else "未计入得分", fmt(r.lost),
-                    tone = if (r.countsTowardMastery) Fail else Ink2)
+                if (r.countsTowardMastery) {
+                    MetricLine("有效得分", fmt(r.awarded))
+                    MetricLine("权重合计", fmt(r.totalWeight))
+                    MetricLine("未获得", fmt(r.lost), tone = Fail)
+                } else {
+                    Text("证据不足，无法判定表现", style = TSmall, color = Ink2)
+                    Text("不计入掌握度", style = TMicro, color = Ink2)
+                }
             }
         }
 

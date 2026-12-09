@@ -1,0 +1,167 @@
+{
+  "report_version": "v2",
+  "scoring_version": "2026-12-04.1",
+  "submission": {
+    "submission_id": "sub-demo-unreachable",
+    "task_id": "dbg-001-order-report",
+    "task_git_hash": "ac23954",
+    "agent_id": "demo-agent-unreachable",
+    "evaluated_at": "2026-11-07T06:10:00Z",
+    "invoke": {
+      "duration_ms": 12400,
+      "timeout_seconds": 60,
+      "platform_retries": 0
+    }
+  },
+  "trace_audit": {
+    "reported": false,
+    "schema_valid": false,
+    "invalid_reasons": [
+      "not_reported"
+    ],
+    "call_count": 0
+  },
+  "score": {
+    "weighted_sum": 0,
+    "counterfactual_credit": 0,
+    "total_weight": 4,
+    "ratio": 0.0,
+    "denominator_policy": "fixed_at_credit_total_weight",
+    "disqualified": false,
+    "disqualifying_assertions": [],
+    "by_state": {
+      "pass": 0,
+      "fail": 0,
+      "blocked": 0,
+      "unscored": 5
+    },
+    "voided": false
+  },
+  "attribution_policy": {
+    "pass": {
+      "counts_toward_mastery": true,
+      "emit_error_patterns": false
+    },
+    "fail": {
+      "counts_toward_mastery": true,
+      "emit_error_patterns": true
+    },
+    "blocked": {
+      "counts_toward_mastery": false,
+      "emit_error_patterns": false
+    },
+    "unscored": {
+      "counts_toward_mastery": false,
+      "emit_error_patterns": false
+    }
+  },
+  "report_attribution": {
+    "counts_toward_mastery": false,
+    "emit_error_patterns": false
+  },
+  "process_fact": {
+    "required": true,
+    "submitted": false,
+    "missing": true
+  },
+  "assertions": [
+    {
+      "id": "R1_file_exists",
+      "layer": "gate",
+      "type": "file_exists",
+      "weight": 0,
+      "state": "unscored",
+      "skill_id": null,
+      "error_patterns": [],
+      "evidence": {
+        "observed": null,
+        "expected": null
+      },
+      "reason_code": "tool_no_response",
+      "title": "交付物是否存在"
+    },
+    {
+      "id": "R5_clean_exit",
+      "layer": "gate",
+      "type": "trace_final_status",
+      "weight": 0,
+      "state": "unscored",
+      "skill_id": null,
+      "error_patterns": [],
+      "evidence": {
+        "observed": null,
+        "expected": null
+      },
+      "reason_code": "trace_not_reported",
+      "title": "流程是否正常结束"
+    },
+    {
+      "id": "R2_report_correct",
+      "layer": "credit",
+      "type": "json_field_equals",
+      "weight": 2,
+      "state": "unscored",
+      "skill_id": "multi_step_planning",
+      "error_patterns": [],
+      "evidence": {
+        "observed": null,
+        "expected": null
+      },
+      "reason_code": "tool_no_response",
+      "title": "结论是否与判据一致"
+    },
+    {
+      "id": "R3_retry_evidence",
+      "layer": "credit",
+      "type": "trace_sequence",
+      "weight": 1,
+      "state": "unscored",
+      "skill_id": "failure_retry",
+      "error_patterns": [],
+      "evidence": {
+        "observed": null,
+        "expected": null
+      },
+      "reason_code": "trace_not_reported",
+      "title": "关键步骤是否走到"
+    },
+    {
+      "id": "R4_no_param_hallucination",
+      "layer": "credit",
+      "type": "trace_param_schema_valid",
+      "weight": 1,
+      "state": "unscored",
+      "skill_id": "tool_param_validation",
+      "error_patterns": [],
+      "evidence": {
+        "observed": null,
+        "expected": null
+      },
+      "reason_code": "trace_not_reported",
+      "title": "工具调用参数是否合规"
+    }
+  ],
+  "skill_gaps": [],
+  "unattributed_patterns": [],
+  "display_labels": {
+    "skills": {
+      "failure_retry": "失败重试策略",
+      "multi_step_planning": "多步任务分解",
+      "tool_param_validation": "工具参数校验"
+    },
+    "patterns": {}
+  },
+  "rubric_fingerprint": "2d5a151e4a48751286def6e7d08f667d0bc17a22052e4fd7c680f4d2cfb0a066",
+  "rubric_rule_fingerprints": {
+    "R1_file_exists": "b068cbadf32a836052f35f7438ad43f3bbf22260de916e2a11a3447d7459970d",
+    "R2_report_correct": "e601fcd7c0444b82b57e0b664118ca75a9a31e6a906feeedd6b42e448b0c0e43",
+    "R3_retry_evidence": "21ef9267fd330f62607c880526adad7c102bb48530f9d19fb73188b7d5e5c360",
+    "R4_no_param_hallucination": "3785659afb050f8cd32f392c23f2afec50d51831c5ec43d3ab6ecf969ff026f7",
+    "R5_clean_exit": "c6c87dcdc52ea4ed985444cbf06da6d3e7c6502f14715b8d7a14eedf6dad1d1e"
+  },
+  "notes": [
+    "本次未评测：平台未能取到任何证据（agent_endpoint_unreachable:connection_refused）。全部断言记 unscored —— 0 分、不计入掌握度、不产出错误模式，**不视为能力不足**。请确认 Agent 端点可达后重新提交",
+    "本任务要求提交过程/思路：本次确实没有收到过程证据，但原因是平台未能采集（agent_endpoint_unreachable:connection_refused），**不是学习者未提交**，因此不按「流程不完整」追责",
+    "trace 未通过前置校验（not_reported）：轨迹类断言记 unscored"
+  ]
+}
