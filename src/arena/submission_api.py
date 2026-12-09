@@ -166,6 +166,7 @@ try:  # 作为包被 import
     from . import training
     from . import transfer
     from . import trace_pipeline as tp
+    from . import ui
 except ImportError:  # 作为独立脚本运行
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import assertion_evaluator as ae  # type: ignore[no-redef]
@@ -183,6 +184,7 @@ except ImportError:  # 作为独立脚本运行
     import training  # type: ignore[no-redef]
     import transfer  # type: ignore[no-redef]
     import trace_pipeline as tp  # type: ignore[no-redef]
+    import ui  # type: ignore[no-redef]
 
 ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = ROOT / "tasks"
@@ -311,8 +313,6 @@ def _empty_session_page(token: str, message: str) -> str:
     这一步是浏览器里点的，返回 JSON 等于让人对着 `{"error": ...}` 猜。
     """
     import html as _html
-
-    from . import ui
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -801,8 +801,6 @@ class _Handler(BaseHTTPRequestHandler):
         return root if (root / "index.html").is_file() else None
 
     def _send_web_missing(self) -> None:
-        from . import ui
-
         self._send_html(503, f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
