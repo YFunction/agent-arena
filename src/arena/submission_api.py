@@ -194,6 +194,16 @@ WEB_DIST = ROOT / "web" / "dist"
 MAX_BODY_BYTES = 8 * 1024 * 1024  # 8 MiB：一份 trace 远小于此，超了就是有人在打我们
 PROBE_TIMEOUT = 1.5
 UNREACHABLE_REASON = "agent_endpoint_unreachable"
+ANDROID_WEB_ORIGIN = "https://appassets.androidplatform.net"
+
+
+def _cors_origins() -> set[str]:
+    """Android 内置页面默认可跨源；其他前端来源由部署者逐个声明。"""
+    configured = os.environ.get("ARENA_CORS_ORIGINS", "")
+    return {ANDROID_WEB_ORIGIN} | {
+        origin.strip().rstrip("/") for origin in configured.split(",")
+        if origin.strip() and origin.strip() != "*"
+    }
 
 
 class SubmissionError(Exception):
@@ -884,13 +894,15 @@ npm run build</pre>
                 raise SubmissionError("not_found", f"前端资源不存在：{rel}", status=404)
 
     def end_headers(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler 的钩子
-        """所有响应都带 CORS：Android WebView 从 `appassets`、或页面填了局域网地址时，
-        浏览器视其为跨源；没有这几个头，GET 都读不到，POST 连预检都过不去。"""
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header(
-            "Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Token"
-        )
+        """同源页面无需 CORS；仅允许 Android WebView 和显式配置的前端来源。"""
+        origin = self.headers.get("Origin")
+        self.send_header("Vary", "Origin")
+        if origin in _cors_origins():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Token"
+            )
         super().end_headers()
 
     def _read_json(self) -> Any:
