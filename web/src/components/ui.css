@@ -138,6 +138,45 @@
   font-weight: var(--weight-semibold);
 }
 
+@media (min-width: 1001px) {
+  .apple-bottom-nav-wrap {
+    position: sticky;
+    inset: 0 auto auto 0;
+    display: block;
+    align-self: start;
+    height: 100vh;
+    padding: 74px 12px 24px;
+    background: var(--color-bg-elevated);
+    border-right: 1px solid var(--color-border-hairline);
+    pointer-events: auto;
+  }
+
+  .apple-bottom-nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    padding: 0;
+    gap: 4px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .apple-bottom-nav__selection { display: none; }
+  .apple-bottom-nav__item {
+    display: flex;
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 48px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    font-size: 14px;
+  }
+  .apple-bottom-nav__item[aria-current="page"] { background: var(--color-accent-soft); }
+}
+
 .apple-card {
   background: var(--color-bg-elevated);
   border-radius: var(--radius-card);

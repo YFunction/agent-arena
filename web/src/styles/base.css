@@ -80,6 +80,24 @@ button, input, textarea, select {
   }
 }
 
+@media (min-width: 1001px) {
+  .app-shell {
+    display: grid;
+    grid-template-columns: 208px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 100vh;
+    padding-bottom: 0;
+  }
+
+  .app-shell > .apple-topbar { grid-column: 2; grid-row: 1; }
+  .app-shell > .apple-bottom-nav-wrap { grid-column: 1; grid-row: 1 / 3; }
+  .app-shell > .app-main { grid-column: 2; grid-row: 2; min-width: 0; }
+}
+
+@media (min-width: 1241px) {
+  .app-shell { grid-template-columns: 232px minmax(0, 1fr); }
+}
+
 @media (max-width: 600px) {
   .app-main { padding-top: 24px; }
 }
