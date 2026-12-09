@@ -71,10 +71,10 @@ export const LiveExperience: React.FC<{
     action: '查看复习',
     onAction: () => onNavigate('reminder'),
   })) : [{
-    id: 'today', tone: 'today', label: '今天', status: report ? '下一题' : '进行中',
-    title: report ? (data.practice.next?.title ?? '这组题已完成') : '继续当前题目',
-    action: report ? '前往练习' : '继续做题',
-    onAction: () => report ? onNavigate('journey') : onNavigate('workspace'),
+    id: 'today', tone: 'today', label: '今天', status: report ? (data.practice.next ? '下一题' : '可继续练习') : '进行中',
+    title: report ? (data.practice.next?.title ?? '当前题目暂无下一档') : '继续当前题目',
+    action: report ? (data.practice.next ? '前往练习' : '浏览题库') : '继续做题',
+    onAction: () => report ? onNavigate(data.practice.next ? 'journey' : 'catalog') : onNavigate('workspace'),
   }];
   const homeCards: TaskDeckCard[] = [
     reviewCards[0],
@@ -185,7 +185,7 @@ export const LiveExperience: React.FC<{
     <header className="live-page-header"><h1>练习</h1></header>
     {report ? data.practice.next ? <PracticeCard label="下一题" title={data.practice.next.title}>
       <Button disabled={busy} onClick={() => run(() => startPractice(session, { kind: 'next' }))}>开始练习 <span aria-hidden="true">→</span></Button>
-    </PracticeCard> : <Card className="live-empty"><h2>这组题已完成</h2></Card>
+    </PracticeCard> : <Card className="live-empty"><h2>当前题目暂无下一档</h2><Button onClick={() => onNavigate('catalog')}>浏览题库 <span aria-hidden="true">→</span></Button></Card>
       : <PracticeCard title="继续当前题目"><Button onClick={() => onNavigate('workspace')}>继续做题 <span aria-hidden="true">→</span></Button></PracticeCard>}
     {reviewCount > 0 && <button className="live-quiet-row" type="button" onClick={() => onNavigate('reminder')}><span>今日复习</span><strong>{reviewCount} 项</strong><ArrowIcon /></button>}
     <button className="live-quiet-row" type="button" onClick={() => onNavigate('catalog')}><span>浏览全部题目</span><ArrowIcon /></button>
