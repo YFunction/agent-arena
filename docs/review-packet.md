@@ -1,4 +1,4 @@
-<!-- packet-sha256=74689fd381cb7472 snapshot-sha=26d8da0 generated=2026-12-13T20:47:47+08:00 -->
+<!-- packet-sha256=b57cb98d44ed29b0 snapshot-sha=80e0543 generated=2026-12-13T21:19:41+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,24 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`26d8da0`（本节提交列表固定在该提交，不随后续提交变化）
+- 生成锚点：`80e0543`（本节提交列表固定在该提交，不随后续提交变化）
 - 单元测试：**3074 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **1 failed, 2995 passed, 78 skipped / 3074 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `26d8da0`，生成锚点 `26d8da0`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
-
-> ⚠️ **本包不可对外发布**：实测含 1 条失败。
-> 评审包是给外部评审者看的材料，带失败记录或没有实测数据都会直接损害可信度。
-> 修好测试后去掉 `--fast` 重新生成；确认无意外的失败再发。
+- 单元测试实测：当前工作区本地实测 **2996 passed, 78 skipped / 3074 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `80e0543`，生成锚点 `80e0543`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
 
 **锚点处最近 8 条提交**
 
+- `80e0543` fix(guide): 分叉判据改成"会发请求 ∧ 够得着这个地址"（2026-12-13）
+- `f94a2de` fix(landing): 第 2 块的入选名单要说清"装在本机"（2026-12-13）
 - `26d8da0` feat(landing): 做题页先说"这不是写代码"，给 AI 的那段改成可下载（2026-12-13）
 - `7512786` chore(packet): 重生成评审包（36 题 / 3073 用例，2995 passed 78 skipped）（2026-12-13）
 - `fa6ea64` fix(foundation): 修 review 指出的四处（2026-12-13）
 - `4637dd3` chore(packet): 重生成评审包（36 题 / 3070 用例口径）（2026-12-13）
 - `9875f3f` test(replay): 答案键允许多一项 lookup 出处 source_doc（2026-12-13）
 - `e7791d1` feat(tasks): 第 0 章 foundation 三题与第四套骨架 tpl-agent-basics（2026-12-13）
-- `a006ab1` docs(brief): 引用测试用文字定位，不写行号（2026-12-13）
-- `eb52c6d` docs(brief): 提交数不写死，改为按 git log 现查（2026-12-13）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
