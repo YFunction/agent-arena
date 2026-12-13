@@ -108,6 +108,21 @@ export const LiveExperience: React.FC<{
     ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
   ];
 
+  // 同一道题开过几次就有几条会话。按题号去重，保留最新一条并记住次数：
+  // 次数本身是信息（来回做过几轮），重复的题号不是。
+  const recentByTask = (() => {
+    const seen = new Map<string, { task_id: string; submitted: boolean; count: number }>();
+    for (const item of data.dashboard.recent_sessions) {
+      const previous = seen.get(item.task_id);
+      seen.set(item.task_id, {
+        task_id: item.task_id,
+        submitted: item.submitted,
+        count: (previous?.count ?? 0) + 1,
+      });
+    }
+    return [...seen.values()].reverse();
+  })();
+
   const run = async (action: () => Promise<StartedSession>) => {
     setBusy(true);
     setActionError(null);
@@ -170,7 +185,35 @@ export const LiveExperience: React.FC<{
   }, [expandedAssertion, route, data.evidence]);
 
   if (route === 'home') return <div className="live-stack live-dashboard">
-    <TaskDeck cards={homeCards} />
+    {/* 三个数都来自已有接口，不新造统计口径：首页原来只有一张"继续做题"卡，
+        交过卷和没交过卷长得一样，看不出自己练到哪了。 */}
+    <section className="home-glance">
+      <div className="home-glance__cell">
+        <span>最近一次</span>
+        <strong>{data.dashboard.latest_submission ? percent(data.dashboard.latest_submission.score_ratio) : '还没交过卷'}</strong>
+      </div>
+      <div className="home-glance__cell">
+        <span>待复习</span>
+        <strong>{reviewCount ? `${reviewCount} 项` : '没有'}</strong>
+      </div>
+      <div className="home-glance__cell">
+        <span>练过的题</span>
+        <strong>{recentByTask.length} 道</strong>
+      </div>
+    </section>
+    <div className="home-split">
+      <TaskDeck cards={homeCards} />
+      {recentByTask.length > 0 && <section className="home-recent">
+        <h2>最近开过的题</h2>
+        {/* 同一道题开过几次就有几条会话，原样列出来是几条一样的题号。
+            按题号去重、只留最新一条，并写明开过几次——次数本身是信息。 */}
+        <ul>{recentByTask.slice(0, 5).map((item) => <li key={item.task_id}>
+          <code title={item.task_id}>{item.task_id}</code>
+          <span>{item.count > 1 ? `开过 ${item.count} 次 · ` : ''}{item.submitted ? '已交卷' : '未交卷'}</span>
+        </li>)}</ul>
+      </section>}
+    </div>
+    {data.dashboard.skill_states.length === 0 && <p className="home-empty">掌握情况会在你交第一卷之后出现。</p>}
     {data.dashboard.skill_states.length > 0 && <div ref={skillsRef} className={`live-disclosure${skillsOpen ? ' is-open' : ''}`}>
       <button type="button" className="live-disclosure__summary" aria-expanded={skillsOpen} aria-controls="home-skill-list" onClick={() => setSkillsOpen((open) => !open)}>
         <span>掌握情况</span>

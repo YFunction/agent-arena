@@ -474,7 +474,10 @@
 .task-deck--next, .task-deck--transfer { --deck-accent: var(--color-deck-next); --deck-glow: var(--color-deck-next-glow); }
 .task-deck::before { content: ''; position: absolute; z-index: -1; inset: -70px -50px 0; color: var(--deck-glow); background: radial-gradient(ellipse at 50% 43%, currentColor, transparent 66%); pointer-events: none; transition: color 480ms ease; }
 .live-dashboard.live-stack { gap: 12px; }
-.live-dashboard .task-deck { margin-top: max(0px, calc(50svh - 380px)); }
+/* 原来是 `max(0px, calc(50svh - 380px))`：整页只有一张卡时，把卡杵在屏幕中间。
+   现在首页上面多了概览和最近记录，再居中就会在中间留出半屏空白——
+   看起来像"页面没加载完"。改成贴顶排。 */
+.live-dashboard .task-deck { margin-top: 0; }
 .task-deck__stage {
   --card-width: min(312px, calc(100% - 48px));
   --card-height: 430px;
