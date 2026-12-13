@@ -1340,3 +1340,22 @@ def test_the_nudge_is_computed_from_the_database_not_from_a_flag(roomy):
 
     _status, page, _loc, _ctype = roomy.call("GET", f"/s/{token}")
     assert "还差一步" not in page
+
+
+def test_prompt_txt_and_the_page_carry_the_same_session_address(roomy):
+    """下载的那段提示词必须带 `/s/<token>`，且与页面上显示的地址一致。
+
+    这条链接的身份就在这一段里：首版只拼了 `base_url`，地址少一段，
+    助手会把调用打到 `/tools/`（404）或者别人的会话上——而页面看着一切正常。
+    所以判据不是"文件能下载"，是"文件里的地址和页面上的地址是同一个、且能打到这个会话"。
+    """
+    token = _open(roomy)["session"]["token"]
+    status, text, _loc, ctype = roomy.call("GET", f"/s/{token}/prompt.txt")
+
+    assert status == 200, status
+    assert "text/plain" in ctype, ctype
+    assert text.startswith("用下面这些工具完成这道题")
+    assert f"/s/{token}/tools/" in text, "提示词里的工具地址缺了会话段，助手照着调会 404"
+
+    _status, page, _loc, _ctype = roomy.call("GET", f"/s/{token}")
+    assert f"/s/{token}/tools/" in page, "做题页上显示的地址与下载文件里的不是同一个"

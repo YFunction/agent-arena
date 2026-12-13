@@ -1353,7 +1353,9 @@ _LANDING_CSS = """
                  display: inline-flex; align-items: center; justify-content: center; }
 .block > *:last-child { margin-bottom: 0; }
 .block > .hint { margin: 0 0 10px; }
-.block pre { margin: 0; max-height: 260px; overflow: auto; }
+/* 第 2 块的那段是**要复制**的：截在半行上会让人以为内容就到这里。
+   360px 能放下目前最长的一道题（15 行），再长的题也还能滚动看全。 */
+.block pre { margin: 0; max-height: 360px; overflow: auto; }
 .block table { margin: 2px 0 0; }
 .block .cta { margin-top: 0; }
 .block .muted { margin-top: 8px; }
@@ -1363,6 +1365,18 @@ _LANDING_CSS = """
 .meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 9px;
         font-size: 12px; color: var(--muted); }
 .meta code { font-size: 12px; }
+/* 第 2 块的动作说明：这一块的目标是"看完知道去复制"，不是"读完知道原理"。
+   所以导语比正文大一档、比标题小一档，两个入口并排放。 */
+.block .lead { margin: 0 0 10px; font-size: 15px; line-height: 1.7; }
+/* 页首一句"这不是写代码"：比任何使用说明都先到达，解释成本最低。 */
+.page-lead { margin: 8px 0 16px; font-size: 16px; line-height: 1.7;
+             color: var(--ink); }
+.block .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 0; }
+.block .actions .cta { margin: 0; }
+/* 次入口：粘贴版是替代路线，不该跟"下载"一样重。只改边框与底色，不改尺寸——
+   两个按钮一样大，才不会把"走哪条路"变成视觉上的主次之争。 */
+.block .actions .cta.ghost { background: transparent; color: var(--ink-soft);
+                             box-shadow: inset 0 0 0 1px var(--line); }
 """
 
 
@@ -2380,8 +2394,8 @@ def render_guide_page(*, root: str) -> str:
 <div class="card">
 <p><b>1　看题面</b>　在"做题"页。要查的数都在"有哪些工具"里，调用由服务器记账，
 你不用自己保存过程。</p>
-<p><b>2　让助手动手</b>　把题面里"交给你的助手"那一段整段复制给你的 AI，
-再按下面那节选一种做法让它真的把活干完。</p>
+<p><b>2　让助手动手</b>　做题页第 2 块就是给 AI 的那段话，点「下载这一段（.txt）」更好复制
+（整份存成文件，全选即可）。再按下面那节选一种做法让它真的把活干完。</p>
 <p><b>3　交卷</b>　点"交卷"就判。同一份答卷只判一次，再点看到的还是同一份报告。</p>
 <p><b>4　看报告</b>　自上而下：逐项看（哪条过、哪条没过、期望与实际差多少）、
 这次暴露的薄弱点（有的话，"这几项不算能力问题"会单列一段）、你实际发出去的过程、
@@ -2551,6 +2565,27 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
 """
 
 
+def relay_text(public_task: dict, root: str) -> str:
+    """贴给助手的那一整段话。**页面与 /prompt.txt 共用这一份**。
+
+    为什么抽出来：用户很多时候是从下载的 .txt 里复制的（全选比在网页上拖选容易），
+    两处各拼一次的话，页面上说的和文件里给的会悄悄漂成两个版本——而它们喂给的是
+    同一个 Agent，漂了等于"照着页面做"和"照着文件做"结果不同。
+
+    `root` 是给助手用的**绝对**地址（含协议与主机），不带站内路径前缀。
+    """
+    tools = public_task.get("tools") or []
+    scenario = " ".join(str(public_task.get("scenario") or "").split())
+    return (
+        f"用下面这些工具完成这道题。地址前缀是 {root}/tools/，"
+        f"每次调用用 POST，参数是 JSON，工具名接在前缀后面。\n\n"
+        f"题面：{scenario}\n\n"
+        f"工具：{', '.join(str(t.get('name')) for t in tools)}\n\n"
+        "要求：按工具说明传参（超范围服务端会报错，不要试探上限）；"
+        "每一步先看返回再决定下一步；最后必须把产物写进题面指定的路径。"
+    )
+
+
 def render_landing(session: dict, public_task: dict, base_url: str, *,
                    review: dict | None = None, report_url: str | None = None,
                    since_last: dict | None = None, just_marked: bool = False,
@@ -2590,7 +2625,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
     title = html.escape(str(public_task.get("title") or session["task_id"]))
     # 题面先保持原样：`relay` 整段会在模板里被 `html.escape` 一次。
     # 在这里先转一次会变成 `&amp;lt;`——学习者看到的是一串实体，而不是题面。
-    scenario = " ".join(str(public_task.get("scenario") or "").split())
+    # （`relay` 的拼装已挪进 `relay_text`，这一页不再自己压题面。）
 
     tool_rows = []
     for tool in public_task.get("tools") or []:
@@ -2605,14 +2640,10 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
         )
 
     tools = public_task.get("tools") or []
-    # 工具个数、产物路径都不写死：这道页面对全库 27 道题都用，写死"两个接口"在别的题上就是错的。
+    # 工具个数、产物路径都不写死：这道页面对全库 36 道题都用，写死"两个接口"在别的题上就是错的。
     # 该做什么由题面（scenario）说，这里只给地址与工具名。
-    relay = (
-        f"用下面这些工具完成这道题。地址前缀是 {root}/tools/，"
-        f"每次调用用 POST，参数是 JSON，工具名接在前缀后面。\n\n"
-        f"题面：{scenario}\n\n"
-        f"工具：{', '.join(str(t.get('name')) for t in tools)}"
-    )
+    # 文本来自 `relay_text`：跟 `/prompt.txt` 下载到的那份逐字相同（同一个函数）。
+    relay = relay_text(public_task, root)
 
     # 左栏按行分段：题面原文的换行是作者写的结构（1/2/3 步），压成一段就丢了。
     # `relay` 里仍然是压平的那一句——那是给助手读的，不需要版式。
@@ -2633,6 +2664,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             "想再做一遍，找老师要一条新的链接。</div>"
         )
         subtitle = "你的做题链接（已交卷）"
+        page_lead = ""
     else:
         # 三栏：题面 / 工具与提交 / 判分预告（前端订单第 4 步）。
         # **顺序就是读的顺序**：先读题面，再动手，最后知道会被怎么判——所以在窄屏落成
@@ -2657,15 +2689,20 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             f'<div class="body">{paragraph_html}</div>'
             "</section>"
             '<section class="block">'
-            '<h2><span class="num">2</span>交给你的助手</h2>'
+            '<h2><span class="num">2</span>把这段交给你的 AI</h2>'
+            # 这一段是整页最容易卡住人的地方：看到"地址前缀"四个字就不知道下一步了。
+            # 所以先给动作（复制给谁）、再给复制方法（怎么全选）、最后才给技术细节。
+            '<p class="lead">不用写代码。把下面这一整段复制给你的 AI——Cursor、'
+            "Claude Code、豆包、DeepSeek 都可以，它照着调工具就行。"
+            "复制方法：在这个框里点一下，按 Ctrl+A，再按 Ctrl+C。</p>"
             f"<pre>{html.escape(relay)}</pre>"
             f'<div class="meta"><span>地址前缀 <code>{html.escape(root)}/tools/</code></span>'
             f"<span>已调用 {session['used']} 次（上限 {session['max_calls']}）</span></div>"
-            # 不是每个学生的 AI 都能自己发请求（网页版聊天就不能）。这条路必须在这一块里
-            # 露出来——放在须知页深处等于没写：他看到"地址前缀"四个字就已经卡住了。
-            f'<p class="hint">你的 AI 不能自己发请求（比如网页版聊天）？'
-            f'<a href="{html.escape(path_root)}/manual">用粘贴版做题</a>——它说一步，你贴一步，'
-            "服务端照样记账。</p>"
+            f'<p class="actions">'
+            f'<a class="cta" href="{html.escape(root)}/prompt.txt">下载这一段（.txt，更好复制）</a>'
+            f'<a class="cta ghost" href="{html.escape(path_root)}/manual">'
+            "我的 AI 只能网页聊天 → 走粘贴版</a></p>"
+            '<p class="hint">AI 调完工具不会替你交卷：回到本页最下面的第 4 步点「交卷」。</p>'
             "</section>"
             '<section class="block">'
             '<h2><span class="num">3</span>这道题有哪些工具</h2>'
@@ -2686,6 +2723,11 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             "</div>"
         )
         subtitle = "做题地址（这条链接就是你，别转发）"
+        # 一句话先卸掉最大的误解：很多人以为要在这里交代码。
+        page_lead = (
+            '<p class="page-lead">这不是写代码的题：你把自己的 AI 接到下面的工具上，'
+            "让它把活干完，然后回来交卷。</p>"
+        )
 
     # 「做完了」点完回本页：整块可能因为最后一条被关掉而消失，若不吭声，
     # 学习者的第一反应是"我的复习项丢了"。所以回一句，并说清它不产生成绩。
@@ -2705,6 +2747,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 <main>
 <h1>{title}</h1>
 <div class="muted">{subtitle}{app_link}</div>
+{page_lead}
 {head}
 {_retell_block(retell_pending, report_url)}
 {marked}

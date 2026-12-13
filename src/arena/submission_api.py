@@ -1755,6 +1755,20 @@ npm run build</pre>
             self._send_download("arena-run.bat", body, "application/octet-stream")
             return
 
+        if len(parts) == 3 and parts[2] == "prompt.txt":
+            # 给"想复制给 AI"的人一条更省事的路：整段存成 .txt，双击打开全选即可。
+            # 内容与做题页那一块**同一个函数**（hosting.relay_text），不各拼一份。
+            # 文件名固定且是 ASCII：中文名在部分浏览器里会变成乱码或被截断。
+            body = hosting.relay_text(
+                public_task(self.ctx["registry"].get(session["task_id"]),
+                            self.ctx["registry"].items()),
+                # `_base_url()` 只有协议与主机；这条链接的身份在 `/s/<token>` 里，
+                # 漏掉它助手会把调用打到别人的（或 404 的）地址上。
+                f"{self._base_url().rstrip('/')}/s/{token}",
+            )
+            self._send_download("agent-arena-prompt.txt", body, "text/plain; charset=utf-8")
+            return
+
         if len(parts) == 3 and parts[2] == "manual":
             # 粘贴版（B-100）：学生替 AI 贴调用。GET 只渲染、不执行——
             # 执行在 POST，且 POST 完成后 303 回这里（刷新不会重复扣一次调用）。
