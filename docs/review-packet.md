@@ -1,4 +1,4 @@
-<!-- packet-sha256=352c90d862d3d846 snapshot-sha=e7791d1 generated=2026-12-13T17:11:23+08:00 -->
+<!-- packet-sha256=194ae01c22eae5cd snapshot-sha=fa6ea64 generated=2026-12-13T20:06:43+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`e7791d1`（本节提交列表固定在该提交，不随后续提交变化）
-- 单元测试：**3070 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **2992 passed, 78 skipped / 3070 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `e7791d1`，生成锚点 `e7791d1`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
+- 生成锚点：`fa6ea64`（本节提交列表固定在该提交，不随后续提交变化）
+- 单元测试：**3073 个用例被收集**（`pytest tests/ --collect-only` 计数）
+- 单元测试实测：当前工作区本地实测 **2995 passed, 78 skipped / 3073 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `fa6ea64`，生成锚点 `fa6ea64`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
 
 **锚点处最近 8 条提交**
 
+- `fa6ea64` fix(foundation): 修 review 指出的四处（2026-12-13）
+- `4637dd3` chore(packet): 重生成评审包（36 题 / 3070 用例口径）（2026-12-13）
+- `9875f3f` test(replay): 答案键允许多一项 lookup 出处 source_doc（2026-12-13）
 - `e7791d1` feat(tasks): 第 0 章 foundation 三题与第四套骨架 tpl-agent-basics（2026-12-13）
 - `a006ab1` docs(brief): 引用测试用文字定位，不写行号（2026-12-13）
 - `eb52c6d` docs(brief): 提交数不写死，改为按 git log 现查（2026-12-13）
 - `0513068` docs(brief): 未推送提交数改正为四笔（2026-12-13）
 - `602df9b` docs(brief): 拍板项改成四条，补技能节点与测试模板指引（2026-12-13）
-- `0e01dd0` docs(brief): 地基章交接书（新骨架 tpl-agent-basics 的实施与验收）（2026-12-13）
-- `a2d5090` docs(authoring): 加家族时一并决定归哪一章（2026-12-13）
-- `6d695ef` feat(catalog): 题库按章节组织，做题页补判分口径（2026-12-13）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
