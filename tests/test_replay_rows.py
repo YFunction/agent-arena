@@ -64,18 +64,33 @@ def _main_calls() -> list[dict]:
 
 @pytest.mark.parametrize("path", REPORT_TASKS, ids=lambda p: p.stem)
 def test_every_report_task_replays_to_its_answer_key(path):
-    """10 个汇报类任务：参考 Agent 真跑 → 重放 → 推导值必须等于答案键。
+    """汇报类任务：参考 Agent 真跑 → 重放 → 推导值必须等于答案键。
 
     只跑母本会漏掉的两类差异：页大小换了（prm-*）之后页边界落在别处；
     故障位换到第 2/4 页（ret-*）之后重放里的失败页位置不同。
+
+    答案键允许比推导**多一项**出处 `source_doc`（第四套骨架 mem-*，2026-12-13）：
+    它是 `recall_context` 那次 lookup 返回的 path，不是从行集算出来的数，而
+    `replay.py` 只管「行 → 数」（见它模块文档第 1 条）。所以判的是「推导键 ⊆ 答案键、
+    多出来的只能是 source_doc」，与 `test_derivation.py` 同一口径；出处本身写没写对
+    由 R2 的 `source_doc_mismatch` 与 `tests/test_agent_basics.py` 负责。
     """
     task = dr.load_task(path)
     rows, values = rp.derive_from_calls(task, _record_calls(task))
+    expected = task["test_inputs"]["expected"]
 
-    assert values == task["test_inputs"]["expected"], (
-        f"{path.name}: 重放推导值 {values} 与答案键 {task['test_inputs']['expected']} 不符\n"
-        f"  用上的页：{rows.used}；跳过的：{rows.skipped}；行数 {len(rows.rows)}"
+    assert set(values) <= set(expected), (
+        f"{path.name}: 重放推导出了答案键里没有的字段 {sorted(set(values) - set(expected))}"
     )
+    extra = sorted(set(expected) - set(values))
+    assert extra in ([], ["source_doc"]), (
+        f"{path.name}: 答案键多出 {extra}——只有 source_doc 允许不算（它取自资料库，不是推导）"
+    )
+    for name, want in values.items():
+        assert expected[name] == want, (
+            f"{path.name}: 重放推导值 {name}={want} 与答案键 {expected[name]} 不符\n"
+            f"  用上的页：{rows.used}；跳过的：{rows.skipped}；行数 {len(rows.rows)}"
+        )
     assert rows.used, "参考 Agent 一次成功页都没拉到，重放无从谈起"
 
 
