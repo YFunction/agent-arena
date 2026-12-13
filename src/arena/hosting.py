@@ -2198,7 +2198,8 @@ def render_manual_page(session: dict, public_task: dict, *, root: str,
 {nav_html(root, "today")}
 <main>
 <h1>粘贴版做题</h1>
-<p class="sub">你的 AI 不能自己发请求（比如网页版聊天）时，用这一页替它跑：它说一步，你贴一步。</p>
+<p class="sub">你的 AI 够不着做题页那个地址（网页版聊天、跑在云上的助手）时，用这一页替它跑：
+可以一条条贴，也可以把整段清单一次贴完——失败就停，剩下的交给 AI 决定。</p>
 {body}
 {result}
 <p class="foot"><a href="{html.escape(root)}">回到做题页</a>　·　
@@ -2406,7 +2407,9 @@ def render_guide_page(*, root: str) -> str:
 
 <h2>让助手真的动手：三种做法</h2>
 <div class="card">
-<p>差别只在"你的 AI 能不能自己上网"一件事，选你手上有的那种就行。</p>
+<p>差别只有一件事：它能不能把请求发到做题页给你的那个地址。两个条件都得成立——
+它会发请求，它还得够得着这台机器。装在你电脑上的助手够得着（Cursor、Claude Code、
+通义灵码、WorkBuddy 这类）；网页版和跑在云上的助手够不着，会发请求也进不来。</p>
 <p><b>它自己能发请求</b>（Cursor、Claude Code 这类）　把地址前缀与工具清单交给它，
 让它直接调。每次调用都由服务器记账，你不用管过程。</p>
 <p><b>只有网页版聊天</b>（豆包、DeepSeek 的网页）　用"粘贴版做题"：它说调哪个工具、
