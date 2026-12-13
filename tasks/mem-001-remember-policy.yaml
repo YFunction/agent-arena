@@ -263,10 +263,14 @@ rubric_credit:
     detects: 取数顺序（先取规则，再取数据）
     error_patterns: [no_recall, recalled_too_late]
     error_pattern_detection:
-      # 与 R6 同形（probe 取工具名序列，`no_tool_calls` 命中"一次调用都没发"）。
-      # 已知粗糙：先去拉数、之后才取规则的人会落到 default=recalled_too_late，
-      # 「一次都没取」与「取晚了」在这里分不开——R6 也是这个粒度，
-      # 留给判别力测试决定要不要拆细。
+      # 与 R6 同形（probe 取工具名序列）。`no_tool_calls` 判的是**首步工具的调用次数
+      # == 0**（assertion_evaluator 的 `call_count`），所以这两件事在这里是分得开的：
+      #   · 一次都没取          → call_count 0 → 命中 cases → no_recall
+      #   · 取过但排在拉数之后  → call_count ≥1 → 落 default → recalled_too_late
+      # 真正分不开的是**取错了一份**：topic 写错时首步 params_match 不匹配、但工具确实
+      # 调过，于是也落 recalled_too_late。此时 R2 的 source_doc 同时 fail（wrong_source_doc），
+      # 学习者在报告页看到的是"出处不对"，不会被这一条误导成"顺序问题"。
+      # 别在这里为了消掉这层粗糙去改 cases：拆细要新增匹配器，得单独评估。
       probe: "calls[*].{name: name}"
       cases:
         - {match: {no_tool_calls: true}, pattern: no_recall}

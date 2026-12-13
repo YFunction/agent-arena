@@ -94,7 +94,12 @@ def _evaluate(task: dict, run) -> dict:
     return report
 
 
-def _drive(task: dict, flaw: str = "correct") -> dict:
+def _drive_run(task: dict, flaw: str = "correct"):
+    """跑一次参考 Agent，返回 (判分报告, 原始 run)。
+
+    为什么把 run 也交出来：R7 是轨迹类断言，它的证据只存在于原始 trace 里
+    （`observed.call_indices` 指到平台编号）。只看判分报告验不了"指得对不对"。
+    """
     srv, svc = mt.make_server(task, port=0)
     host, port = srv.server_address[:2]
     th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -102,11 +107,15 @@ def _drive(task: dict, flaw: str = "correct") -> dict:
     try:
         svc.reset()
         run = ra.ReferenceAgent(task, ra.ToolClient(f"http://{host}:{port}"), flaw=flaw).run()
-        return _evaluate(task, run)
+        return _evaluate(task, run), run
     finally:
         srv.shutdown()
         srv.server_close()
         th.join(timeout=5)
+
+
+def _drive(task: dict, flaw: str = "correct") -> dict:
+    return _drive_run(task, flaw)[0]
 
 
 def _drive_with_report(task: dict, report_obj: dict) -> dict:
@@ -264,6 +273,34 @@ def test_wrong_source_doc_is_caught_by_r2_only(path):
     r2 = next(a for a in report["assertions"] if a["id"] == "R2_report_correct")
     assert r2["error_patterns"] == ["wrong_source_doc"], (
         f"{path.stem}: R2 归因到 {r2['error_patterns']}，期望只有 wrong_source_doc"
+    )
+
+
+@pytest.mark.parametrize("path", MEM_TASKS, ids=lambda p: p.stem)
+def test_r7_points_at_the_call_that_fetched_the_context(path):
+    """R7 的证据必须指到**取数那一次调用**，不是笼统地说"顺序不对"。
+
+    `fetch_after_act` 是最能验这条的形态：命中步只有 1/2，而真正取到规则的是后半段
+    那次调用——报告页要能说"你在第 N 次才去取"。N 指错了，等于拿别人的证据给人看。
+
+    这条此前没人守：`link_coverage.py` 只跑既有 5 份夹具，不覆盖 mem-*，
+    所以哪怕 `trace_sequence` 以后不再写 `call_indices`，本文件的其它用例也全绿。
+    """
+    task = dr.load_task(path)
+    report, run = _drive_run(task, "fetch_after_act")
+    r7 = next(a for a in report["assertions"] if a["id"] == "R7_evidence_grounding")
+    assert r7["state"] == "fail", "fetch_after_act 必须判 R7 失败，否则这条验的是满分那次"
+
+    recall_name = _recall_step(task)["name"]
+    recall_at = [c["call_index"] for c in run.trace["tool_calls"]
+                 if c["name"] == recall_name]
+    assert recall_at, f"{path.stem}: fetch_after_act 形态下参考 Agent 必须真的取过规则"
+
+    told = r7["evidence"]["observed"]["call_indices"]
+    assert told, "R7 没写命中的调用编号——报告页指不到是哪一次取的"
+    assert set(told) <= set(recall_at), (
+        f"{path.stem}: R7 的 call_indices={told} 指向了非取数调用；"
+        f"{recall_name} 实际发生在 {recall_at}"
     )
 
 

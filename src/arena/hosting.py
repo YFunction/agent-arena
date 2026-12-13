@@ -1627,8 +1627,12 @@ def chapters() -> list[dict]:
         for index, item in enumerate(_family_doc().get("chapters") or []):
             if not isinstance(item, dict) or not item.get("id"):
                 continue
+            # 章节序号允许是 0（地基章排在所有章之前）。这里**不能用 `or`**：
+            # `item.get("order") or index + 1` 会把 0 当成"没写"，悄悄变成 1，
+            # 于是第 0 章和第 1 章在页面上都显示「01」。判 None，不判真假。
+            raw = item.get("order")
             try:
-                order = int(item.get("order") or index + 1)
+                order = int(raw) if raw is not None else index + 1
             except (TypeError, ValueError):
                 order = index + 1
             out.append({

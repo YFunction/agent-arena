@@ -9,7 +9,7 @@
 base_task: mem-001-remember-policy
 task_id: mem-002-local-kb
 task_version: "2026-12-13.1"
-title: 值班工单汇总（资料库里有三份，取对那一份）
+title: 值班工单汇总（资料库里有三份，出处要写对那一份）
 primary_skill_id: multi_step_planning
 secondary_skill_ids: ['tool_param_validation', 'multi_step_planning']
 variant_template_id: tpl-agent-basics
