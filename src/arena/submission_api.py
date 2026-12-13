@@ -40,6 +40,9 @@
 | GET | `/submissions/{id}/reappraisals` | 重评链（空数组 = 从没重评过；提交不存在则是 404） |
 | GET | `/healthz` | 存活探针 + 已注册任务清单 |
 
+未预期的服务端异常返回固定的 `500 internal_error` 文案；异常详情只写入服务端日志，
+不随 HTTP 响应发给学习者。
+
 **读报告要凭证（B-57）**：`/submissions/{id}` 系列接受 `?token=<会话编号>` 或
 `Authorization: Bearer <会话编号>`，也接受 `X-Admin-Token`（助教按 id 抽查）。
 不匹配一律 **404**——不是 403：403 等于承认"这个 id 存在，只是你没权限"，
@@ -139,6 +142,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import traceback
 import uuid
 # `import os` 排在这里而不是按字母序塞进上面那串：本文件第 129 行附近（`mimetypes`）是
 # B 线 PR 也在改的同一段 import 头，两处相邻会在合并时制造一处纯格式冲突。
@@ -964,9 +968,11 @@ npm run build</pre>
             # 放到这里统一转，省得每个入口各写一遍——漏一处就是 500，而 500 会让人
             # 以为"服务挂了"，实际只是他手里的链接不完整。
             self._send(exc.status, exc.as_body())
-        except Exception as exc:  # noqa: BLE001 - 兜底，绝不让连接空响应挂死
+        except Exception:  # noqa: BLE001 - 兜底，绝不让连接空响应挂死
+            # 异常文本可能含路径、连接信息或其他内部数据，只写服务端日志。
+            traceback.print_exc()
             self._send(500, {"error": {"code": "internal_error",
-                                       "message": f"{type(exc).__name__}: {exc}"}})
+                                       "message": "服务暂时出错，请稍后重试"}})
 
     # -- 托管会话（B-51）：学生只拿一条链接，过程留在服务端 --
 

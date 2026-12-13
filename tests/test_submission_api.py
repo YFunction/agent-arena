@@ -214,6 +214,22 @@ def test_invalid_json_is_400(live):
     assert body["error"]["code"] == "invalid_json"
 
 
+def test_unexpected_error_does_not_expose_internal_details(live, monkeypatch, capsys):
+    marker = "sensitive-debug-marker"
+
+    def fail_before_creating_session(_handler):
+        raise RuntimeError(marker)
+
+    monkeypatch.setattr(api._Handler, "_open_session", fail_before_creating_session)
+    status, body = live.call("POST", "/sessions", {"task_id": "dbg-001-order-report"})
+
+    assert status == 500
+    assert body == {"error": {"code": "internal_error",
+                              "message": "服务暂时出错，请稍后重试"}}
+    assert marker not in json.dumps(body)
+    assert marker in capsys.readouterr().err
+
+
 def test_unknown_task_is_404_and_names_the_known_ones(live):
     status, body = live.call("POST", "/submissions", _payload(_fixture("raw-perfect")) | {
         "task_id": "no-such-task",
