@@ -585,6 +585,14 @@ def test_expected_values_match_the_fixture(all_tasks):
             # 现算要跟着它，否则"数据里有重复单号"的题会在这里算成两份答案。
             got = ra._summarize_orders(rows, drop_cancelled="cancelled" in policy,
                                        distinct_by=(task.get("derivation") or {}).get("distinct_by"))
+        elif tpl == "tpl-agent-basics":
+            # 地基题的规则在**资料里**，开关必须从 derivation 读（`ra._mem_knobs`）：
+            # 写死任何一项，换一道题就会"照着旧规则做还能满分"——那是最难发现的假绿。
+            # 出处（source_doc）算不出来，取 R7 首步声明的那个 topic：它就是资料库里的键。
+            rows = task["test_inputs"]["orders_fixture"]
+            got = ra._summarize_orders(rows, **ra._mem_knobs(task))
+            r7 = next(r for r in task["rubric_credit"] if r["id"] == "R7_evidence_grounding")
+            got["source_doc"] = r7["expected"]["calls"][0]["params_match"]["topic"]
         else:
             files = task["test_inputs"]["files"]
             got = ra._diagnose(files[task["locate"]["log_path"]],

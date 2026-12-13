@@ -76,6 +76,19 @@ patterns:
       - text: 合计金额你填了 {actual}，正确是 {expected}，相差 {delta}。
         hint: 汇总前确认每页都拉到了；金额只加有效行。
 
+  # ---- 出处（第四套骨架 tpl-agent-basics，2026-12-13）----
+  # 这一条让"查到的资料要写明是哪一份"可判：没取过就写不出来，写错一份也会被指出来。
+  # 它与上面两条（条数/金额）的下一步动作不同——那两条是"回去重算"，这条是"把来源记下来"。
+  - pattern_id: wrong_source_doc
+    label: 出处写错
+    description: 产物的 source_doc 与取回资料时工具返回的 path 不一致——没取过就写不出来，或写成了另一份资料
+    plain: 结论里写的"这份资料是哪来的"不对：要么没去取，要么写的不是取回来的那一份。
+    detection_rule: {assertion_id: R2_report_correct, when: {source_doc_mismatch: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 出处你填的是「{actual}」，取回来的那一份是「{expected}」。
+        hint: 取到资料时把它的标识记下来，写结论时原样带上。
+
   - pattern_id: report_missing_field
     label: 报告缺字段
     description: report.json 未包含 valid_count 或 total_amount（或字段名拼错）
@@ -214,6 +227,33 @@ patterns:
     human:
       - text: 问是问了，但排在动手之后——判据要求的 {total} 步只走成 {matched} 步。
         hint: 把确认放在第一次动手之前，哪怕只问一句。
+
+  # ---- R7 取数顺序（第四套骨架 tpl-agent-basics，2026-12-13）----
+  # 与上面 R6 那两条的分界：R6 判的是「要不要问人」，这两条判的是「要不要先取」——
+  # 规则不在题面也不在人嘴里，而在一次工具调用的返回里。两者的下一步动作不同：
+  # 一个是开口问，一个是先去取。
+  # 断言 id 是 **R7 而不是 R3**：`test_task_variants.py::test_fault_declaration_matches_retry_expectation`
+  # 把「有 R3 就必须有故障注入」当成硬约束，而本骨架刻意不注入故障（只考取数顺序），
+  # 复用 R3 会让那条测试与 `test_each_task_classifies_its_own_failure` 一起变红。
+  - pattern_id: no_recall
+    label: 没取就动手
+    description: 关键规则只在 recall_context 的返回里（题面不给），trace 里一次都没取，直接按猜测执行
+    plain: 关键说法只在工具里，你一次都没去取，直接按猜的做了。
+    detection_rule: {assertion_id: R7_evidence_grounding, when: {call_count_of_first_step: 0}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 一次都没去取规则就动手了——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 规则只在工具里时，先取到手再动手。
+
+  - pattern_id: recalled_too_late
+    label: 做错了才取
+    description: 已经先按猜测拉取或写入过，之后才去取规则；取是取了，但没有发生在动手之前
+    plain: 取是取了，但排在动手之后——先按猜的做完，发现不对才回头去取。
+    detection_rule: {assertion_id: R7_evidence_grounding, when: {sequence_out_of_order: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 取是取了，但排在动手之后——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 把取规则放在第一次动手之前，哪怕只取一次。
 
   # ---- R4 工具参数校验 ----
   - pattern_id: param_out_of_schema

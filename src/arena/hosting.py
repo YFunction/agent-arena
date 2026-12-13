@@ -1584,6 +1584,8 @@ FAMILY_LABELS = {
     "retry-drill": "失败重试",
     "param-surface": "参数专项",
     "handover-drill": "交接补全",
+    # 第四套骨架的族（2026-12-13）。名字照题面里那句话取："规则只在工具里，先取再用"。
+    "mem-basics": "先取上下文",
 }
 
 FAMILY_DOC = Path(__file__).resolve().parents[2] / "docs" / "task-families.yaml"

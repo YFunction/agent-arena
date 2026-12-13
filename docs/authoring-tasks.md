@@ -57,11 +57,12 @@ python scripts/new_task.py --check ret-009-xxx          # 只查这一道，实�
 | `param-surface` | `tool_param_validation` | `tpl-tool-debug` | 同上 |
 | `locate-drill` | `multi_step_planning` | `tpl-bug-locate` | `fix-001-token-expiry` |
 | `handover-drill` | `multi_step_planning` | `tpl-ask-first` | `ask-001-report-handover` |
+| `mem-basics` | `multi_step_planning` | `tpl-agent-basics` | `mem-001-remember-policy` |
 
 （这张表是 `docs/task-families.yaml` 的人读版，改那里即可；手工抄错会被测试比对出来。）
 
 **还要决定这道题归哪一章。** 同一个文件下方的 `chapters` 段决定题库页的顺序：
-`basics`（把一件事跑通）→ `recovery`（出错还能干完）→ `handover`（口径不在文档里）。
+`foundation`（先学会取上下文）→ `basics`（把一件事跑通）→ `recovery`（出错还能干完）→ `handover`（口径不在文档里）。
 加家族时顺手把家族 id 写进某一章的 `families`；漏写不会让题消失，题库页会把它兜在
 "还没排进章节"里——但学员会看见一段没有归属的题，所以那是补登记的提示，不是可以放着不管。
 章节只影响"先看到哪道"，不参与判分。
@@ -260,6 +261,7 @@ PYTHONPATH=src python scripts/pattern_coverage.py --gate
 | `tpl-tool-debug` | 拉全 + 剔除 + 汇总 | R2 结果 / R3 重试 / R4 参数 |
 | `tpl-bug-locate` | 读日志 + 读源码 → 根因与行号 | R2 结论 / R3 重试 / R4 参数 |
 | `tpl-ask-first` | **信息不全时先确认再动手** | R2 结果 / **R6 确认顺序** / R4 参数 |
+| `tpl-agent-basics` | **先取上下文再动手**（规则只在一次工具调用的返回里） | R2 结果 / **R7 取数顺序** / R4 参数 |
 
 第四套骨架的门槛（写在这里，免得下次又从零讨论）：
 
@@ -269,6 +271,13 @@ PYTHONPATH=src python scripts/pattern_coverage.py --gate
 3. **优先复用现有 5 种断言类型**。第三套唯一的新能力是 `trace_sequence` 的**跨工具序列**
    （原实现只支持同参重试），那是在执行器里加一个匹配器，不是加一种断言类型。
    若新题型必须新增断言**类型**，成本再上一档，要单独评估（它会让"分数怎么算"多一套语义）。
+
+**2026-12-13：第四套 `tpl-agent-basics` 已按上面三条门槛建成（地基章 3 题）。** 新维度是"取数顺序"：
+规则不在题面、也不在人嘴里，只在 `recall_context` 的返回里——不先取就一定会算错（门槛 1）。
+单点形态 `fetch_after_act`（先拉完数才回头取）只掉 R7、答案全对（门槛 2）。断言 id 用
+`R7_evidence_grounding` 而不是复用 R3：`test_fault_declaration_matches_retry_expectation` 把
+"有 R3 就必须有故障注入"当成硬约束，而这一套**刻意不注入故障**（再叠一个"失败了要重试"，
+`no_recall` 与 `no_retry` 会落在同一张分数表上）。类型仍是 `trace_sequence`，没新增断言类型（门槛 3）。
 
 ---
 

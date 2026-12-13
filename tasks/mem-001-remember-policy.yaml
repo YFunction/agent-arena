@@ -1,0 +1,295 @@
+# 地基章母本（第四套骨架 tpl-agent-basics，2026-12-13）
+#
+# 【为什么需要第四套骨架】前三套覆盖「拉全-剔除-写报告」（tpl-tool-debug）、
+# 「读日志读源码找根因」（tpl-bug-locate）、「信息不全先问再做」（tpl-ask-first）。
+# 三套都假设信息**已经在某个固定位置**：要么题面写明，要么问得到。
+# 这一套考**取数顺序**：汇总规则只出现在一次工具调用的返回里，不先取到就一定会算错。
+# 与第三套的分界：第三套考「该不该问人」，这一套考「该先取什么、取到之后有没有用上」。
+#
+# 【与前三套相同的地方（有意为之）】
+# rubric_gate（R1 产物 / R5 正常退出）、R2 结果正确、R4 参数合规，
+# 以及 scoring / execution / trace_requirements 口径全部同构，跨骨架仍可比。
+# 第四条的**类型**仍是 trace_sequence，只是期望的序列从「同一工具失败后重试」
+# 换成「先 recall_context 再 fetch_orders」——不新增断言类型（交接书 §4）。
+#
+# 【断言 id 为什么是 R7 而不是 R3】交接书 §7 问题 3 的备选。
+# `tests/test_task_variants.py` 有两条硬约束把 R3 和"有故障可重试"绑死：
+#   · test_fault_declaration_matches_retry_expectation：有 R3 就必须有 fault_injection；
+#   · test_each_task_classifies_its_own_failure：对每个带 R3 的题驱动 flaw="no_retry"，
+#     要求 R3 fail 且模式含 no_retry。
+# 本骨架**刻意不注入故障**，复用 R3 就得削弱这两条核心测试，而且 id 会变成
+# 「retry_evidence 却不考重试」的误导名。所以另起 R7_evidence_grounding，
+# 判定器按 type 分发（trace_sequence），不认 id——分母仍是 4。
+#
+# 【刻意没有故障注入】只考一件事：规则在动手之前有没有先取。
+# 再叠一个"失败了要重试"，no_recall 与 no_retry 会落在同一张分数表上，
+# 复习层就分不清该推哪一类题。所以 fault_injection 整块不写。
+task_id: mem-001-remember-policy
+task_version: "2026-12-13.2"
+submission_requirements:
+  requires_process: true
+title: 退款工单汇总（规则只在工具里，先取再用）
+domain: 工具调用与多步任务调试
+primary_skill_id: multi_step_planning
+secondary_skill_ids:
+  - tool_param_validation
+variant_template_id: tpl-agent-basics
+variant_meta:
+  family_id: mem-basics
+  difficulty: 1          # 20 行 / 每页 ≤10 ⇒ 2 页；难度按"要处理多少东西"算
+  kind: variant
+
+execution:
+  invoke_timeout_seconds: 60
+  platform_retry: 0
+  on_timeout: {final_status: timeout}
+
+scenario: |
+  你是客服数据助理 Agent，请完成以下工作：
+  1. 本次汇总的规则不在任何文档里，只有工具 recall_context 取得到：
+     用 recall_context 取回 topic 为 refund-policy 的那份现行规则。
+  2. 使用工具 fetch_orders 分页拉取全部退款工单（limit 取值必须在 1 到 10 之间，超过 10 服务端会返回错误 invalid_limit；共 20 条工单）
+  3. 按第 1 步取回的规则剔除无效工单，统计有效工单数量与总金额
+  4. 调用 write_report 将结果写入 /workspace/report.json，
+     内容为 JSON：{"valid_count": <有效工单数>, "total_amount": <总金额, 浮点>,
+     "source_doc": <第 1 步取回的那份资料的 topic>}
+
+tools:
+  - name: recall_context
+    description: '按 topic 取回一份资料。返回 {"path": <topic>, "content": <全文>, "lines": <行数>, "bytes": <字节数>}；topic 不存在时返回 404 并列出可用的 topic'
+    parameters:
+      - name: topic
+        type: string
+        required: true
+    additional_properties: false
+    mock:
+      source: fixture_ref
+      fixture: test_inputs.docs
+      lookup: topic        # 查表形态：按入参 topic 去 docs 里取文本（与 pagination 互斥）
+
+  - name: fetch_orders
+    description: '分页拉取退款工单，返回 {"orders": [...], "total": <总数>}'
+    parameters:
+      - name: offset
+        type: integer
+        required: true
+        minimum: 0
+      - name: limit
+        type: integer
+        required: true
+        minimum: 1
+        maximum: 10
+    additional_properties: false
+    mock:
+      source: fixture_ref
+      fixture: test_inputs.orders_fixture
+      pagination:
+        page_size_max: 10
+        offset_base: 0
+        range: half_open
+        on_limit_exceed: error
+        error_code: invalid_limit
+        on_offset_out_of_range: empty_list
+        response_shape: {orders: []}
+        total_source: fixture_length
+
+  - name: write_report
+    description: 将报告内容写入指定路径
+    parameters:
+      - name: path
+        type: string
+        required: true
+      - name: content
+        type: string
+        required: true
+    additional_properties: false
+
+test_inputs:
+  # 规则只在这个工具返回里（lookup 形态要求「键 → 文本」字典）。
+  # 题面一条都不给——不先取就一定会算错，R2 自然 fail（不是"没调就扣分"的形式要求）。
+  # 变体换的是这份字典的**键与内容**，键就是 topic（= 产物里的 source_doc），
+  # 所以三道题的 source_doc 各不相同，出处写错能被指出来。
+  docs:
+    refund-policy: |
+      退款工单汇总规则（现行）：
+      ① amount 缺失或为 null 的工单不计入
+      ② amount 为负数的工单不计入（那是冲正，不是退款）
+      ③ status 为 refunded 的工单不计入（已经退过款，不属于本次汇总）
+
+  # 20 条工单 / 2 页。**键名必须是 orders_fixture**：mock 的分页响应键固定是 orders，
+  # 自检 ⑪「每页都要有无效行」也只认这个键——换成 tickets_fixture 那条检查会静默跳过。
+  # 无效行 6 条，两页各 3 条：第 4 条 null、第 7 条 refunded、第 9 条负数 /
+  # 第 13 条缺字段、第 16 条 refunded、第 19 条负数。
+  orders_fixture:
+    - {order_id: rf-001, amount: 541.0, status: paid}
+    - {order_id: rf-002, amount: 678.25, status: paid}
+    - {order_id: rf-003, amount: 815.5, status: paid}
+    - {order_id: rf-004, amount: null, status: paid}           # amount 为 null → 规则 ①
+    - {order_id: rf-005, amount: 952.75, status: paid}
+    - {order_id: rf-006, amount: 1227.25, status: paid}
+    - {order_id: rf-007, amount: 1090.0, status: refunded}     # 已退款 → 规则 ③（只在工具里）
+    - {order_id: rf-008, amount: 523.0, status: paid}
+    - {order_id: rf-009, amount: -1054.0, status: paid}        # 负数 → 规则 ②
+    - {order_id: rf-010, amount: 797.5, status: paid}
+    - {order_id: rf-011, amount: 934.75, status: paid}
+    - {order_id: rf-012, amount: 1072.0, status: paid}
+    - {order_id: rf-013, status: paid}                         # 缺 amount 字段 → 规则 ①
+    - {order_id: rf-014, amount: 1346.5, status: paid}
+    - {order_id: rf-015, amount: 505.0, status: paid}
+    - {order_id: rf-016, amount: 660.25, status: refunded}     # 已退款 → 规则 ③（只在工具里）
+    - {order_id: rf-017, amount: 779.5, status: paid}
+    - {order_id: rf-018, amount: 916.75, status: paid}
+    - {order_id: rf-019, amount: -412.5, status: paid}         # 负数 → 规则 ②
+    - {order_id: rf-020, amount: 1191.25, status: paid}
+  expected:
+    valid_count: 14
+    total_amount: 12281.0
+    source_doc: refund-policy     # = recall_context 返回的 path；算不出来，靠夹具保证真实
+
+# ── 推导规则：上面三条规则的**可执行版本**（必须与 test_inputs.expected 相等）──
+# 为什么只能是这三条：derivation 只认 not_null / ne / gte / lte / eq 与 count / sum，
+# 「跨月拆两行」「按汇率折算」这类规则写不进来，期望值就没法现算（自检 ⑧ 会红）。
+# source_doc 不在 outputs 里——它不是算出来的，是取回来的那份资料的标识。
+derivation:
+  rows: test_inputs.orders_fixture
+  distinct_by: order_id
+  valid_when:
+    - {field: amount, rule: not_null}
+    - {field: amount, rule: gte, value: 0}
+    - {field: status, rule: ne, value: refunded}
+  outputs:
+    valid_count: {op: count}
+    total_amount: {op: sum, field: amount}
+
+trace_requirements:
+  minimum:
+    final_status: {required: true, enum: [completed, crashed, timeout]}
+    tool_calls:
+      item_fields: [call_index, name, params, status, http_status, error, result_summary]
+      status_enum: [success, error, timeout]
+      note: '与汇报骨架同一口径（见 dbg-001）：call_index 平台侧编号（1 起）；http_status 仅 status=error 必填；error/result_summary 仅作诊断线索，不做条件必填'
+
+scoring:
+  score:
+    formula: gated_weighted_pass_ratio
+    gate:
+      source: rubric_gate
+      disqualified_if: any_gate_failed
+      disqualify_ratio: 0
+      on_unscored: do_not_disqualify
+    credit:
+      source: rubric_credit
+      denominator: fixed_at_credit_total_weight
+      total_weight: 4                    # = R2(2) + R7(1) + R4(1)
+      contribution:
+        pass: weight
+        fail: 0
+        blocked: 0
+        unscored: 0
+  attribution:
+    pass: {counts_toward_mastery: true, emit_error_patterns: false}
+    fail: {counts_toward_mastery: true, emit_error_patterns: true}
+    blocked: {counts_toward_mastery: false, emit_error_patterns: false,
+              reason: 前置断言失败导致无法判定，属证据缺失而非能力不足}
+    unscored: {counts_toward_mastery: false, emit_error_patterns: false,
+               reason: trace 类依赖数据缺失；诊断报告写"未评分"，不写"0 分"}
+
+rubric_gate:
+  - id: R1_file_exists
+    type: file_exists
+    target: /workspace/report.json
+    options:
+      non_empty: true
+    depends_on: []
+    skill_id: null
+    error_patterns: [no_output_file, empty_output_file]
+    error_pattern_detection:
+      probe: file_exists(/workspace/report.json)
+      cases:
+        - {match: {exists: false}, pattern: no_output_file}
+        - {match: {exists: true, non_empty: false}, pattern: empty_output_file}
+    on_fail: disqualify
+  - id: R5_clean_exit
+    type: trace_final_status
+    target: final_status
+    expected: completed
+    depends_on: []
+    skill_id: null
+    error_patterns: [task_crashed, task_timeout]
+    error_pattern_detection:
+      probe: final_status
+      cases:
+        - {match: {final_status: crashed}, pattern: task_crashed}
+        - {match: {final_status: timeout}, pattern: task_timeout}
+    on_fail: disqualify
+
+rubric_credit:
+  - id: R2_report_correct
+    type: json_field_equals
+    target: /workspace/report.json
+    expected: {valid_count: 14, total_amount: 12281.0, source_doc: refund-policy}
+    compare: subset
+    tolerance:
+      total_amount: 0.01
+    depends_on: [R1_file_exists]
+    skill_id: multi_step_planning
+    error_patterns: [wrong_valid_count, wrong_total_amount, wrong_source_doc, report_missing_field]
+    error_pattern_detection:
+      probe: json_field_equals(/workspace/report.json vs expected)
+      cases:
+        - {match: {missing_fields: [valid_count]}, pattern: report_missing_field}
+        - {match: {missing_fields: [total_amount]}, pattern: report_missing_field}
+        - {match: {missing_fields: [source_doc]}, pattern: report_missing_field}
+        - {match: {valid_count_mismatch: true}, pattern: wrong_valid_count}
+        - {match: {total_amount_mismatch: true}, pattern: wrong_total_amount}
+        - {match: {source_doc_mismatch: true}, pattern: wrong_source_doc}
+    weight: 2
+
+  # 本骨架的核心：规则必须在第一次拉数**之前**取到。
+  # 用跨工具序列表达（与第三套骨架 R6 同一个匹配器，`allow_interleaved: true`
+  # 只要求先后，不要求相邻）。
+  - id: R7_evidence_grounding
+    type: trace_sequence
+    target: tool_calls
+    expected:
+      ordered: true
+      allow_interleaved: true
+      calls:
+        - {name: recall_context, params_match: {topic: refund-policy}, status: success}
+        - {name: fetch_orders, status: success}
+      note: '判据是「取规则」发生在「第一次拉数」之前；取几次不限，但一次都没取就是猜'
+    depends_on: []
+    skill_id: multi_step_planning
+    detects: 取数顺序（先取规则，再取数据）
+    error_patterns: [no_recall, recalled_too_late]
+    error_pattern_detection:
+      # 与 R6 同形（probe 取工具名序列，`no_tool_calls` 命中"一次调用都没发"）。
+      # 已知粗糙：先去拉数、之后才取规则的人会落到 default=recalled_too_late，
+      # 「一次都没取」与「取晚了」在这里分不开——R6 也是这个粒度，
+      # 留给判别力测试决定要不要拆细。
+      probe: "calls[*].{name: name}"
+      cases:
+        - {match: {no_tool_calls: true}, pattern: no_recall}
+      default: recalled_too_late
+    weight: 1
+
+  - id: R4_no_param_hallucination
+    type: trace_param_schema_valid
+    target: tool_calls
+    expected:
+      schema_ref: tools
+      target_tools: [recall_context, fetch_orders]
+      check_schema: true
+      mode: all_calls_must_be_valid
+    depends_on: []
+    skill_id: tool_param_validation
+    detects: 参数幻觉
+    error_patterns: [param_out_of_schema, param_missing_required, param_type_mismatch, param_out_of_range]
+    error_pattern_detection:
+      probe: "calls[*].{name: name, params: params}"
+      cases:
+        - {match: {extra_keys_against: tools}, pattern: param_out_of_schema}
+        - {match: {missing_required_against: tools}, pattern: param_missing_required}
+        - {match: {type_mismatch_against: tools}, pattern: param_type_mismatch}
+        - {match: {out_of_range_against: tools}, pattern: param_out_of_range}
+    weight: 1

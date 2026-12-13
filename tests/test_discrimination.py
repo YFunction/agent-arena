@@ -56,6 +56,8 @@ WRONG_ANSWER_FLAW = {
     "tpl-tool-debug": "wrong_filter",
     "tpl-bug-locate": "wrong_line",
     "tpl-ask-first": "no_ask",
+    # 地基题（2026-12-13）：一次都不去取规则——R7 挂（no_recall），且产物写不出出处，R2 也挂。
+    "tpl-agent-basics": "search_skipped",
 }
 
 # 骨架 → 只打掉一条的「单点缺陷」，用来证明维度之间互相独立。
@@ -66,6 +68,8 @@ SINGLE_POINT_FLAW = {
     "tpl-tool-debug": "drop_field",
     "tpl-bug-locate": "wrong_line",
     "tpl-ask-first": "ask_late",
+    # 地基题：先拉完数才回头取规则——答案全对，只有 R7 挂（证明顺序是独立维度）。
+    "tpl-agent-basics": "fetch_after_act",
 }
 
 # 前提失败三形态：与题目内容无关，靠 assemble_raw 造。
@@ -293,18 +297,26 @@ def test_single_point_flaws_only_break_their_own_dimension(matrix):
     `ask_late`（先干完再补问）如果连带把答案也判错，"R6 独立于 R2"就只是句空话，
     复习层也无从判断该教「确认要放在动手前」还是「剔除规则要看清」。
     """
-    checked = 0
+    # 骨架的单点缺陷各查各的：(形态 → 该掉的断言, 归因)。两个骨架的单点缺陷同构：
+    # 答案全对、只掉"顺序"那一条。
+    single_point = {
+        "ask_late": ("R6_ask_before_act", {"clarified_too_late"}),
+        "fetch_after_act": ("R7_evidence_grounding", {"recalled_too_late"}),
+    }
+    checked: dict[str, int] = {}
     for stem, forms in matrix.items():
-        if "ask_late" not in forms:
-            continue
-        bad = [a["id"] for a in forms["ask_late"]["assertions"] if a["state"] != "pass"]
-        assert bad == ["R6_ask_before_act"], f"{stem}: ask_late 只该掉 R6，实际 {bad}"
-        patterns = {
-            p for a in forms["ask_late"]["assertions"] for p in (a.get("error_patterns") or ())
-        }
-        assert patterns == {"clarified_too_late"}, f"{stem}: 归因 {patterns}"
-        checked += 1
-    assert checked, "没有任何题跑到 ask_late，这条测试等于没验"
+        for form, (assertion_id, want) in single_point.items():
+            if form not in forms:
+                continue
+            bad = [a["id"] for a in forms[form]["assertions"] if a["state"] != "pass"]
+            assert bad == [assertion_id], f"{stem}: {form} 只该掉 {assertion_id}，实际 {bad}"
+            patterns = {
+                p for a in forms[form]["assertions"] for p in (a.get("error_patterns") or ())
+            }
+            assert patterns == want, f"{stem}: {form} 归因 {patterns}"
+            checked[form] = checked.get(form, 0) + 1
+    assert checked.get("ask_late"), "没有任何题跑到 ask_late，这条测试等于没验"
+    assert checked.get("fetch_after_act"), "没有任何题跑到 fetch_after_act，地基骨架的单点缺陷没验"
 
 
 def test_absent_output_and_empty_output_are_different_patterns(matrix):

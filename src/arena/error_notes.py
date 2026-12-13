@@ -56,6 +56,8 @@ FIELD_LABELS: dict[str, str] = {
     "offset": "翻页游标",
     "root_cause": "根因",
     "offending_line": "出错行号",
+    # 第四套骨架（2026-12-13）：产物里要写明"这份资料是哪来的"。
+    "source_doc": "出处",
 }
 
 # 断言类型的中文叫法。页面用它当每一条的标题——原来的标题是 `R2_report_correct`，
@@ -240,6 +242,12 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "pagination_incomplete": _step_facts,
     "no_clarification": _step_facts,
     "clarified_too_late": _step_facts,
+    # 第四套骨架（2026-12-13）：与上面两条同源——都读 R7 的 matched/total 步数，
+    # 只是"一次都没取"与"取晚了"两件事。
+    "no_recall": _step_facts,
+    "recalled_too_late": _step_facts,
+    # 出处写错：与 wrong_valid_count 同形（按字段名取一条 diff）。
+    "wrong_source_doc": lambda a: _diff_facts(a, "source_doc"),
     "param_out_of_schema": _param_facts,
     "param_missing_required": _param_facts,
     "param_type_mismatch": _param_facts,
