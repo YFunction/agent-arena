@@ -157,7 +157,7 @@ python scripts/new_task.py --check mem-001-remember-policy   # 期望 0 finding
 | `src/arena/authoring.py` | `_scale`（~117） | **必须加分支**。现在 `if tpl != DEFAULT_TEMPLATE:` 会把新骨架当定位题去数 ERROR，报"0 行日志"——作者注释里已经骂过这个坑 |
 | 同上 | `check_task` 题面自检（~262-320） | 新分支：本骨架要求题面**不说**口径，只给 topic |
 | 同上 | 生成器（~525 起） | 加 `_scaffold_mem`，否则 `--new --family mem-basics` 会按汇报题生成 |
-| `tests/test_discrimination.py` | `WRONG_ANSWER_FLAW` / `SINGLE_POINT_FLAW`（~51-68） | 两处各加一行；`test_task_variants.py:279` 要求不同骨架的 credit 断言 id **不完全相同** |
+| `tests/test_discrimination.py` | `WRONG_ANSWER_FLAW` / `SINGLE_POINT_FLAW`（~51-68） | 两处各加一行；`test_task_variants.py` 里"两套骨架的 credit 断言 id 相同"那条会要求本骨架的断言 id **与既有三套不完全相同** |
 | `docs/authoring-tasks.md` | §6 的骨架表、§1 的家族表 | 各加一行 |
 
 `tests/test_task_authoring.py::test_log_covers_every_template` 会自动发现"登记了骨架却没有题"，
