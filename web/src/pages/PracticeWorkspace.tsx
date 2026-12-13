@@ -96,6 +96,42 @@ export const PracticeWorkspace: React.FC<{
         <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{data.task.scenario}</p>
       </Card>
 
+      <Card>
+        <h2 style={{ fontSize: 16, marginBottom: 8 }}>让助手真的动手：先看两件事</h2>
+        <p style={{ margin: '0 0 12px', fontSize: 14 }}>
+          选哪条路只看两件事——它会不会自己发请求；它够不够得着这台机器。
+        </p>
+        {/* 两件条件是并列的，不是「装在哪」的粗分：装在本机但不会调任意网址的聊天客户端，
+            和跑在云上、会发请求却进不来 127.0.0.1 的助手，都不是「直连」那一格。 */}
+        <div className="fork-grid">
+          <article className="fork-cell">
+            <p className="fork-when">会发请求 · 够得着</p>
+            <p className="fork-who">装在你电脑上的助手：Cursor、Claude Code、通义灵码、WorkBuddy 这类</p>
+            <a className="fork-do" href={`${sessionUrl}/prompt.txt`} target="_blank" rel="noreferrer">下载给 AI 的那段话</a>
+            <p className="fork-note">把文件交给它，它自己调；调完回来点「交卷」。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">会发请求 · 够不着</p>
+            <p className="fork-who">跑在云上的助手：会发请求，但进不来你这台机器</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
+            <p className="fork-note">它说调什么，你贴进去；贴一条也行，整段清单一次贴完也行。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">不会发请求 · 够得着</p>
+            <p className="fork-who">装在你电脑上的聊天客户端：能聊天，但不会自己调工具</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
+            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">不会发请求 · 够不着</p>
+            <p className="fork-who">网页版聊天：豆包、DeepSeek 的网页</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
+            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
+          </article>
+        </div>
+        <p className="fork-foot">不管走哪条，调用都由服务器记账；做完了回这一页点「交卷」。</p>
+      </Card>
+
       {data.task.judges.length > 0 && (
         <Card>
           <h2 style={{ fontSize: 16, marginBottom: 8 }}>判分会看这几条</h2>

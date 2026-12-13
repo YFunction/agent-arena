@@ -637,3 +637,63 @@
     width: 100%;
   }
 }
+
+/* ── 做题页：四格分叉（会发请求 × 够得着） ─────────────────────────────
+   两个条件是**并列**的，所以摆成 2×2 而不是一条竖向流程：竖排会暗示"从上到下选一个"，
+   而这里第一列/第一行没有任何先后关系。
+   窄屏折成一列，每格自带条件标签，顺序不影响阅读（每格都写全了自己的条件）。 */
+.fork-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fork-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-elevated);
+}
+
+.fork-when {
+  margin: 0;
+  font-size: var(--text-micro);
+  letter-spacing: 0.02em;
+  color: var(--color-accent);
+}
+
+.fork-who {
+  margin: 0;
+  font-size: var(--text-small);
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+
+.fork-do {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: var(--text-small);
+  color: var(--color-accent);
+}
+
+.fork-note {
+  margin: 0;
+  font-size: var(--text-micro);
+  line-height: 1.6;
+  color: var(--color-text-secondary);
+}
+
+.fork-foot {
+  margin: 12px 0 0;
+  font-size: var(--text-micro);
+  color: var(--color-text-secondary);
+}
+
+@media (max-width: 640px) {
+  .fork-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
