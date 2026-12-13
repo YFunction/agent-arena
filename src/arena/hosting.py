@@ -62,6 +62,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 from . import store, ui
 from .diagnosis_report import ReportError, load_task
 from .lab import DEFAULT_CATALOG, LabError, artifact_record, resolve_task_file
@@ -1584,6 +1586,81 @@ FAMILY_LABELS = {
     "handover-drill": "交接补全",
 }
 
+FAMILY_DOC = Path(__file__).resolve().parents[2] / "docs" / "task-families.yaml"
+_family_about_cache: dict[str, str] | None = None
+_chapters_cache: list[dict] | None = None
+_family_doc_cache: dict | None = None
+
+
+def _plain(value) -> str:
+    """登记表里的说明文字 → 页面上的纯文本：去掉 `**` 强调，空白归一成单个空格。"""
+    return " ".join(str(value or "").replace("**", "").split())
+
+
+def _family_doc() -> dict:
+    """登记表读一次，三个读者共用（家族说明 / 章节表）。
+
+    读不到就返回空字典：页面少一段说明，不至于整页打不开。这一条对本文件里
+    所有"从 YAML 取展示文案"的函数都成立——展示材料缺失不是故障。
+    """
+    global _family_doc_cache
+    if _family_doc_cache is None:
+        try:
+            raw = yaml.safe_load(FAMILY_DOC.read_text(encoding="utf-8")) or {}
+            _family_doc_cache = raw if isinstance(raw, dict) else {}
+        except (OSError, yaml.YAMLError):
+            _family_doc_cache = {}
+    return _family_doc_cache
+
+
+def chapters() -> list[dict]:
+    """章节表：学员按什么顺序练。**顺序就是页面顺序**，不看 YAML 里谁先写。
+
+    章节是给学员看的组织方式，不是判分依据：读不到表就返回空列表，
+    题库页退回按技能板块显示，题一道都不会少。
+    """
+    global _chapters_cache
+    if _chapters_cache is None:
+        out: list[dict] = []
+        for index, item in enumerate(_family_doc().get("chapters") or []):
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            try:
+                order = int(item.get("order") or index + 1)
+            except (TypeError, ValueError):
+                order = index + 1
+            out.append({
+                "id": str(item["id"]),
+                "order": order,
+                "kicker": _plain(item.get("kicker")),
+                "title": _plain(item.get("title")) or str(item["id"]),
+                "goal": _plain(item.get("goal")),
+                "about": _plain(item.get("about")),
+                "families": [str(f) for f in (item.get("families") or [])],
+            })
+        out.sort(key=lambda chapter: chapter["order"])
+        _chapters_cache = out
+    return _chapters_cache
+
+
+def family_about() -> dict[str, str]:
+    """家族的「考什么、难度靠什么撑」，**只从登记表读**。
+
+    不在代码里抄一份：`about` 是加题时和家族一起写的，抄进 Python 就会在
+    改 YAML 之后静默过期，而页面照旧显示旧说法——那正是 FAMILY_LABELS 上面
+    注释里说的「宁可报错，也不给它显示成一串英文」要防的同一类问题。
+    读不到登记表就返回空字典：页面少一段说明，不至于整页打不开。
+    """
+    global _family_about_cache
+    if _family_about_cache is None:
+        _family_about_cache = {
+            # 登记表里用 `**…**` 强调；页面是纯文本，留着星号就成了乱码。
+            str(item["id"]): _plain(item.get("about"))
+            for item in (_family_doc().get("families") or [])
+            if isinstance(item, dict) and item.get("id")
+        }
+    return _family_about_cache
+
 # 板块色只在 `ui.TOKENS` 里定义；这里只做"哪个技能用哪一组"的映射。
 # 没映射到的技能不给彩色（退回主色），于是新技能不会静默借用一个别人的颜色。
 _SKILL_CAT = {
@@ -1591,6 +1668,71 @@ _SKILL_CAT = {
     "multi_step_planning": "cat-2",
     "failure_retry": "cat-3",
 }
+
+
+def _chapter_rows(sections: list[dict]) -> list[dict]:
+    """把已经分好板块的题重新按章节收拢，**顺序以登记表为准**。
+
+    为什么不直接按章节重算一遍状态：状态（有没有没交卷的会话、上次过没过）和
+    分数都算在 `problems_of` 里，重算就是第二份口径，迟早和板块里那一份不一样。
+    这里只搬引用，一道题在两条视图里永远是同一份事实。
+
+    章节里没有的家族不丢：兜在最后一节"还没排进章节"里。加题的人忘了往
+    `chapters` 里登记，学员会看见一道没有章节归属的题——那是能修的提示；
+    静默消失则只有靠数题数才发现。
+    """
+    by_id = {t["task_id"]: t for sec in sections for t in sec["tasks"]}
+    skill_of = {t["task_id"]: sec["skill"] for sec in sections for t in sec["tasks"]}
+    rank_of: dict[str, int] = {}                     # 家族在章节表里的先后
+    for chapter in chapters():
+        for family in chapter["families"]:
+            rank_of.setdefault(family, len(rank_of))
+
+    def row(chapter: dict, tasks: list[dict]) -> dict:
+        families = [f for f in chapter["families"] if any(t["family"] == f for t in tasks)]
+        # 章内先按家族（章节表里写的先后），再按由浅到深，最后按题号。
+        # 同难度里**不按标题排**：中文标题按字形排出来是随机的，学员会觉得顺序在跳；
+        # 题号（dbg-001 → dbg-002）才是写题的人安排的先后。
+        tasks.sort(key=lambda t: (chapter["families"].index(t["family"]),
+                                  t["difficulty"] or 9, t["task_id"]))
+        skills: list[str] = []
+        for task in tasks:
+            name = skill_of.get(task["task_id"])
+            if name and name not in skills:
+                skills.append(name)
+        notes = family_about()
+        return {
+            "id": chapter["id"],
+            "order": chapter["order"],
+            "kicker": chapter["kicker"],
+            "title": chapter["title"],
+            "goal": chapter["goal"],
+            "about": chapter["about"],
+            "families": families,
+            "family_labels": {f: FAMILY_LABELS.get(f, "") for f in families},
+            "family_notes": {f: notes[f] for f in families if f in notes},
+            "skills": skills,
+            "tasks": tasks,
+            "total": len(tasks),
+            "passed": sum(1 for t in tasks if t["passed"]),
+        }
+
+    placed: set[str] = set()
+    out: list[dict] = []
+    for chapter in chapters():
+        mine = [t for tid, t in by_id.items()
+                if t["family"] in chapter["families"] and tid not in placed]
+        if not mine:
+            continue                                 # 这章当前没有题，不给一个空章
+        placed.update(t["task_id"] for t in mine)
+        out.append(row(chapter, mine))
+
+    left = [t for tid, t in by_id.items() if tid not in placed]
+    if left:
+        out.append(row({"id": "rest", "order": 999, "kicker": "未分章",
+                        "title": "还没排进章节", "goal": "", "about": "",
+                        "families": sorted({t["family"] for t in left})}, left))
+    return out
 
 
 def problems_of(conn, user_id: str, *, catalog) -> dict:
@@ -1674,14 +1816,19 @@ def problems_of(conn, user_id: str, *, catalog) -> dict:
         # 顺着 id 排会把"第 1 档、第 2 档、第 3 档"打散成 a1/b1/c1/a2…，刷题的人
         # 找不到"同一条线从浅到深"。
         order: dict[str, int] = {}
-        for task in sorted(tasks, key=lambda t: (t["difficulty"] or 9, t["title"])):
+        for task in sorted(tasks, key=lambda t: (t["difficulty"] or 9, t["task_id"])):
             order.setdefault(task["family"], len(order))
-        tasks.sort(key=lambda t: (order[t["family"]], t["difficulty"] or 9, t["title"]))
+        tasks.sort(key=lambda t: (order[t["family"]], t["difficulty"] or 9, t["task_id"]))
         sections.append({
             "skill_id": skill_id,
             "skill": skill_name,
             "cat": _SKILL_CAT.get(skill_id, ""),
             "tasks": tasks,
+            # 只带本板块实际出现的家族，别把 5 条说明在每个板块各塞一遍。
+            "family_notes": {
+                family: note for family, note in family_about().items()
+                if any(task["family"] == family for task in tasks)
+            },
             "passed": sum(1 for t in tasks if t["passed"]),
         })
 
@@ -1689,6 +1836,7 @@ def problems_of(conn, user_id: str, *, catalog) -> dict:
     review_pending = store.list_review_items(conn, user_id, status="pending")
     dues = sorted(str(item["due"]) for item in review_pending if item.get("due"))
     return {
+        "chapters": _chapter_rows(sections),
         "sections": sections,
         "stats": {
             "total": len(all_tasks),

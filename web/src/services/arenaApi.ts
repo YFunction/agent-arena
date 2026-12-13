@@ -314,11 +314,34 @@ export interface WorkbenchData {
   calls: Array<{ index: number; name: string; status: number; body: unknown }>;
 }
 
+export interface CatalogTask {
+  task_id: string; title: string; family?: string; family_label: string;
+  difficulty: number | null; state: 'new' | 'open' | 'tried' | 'passed';
+  ratio: number | null; open_token: string | null;
+  /** 后端一直在发：`passed` 是"最近一次到 1.0"，`done` 是"交过卷"。
+   *  和 `state` 不是一回事——状态是给按钮用的，这两个是给进度用的。 */
+  passed: boolean; done: boolean;
+}
+
+export interface CatalogSection {
+  skill_id: string; skill: string; cat: string;
+  family_notes?: Record<string, string>;
+  tasks: CatalogTask[];
+}
+
+/** 章节：学员按什么顺序练。顺序由后端按登记表排好，前端不再排——
+ *  在页面上重排会让"第 1 章"跑到底下，和题库页自己说的顺序对不上。 */
+export interface CatalogChapter {
+  id: string; order: number; kicker: string; title: string; goal: string; about: string;
+  families: string[]; family_labels: Record<string, string>;
+  family_notes?: Record<string, string>; skills: string[];
+  tasks: CatalogTask[]; total: number; passed: number;
+}
+
 export interface CatalogData {
-  sections: Array<{
-    skill_id: string; skill: string; cat: string;
-    tasks: Array<{ task_id: string; title: string; family_label: string; difficulty: number | null; state: 'new' | 'open' | 'tried' | 'passed'; ratio: number | null; open_token: string | null }>;
-  }>;
+  /** 新：章节视图。接的是老后端时没有这个字段，页面退回按技能板块显示。 */
+  chapters?: CatalogChapter[];
+  sections: CatalogSection[];
   stats: { total: number; done: number; passed: number; open: number; submissions: number };
   reviews: { pending: number; earliest: string | null };
 }

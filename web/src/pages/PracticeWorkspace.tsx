@@ -96,6 +96,31 @@ export const PracticeWorkspace: React.FC<{
         <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{data.task.scenario}</p>
       </Card>
 
+      {data.task.judges.length > 0 && (
+        <Card>
+          <h2 style={{ fontSize: 16, marginBottom: 8 }}>判分会看这几条</h2>
+          <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.8 }}>
+            {data.task.judges.map(text => <li key={text}>{text}</li>)}
+          </ul>
+          <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: '8px 0 0' }}>
+            判的是产物和调用过程，不是点了多少次。文案与报告页同一份，不在这里另写一套。
+          </p>
+        </Card>
+      )}
+
+      <Card>
+        <h2 style={{ fontSize: 16, marginBottom: 8 }}>想在自己的编辑器里做</h2>
+        <p style={{ margin: 0, fontSize: 14 }}>
+          不必在这个页面点。终端跑下面这条，它会起本地工具服务并打印工具地址、可复制的调用示例：
+        </p>
+        <pre style={{ margin: '10px 0 0', padding: '10px 12px', background: 'var(--color-code-bg)', color: 'var(--color-code-text)', borderRadius: 8, fontSize: 12, lineHeight: 1.6, overflowX: 'auto' }}>
+{`PYTHONPATH=src python -m arena.lab --task ${data.task.task_id} --log my-run.jsonl`}
+        </pre>
+        <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: '8px 0 0' }}>
+          跑完用 <code>--from-log my-run.jsonl --report report.html</code> 直接出与报告页同一份判分结果。
+        </p>
+      </Card>
+
       <Card>
         <h2 style={{ fontSize: 16, marginBottom: 8 }}>工具调用</h2>
         <p style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>工具调用会计入次数（已用 {data.session.used} / {data.session.max_calls}）。点击一次只发一次。</p>
