@@ -2692,8 +2692,13 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             '<h2><span class="num">2</span>把这段交给你的 AI</h2>'
             # 这一段是整页最容易卡住人的地方：看到"地址前缀"四个字就不知道下一步了。
             # 所以先给动作（复制给谁）、再给复制方法（怎么全选）、最后才给技术细节。
-            '<p class="lead">不用写代码。把下面这一整段复制给你的 AI——Cursor、'
-            "Claude Code、豆包、DeepSeek 都可以，它照着调工具就行。"
+            # 名单不能写"豆包、DeepSeek 都可以"：它们的**网页版**发不出对这台机器的请求
+            # （工具地址是 localhost，云端摸不到）。能直连的是装在本机的助手，
+            # 靠 IDE 插件或 CLI 跑在用户机器上；网页版走下面的粘贴版。
+            '<p class="lead">不用写代码。把下面这一整段复制给你的 AI，它照着调工具就行。'
+            "前提是它跑在你这台电脑上（Cursor、Claude Code、通义灵码、WorkBuddy 这类）；"
+            "网页版聊天（豆包、DeepSeek、Kimi）也能做，但要走下面的「粘贴版」——"
+            "它们访问不到你本机的地址。"
             "复制方法：在这个框里点一下，按 Ctrl+A，再按 Ctrl+C。</p>"
             f"<pre>{html.escape(relay)}</pre>"
             f'<div class="meta"><span>地址前缀 <code>{html.escape(root)}/tools/</code></span>'
