@@ -1377,6 +1377,28 @@ _LANDING_CSS = """
    两个按钮一样大，才不会把"走哪条路"变成视觉上的主次之争。 */
 .block .actions .cta.ghost { background: transparent; color: var(--ink-soft);
                              box-shadow: inset 0 0 0 1px var(--line); }
+
+/* 手机（≤640）：这一页是"在手机上照着做"的页面，桌面排版直接搬过来会出两个问题——
+   表格被三个工具名撑到 623px（整页可横向滚动，右边内容看不见），
+   以及 15px 的导语在 390 宽下挤成窄条。 */
+@media (max-width: 640px) {
+  .block { padding: 14px 14px; }
+  .block h2 { font-size: 16px; }
+  .block .lead, .page-lead { font-size: 15px; line-height: 1.65; }
+  /* 工具名是 `write_report(path,content)` 这种长串，不折行就顶穿表格。
+     表格三列在手机上压到 13px，并把换行权限放开（break-word 对下划线串无效）。 */
+  .block table { font-size: 13px; table-layout: fixed; }
+  .block th, .block td { padding: 6px 4px; overflow-wrap: anywhere; }
+  /* 那段提示词里有 `http://10.x.x.x:8091/s/<长 token>/tools/`：`pre-wrap` 只在空格处折，
+     长 URL 会把整页撑出 42px（实测 623→432 之后剩下的就是它）。 */
+  .block pre, .block code, .meta code { overflow-wrap: anywhere; word-break: break-word; }
+  .block th:nth-child(1), .block td:nth-child(1) { width: 34%; }
+  .block th:nth-child(2), .block td:nth-child(2) { width: 34%; }
+  .meta { gap: 2px 8px; }
+  /* 两个入口在窄屏各占一行：并排时"下载"那串字会被压成两行、按钮高矮不一。 */
+  .block .actions { flex-direction: column; align-items: stretch; }
+  .block .actions .cta { text-align: center; }
+}
 """
 
 
