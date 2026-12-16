@@ -233,9 +233,16 @@ export const LiveExperience: React.FC<{
         scoreLabel={report.score.voided ? '本次不计分' : hasJudgment ? '本次得分' : '暂无判定结果'}
         result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
       />
+      <p className="live-feedback">这一页判的是本次的调用序列与写出的产物。</p>
+      <p className="live-feedback">
+        来源：{report.submission.provenance === 'session_ledger'
+          ? '平台账本（每次工具调用由服务端记录）。'
+          : '自报（未对账）——调用记录由提交方提供，平台没有逐条核对过。'}
+      </p>
       {report.report_attribution?.counts_toward_mastery === false &&
         <p className="live-feedback" role="status">本次结果不计入掌握度，不能仅凭这次分数判断能力。</p>}
       <VerdictStrip assertions={report.assertions} />
+      {report.annotations?.map((item) => <p key={item.code} className="live-feedback">{item.text}</p>)}
       {issueGroups.map((group) => <section key={group.state} className="live-report-section">
         <h2>{group.label}</h2>
         <div className="live-issue-list">{group.items.map((item) => <details key={item.id} className="live-issue">

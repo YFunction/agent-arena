@@ -331,6 +331,19 @@ def _score_block(report: dict) -> str:
     return '<div class="card">' + "".join(pieces) + "</div>"
 
 
+def _annotation_block(report: dict) -> str:
+    """不改分的两条过程标注（2026-12-16）：先写产物后取数 / 轨迹与故障位不符。
+
+    文案由诊断报告写好（`report['annotations']`），这里只负责把它摆到页面上——
+    页面不自己拼第二份解释，否则同一件事在 JSON 与页面会长成两种说法。
+    """
+    rows = [row for row in (report.get("annotations") or []) if isinstance(row, dict)]
+    texts = [str(row.get("text") or "") for row in rows if row.get("text")]
+    if not texts:
+        return ""
+    return ('<div class="card"><div class="ttl">过程备注</div>'
+            + "".join(f'<div class="note">{_esc(text)}</div>' for text in texts)
+            + "</div>")
 def _assertion_card(assertion: dict, fields: dict | None = None,
                     view: list | None = None) -> str:
     state = str(assertion.get("state") or "unscored")
@@ -668,7 +681,12 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
         "</head><body>" + (f'<div class="shell">{nav}' if nav else "") + "<main>",
         f"<h1>{_esc(title)}</h1>",
         f'<p class="sub">题目 <code>{_esc(tid)}</code> 的诊断结果 · 这份文件可以离线打开{when}</p>',
+        # 2026-12-16 人拍：把承诺收窄到能证的范围——只判调用序列与产物，不声称
+        # 能判断「有没有看返回再调整」（那件事从已采集的数据里看不出来）。
+        '<p class="note">这一页判的是你实际发出去的调用序列与写出的产物。</p>',
+        _source_line(submission),
         _score_block(report),
+        _annotation_block(report),
         _all_pass_block(report),
         _grouped_assertions(report),
     ]
@@ -692,6 +710,18 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
     )
     parts.append("</main>" + ("</div>" if nav else "") + "</body></html>")
     return "\n".join(parts)
+
+
+def _source_line(submission: dict) -> str:
+    """报告页的来源行（2026-12-16 人拍）：自报入口明说未对账，托管账本如实标。
+
+    旧报告没有 `provenance` 字段时按 self_report 保守标注——宁可多提醒一次
+    「平台没核对过调用记录」，也不能把自报记录说成平台账本。
+    """
+    if str(submission.get("provenance") or "") == "session_ledger":
+        return '<p class="note">来源：平台账本（每次工具调用由服务端记录）。</p>'
+    return ('<p class="note">来源：自报（未对账）——调用记录由提交方提供，'
+            '平台没有逐条核对过。</p>')
 
 
 def _scoring_note(report: dict) -> str:

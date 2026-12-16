@@ -534,6 +534,14 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
             "invalid_field", "process_note 必须是字符串",
             details={"field": "process_note", "got": type(process_note).__name__},
         )
+    # 缺省**不写** provenance：与内部链路（夹具直算）的报告逐字段相等，API 只是一层薄协议；
+    # 报告页把缺省按 self_report 保守标注。托管做题页会显式传 session_ledger。
+    provenance = payload.get("provenance")
+    if provenance is not None and provenance not in ("self_report", "session_ledger"):
+        raise SubmissionError(
+            "invalid_field", "provenance 只能是 self_report 或 session_ledger",
+            details={"field": "provenance", "got": type(provenance).__name__},
+        )
 
     submission_id = _str_field(payload, "submission_id", required=False, max_len=128)
     if submission_id is None:
@@ -550,6 +558,10 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
         "agent_id": agent_id,
         "evaluated_at": evaluated_at or now or _utcnow(),
     }
+    # 2026-12-16：调用记录的来源。只有显式给了才写——托管做题页传 session_ledger；
+    # 其余自带 trace 的入口缺省不写，报告页按「自报（未对账）」保守标注。
+    if provenance is not None:
+        submission["provenance"] = provenance
     invoke = payload.get("invoke")
     if invoke is not None:
         if not isinstance(invoke, dict):

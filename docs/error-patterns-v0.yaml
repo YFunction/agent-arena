@@ -76,6 +76,23 @@ patterns:
       - text: 合计金额你填了 {actual}，正确是 {expected}，相差 {delta}。
         hint: 汇总前确认每页都拉到了；金额只加有效行。
 
+  # ---- R2 过程无据（2026-12-16 人拍：猜中答案不再照拿结果分）----
+  # 这条不由执行器产出：R2 判 pass 后由报告层按过程证据强制改判（一次成功取数都没有，
+  # 或只取到部分页 pagination_incomplete），见 diagnosis_report._apply_grounding_rewrite。
+  # 所以它不写进任何任务 YAML 的 rubric，也不进模式覆盖闸门的真缺陷形态名单。
+  - pattern_id: ungrounded_answer
+    label: 结论无依据
+    description: R2 判 pass 但过程无据（一次成功取数都没有，或分页不完整只取到部分页）时由报告层改判 fail
+    plain: 答案数字对上了，但过程里找不到你把这些数据取到手的步骤。
+    detection_rule: {assertion_id: R2_report_correct, when: {grounding: {kind: no_fetch}}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - when: {kind: no_fetch}
+        text: 答案对得上，但整段过程里一次成功取数都没有——这个结论没有依据，不能算成立。
+        hint: 先调取数工具把数据拿到手，再根据返回的结果写结论。
+      - text: 答案对得上，但过程里只取到了部分数据、没有取全——这个结论没有依据，不能算成立。
+        hint: 先把剩下的分页拉完再写结论，别凭印象补数。
+
   # ---- 出处（第四套骨架 tpl-agent-basics，2026-12-13）----
   # 这一条让"查到的资料要写明是哪一份"可判：没取过就写不出来，写错一份也会被指出来。
   # 它与上面两条（条数/金额）的下一步动作不同——那两条是"回去重算"，这条是"把来源记下来"。

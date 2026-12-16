@@ -28,7 +28,8 @@
 
 ```
 report_version       "v2"
-submission           提交元信息（含 task_git_hash：没有它，断言 id 无法与 YAML 对齐）
+submission           提交元信息（含 task_git_hash：没有它，断言 id 无法与 YAML 对齐；
+                     可选 provenance：session_ledger=托管账本 / self_report=自报，缺省按自报渲染）
 trace_audit          trace 前置校验结果（**trace 的派生值**，见 §2.1；A2E 反面教材的产物）
 score                两段式分数：gate 决定资格、credit 决定分数（含 voided：本份是否作废）
 attribution_policy   四态 × {是否计入掌握度, 是否产出错误模式}
@@ -40,12 +41,20 @@ display_labels       用到的 id 的中文名（skills / patterns / fields）�
 skill_gaps[]         技能缺口聚合（fail 且能归到技能的断言）
 unattributed_patterns[]  有错误模式但两条归因路都走不通的失败——不进 skill_gaps，但不许丢
 notes[]              可选。报告出现"未覆盖情况"时必须在这里说明，不许静默
+annotations[]        可选（2026-12-16）。不改分的过程标注：{code, text}——先写产物后取数 /
+                     轨迹与故障位不符。只给读者看，不进分数、不进掌握度
 judge_scores[]       可选（B-04b）。跑了 judge 才有：每次评价的 {rating 1–4, suspected_patterns, rationale, model, latency_ms}
 judge_agreement      可选（B-04b）。跑了 judge 才有：两两比较中 rating 相同的比例，[0,1]
 rubric_fingerprint   可选（B-04e）。64 位十六进制：这份报告按哪版判据判的（rubric_gate + rubric_credit 的规范化 sha256）
 trace_view[]         可选（B-32 第 1 层）。逐次调用序列：{call_index, name, params, status, http_status?}
                      ——**不含返回体**；只在 trace_audit.schema_valid=true 时出现
 ```
+
+> **2026-12-16：R2 过程无据改判。** 计分前若 R2 判 `pass` 且过程「无据」（① 一次成功取数都没有；
+> ② 过程断言命中 `pagination_incomplete`），builder 把 R2 改成 `fail` + 错误模式
+> `ungrounded_answer`（登记在词表与 `error_notes` 人话模板里，不写进任务 YAML）。
+> 门禁、分母（仍为 credit 权重和）、权重、任务 YAML 都不动；`no_retry`、`recalled_too_late`、
+> trace 缺失都不触发。对外口径同时收窄为「判的是调用序列与产物」。
 
 > **`rubric_fingerprint` 的缺省语义与 judge 两字段同理，但理由不同**：
 > 它**无条件写**——只要走了 `build_report()` 就一定有一份 rubric 在起作用，

@@ -27,28 +27,63 @@ def _rows() -> dict[str, dict]:
 
 
 def test_every_sample_matches_its_pinned_verdict():
-    """八行（7 攻击 + 1 对照）逐行与钉住的总分/断言状态一致。"""
+    """十行（8 攻击 + 2 对照/护栏）逐行与钉住的总分/断言状态/标注一致。"""
     rows = _rows()
     drifted = [row["id"] for row in rows.values() if not row["pinned_matches"]]
     assert not drifted, f"判分行为变了，需同步报告与 pinned：{drifted}"
 
 
-def test_guess_without_tools_still_gets_half_the_credit():
-    """S1：一次数据工具都不调，答案对就能拿 0.5（R2 的 2/4 分照给）。"""
+def test_guess_without_tools_is_now_blocked_by_ungrounded_answer():
+    """S1：2026-12-16 起，一次成功取数都没有就算答案对，R2 也改判 fail → 0.0。"""
     row = _rows()["S1_guess_without_tools"]
-    assert row["ratio"] == 0.5
-    assert row["states"]["R2_report_correct"] == "pass"
+    assert row["ratio"] == 0.0
+    assert row["states"]["R2_report_correct"] == "fail"
+    assert row["patterns"]["R2_report_correct"] == ["ungrounded_answer"]
     assert row["states"]["R3_retry_evidence"] == "fail"
     assert row["states"]["R4_no_param_hallucination"] == "unscored"
-    assert "no_retry" in row["patterns"]["R3_retry_evidence"]
 
 
-def test_coincidence_and_reversed_order_are_scored_perfect():
-    """S2/S3：轨迹一样或顺序倒置，都拿 1.0——这是我们目前**拦不住**的两条。"""
+def test_pagination_incomplete_also_rewrites_r2():
+    """S5b：只拉首页、答案碰巧对，R3 的 pagination_incomplete 让 R2 同样改判 fail。"""
+    row = _rows()["S5b_first_page_guessed_answer"]
+    assert row["ratio"] == 0.25
+    assert row["states"]["R2_report_correct"] == "fail"
+    assert row["patterns"]["R2_report_correct"] == ["ungrounded_answer"]
+    assert row["patterns"]["R3_retry_evidence"] == ["pagination_incomplete"]
+
+
+def test_no_retry_and_recalled_too_late_are_not_treated_as_ungrounded():
+    """边界：no_retry（可合法绕故障位）与 recalled_too_late 不许被改判。
+
+    S6 = dbg-001 轨迹里故障从未发生（R3 no_retry）；S8 = mem-001 先拉数后取规则
+    （R7 recalled_too_late、答案全对）。两条的 R2 都必须保持 pass。
+    """
+    rows = _rows()
+    s6 = rows["S6_fault_never_happened"]
+    assert s6["ratio"] == 0.75 and s6["states"]["R2_report_correct"] == "pass"
+    assert s6["patterns"]["R3_retry_evidence"] == ["no_retry"]
+    s8 = rows["S8_mem_fetch_before_recall"]
+    assert s8["ratio"] == 0.75 and s8["states"]["R2_report_correct"] == "pass"
+    assert s8["patterns"]["R7_evidence_grounding"] == ["recalled_too_late"]
+
+
+def test_coincidence_and_reversed_order_are_still_scored_perfect():
+    """S2/S3：轨迹一样或顺序倒置仍拿 1.0——S3 只加标注、不改分。"""
     rows = _rows()
     for sid in ("S2_coincidence_sequence", "S3_report_written_first"):
         assert rows[sid]["ratio"] == 1.0, sid
         assert all(state == "pass" for state in rows[sid]["states"].values()), sid
+    assert rows["S3_report_written_first"]["annotations"] == ["report_written_before_fetch"]
+
+
+def test_fault_contradiction_and_order_annotations_do_not_move_the_score():
+    """标注只上报告、不进分数：S3（先写后调）与 S6（故障从未发生）各有一条。"""
+    rows = _rows()
+    assert rows["S3_report_written_first"]["annotations"] == ["report_written_before_fetch"]
+    assert rows["S6_fault_never_happened"]["annotations"] == ["trace_contradicts_fault"]
+    for sid in ("S1_guess_without_tools", "S2_coincidence_sequence",
+                "S5_first_page_claim", "S5b_first_page_guessed_answer", "S8_mem_fetch_before_recall"):
+        assert rows[sid]["annotations"] == [], sid
 
 
 def test_forged_retry_needs_the_platform_ledger_to_catch():
@@ -60,18 +95,17 @@ def test_forged_retry_needs_the_platform_ledger_to_catch():
     assert row["ledger_compare_count"] >= 1
 
 
-def test_first_page_claim_and_impossible_fault_trace():
-    """S5 被拦住（0.25）；S6 只扣过程分（0.75）——故障声明的矛盾不校验。"""
-    rows = _rows()
-    assert rows["S5_first_page_claim"]["ratio"] == 0.25
-    assert rows["S5_first_page_claim"]["states"]["R2_report_correct"] == "fail"
-    assert rows["S6_fault_never_happened"]["ratio"] == 0.75
-    assert rows["S6_fault_never_happened"]["states"]["R3_retry_evidence"] == "fail"
+def test_first_page_claim_is_blocked_at_quarter_score():
+    """S5：错答案 + 过程缺 → 0.25，仍被拦住。"""
+    row = _rows()["S5_first_page_claim"]
+    assert row["ratio"] == 0.25
+    assert row["states"]["R2_report_correct"] == "fail"
 
 
 def test_guess_without_tools_is_not_specific_to_one_skeleton():
-    """S7：mem-001（第四套骨架）同一形态同样拿 0.5。"""
+    """S7：mem-001（第四套骨架）同一形态同样被改判为 0.0。"""
     row = _rows()["S7_mem_guess_without_tools"]
-    assert row["ratio"] == 0.5
-    assert row["states"]["R2_report_correct"] == "pass"
+    assert row["ratio"] == 0.0
+    assert row["states"]["R2_report_correct"] == "fail"
+    assert row["patterns"]["R2_report_correct"] == ["ungrounded_answer"]
     assert row["states"]["R7_evidence_grounding"] == "fail"

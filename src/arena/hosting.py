@@ -453,7 +453,8 @@ class SessionRegistry:
                 status=409,
             )
         task = self.task(session["task_id"])
-        payload = build_submission(calls, artifacts, task, user_id=session["user_id"])
+        payload = build_submission(calls, artifacts, task, user_id=session["user_id"],
+                                   provenance="session_ledger")
         report = submit_fn(payload)
         submission_id = str(report["submission"]["submission_id"])
         conn = self._conn_factory()

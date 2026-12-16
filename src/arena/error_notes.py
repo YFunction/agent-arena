@@ -194,6 +194,17 @@ def _step_facts(a: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _grounding_facts(a: Mapping[str, Any]) -> dict[str, Any]:
+    """R2 过程无据：只取改写时写入的 grounding.kind（no_fetch / partial_fetch）。"""
+    grounding = _extra(a).get("grounding")
+    if not isinstance(grounding, Mapping):
+        raise NoteError("证据里没有 grounding，拼不出「结论无依据」这一句")
+    kind = str(grounding.get("kind") or "")
+    if kind not in ("no_fetch", "partial_fetch"):
+        raise NoteError(f"grounding.kind={kind!r} 不认识")
+    return {"kind": kind}
+
+
 def _param_facts(a: Mapping[str, Any]) -> dict[str, Any]:
     """参数类：取第一条违规（报告与页面都只讲最靠前那一条），另给总条数。"""
     violations = _observed(a).get("violations") or ()
@@ -229,6 +240,7 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "empty_output_file": _file_facts,
     "wrong_valid_count": lambda a: _diff_facts(a, "valid_count"),
     "wrong_total_amount": lambda a: _diff_facts(a, "total_amount"),
+    "ungrounded_answer": _grounding_facts,
     "report_missing_field": _missing_facts,
     "wrong_root_cause": lambda a: _diff_facts(a, "root_cause"),
     "wrong_offending_line": lambda a: _diff_facts(a, "offending_line"),

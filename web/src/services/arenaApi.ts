@@ -56,7 +56,11 @@ export interface LivePractice {
 }
 
 export interface LiveReport {
-  submission: { submission_id: string; task_id: string; evaluated_at: string };
+  submission: {
+    submission_id: string; task_id: string; evaluated_at: string;
+    provenance?: 'self_report' | 'session_ledger' | string;
+  };
+  annotations?: Array<{ code: string; text: string }>;
   display_labels?: { fields?: Record<string, string> };
   report_attribution?: { counts_toward_mastery: boolean };
   score: {

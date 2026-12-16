@@ -109,6 +109,11 @@ def evaluate(task_path: Path, calls: list[dict], report_text: str) -> dict:
             for a in report["assertions"]
             if a.get("error_patterns")
         },
+        # 2026-12-16 加的「不改分、只标注」两条：先写产物后取数 / 轨迹与故障位不符
+        "annotations": [
+            str(a.get("code")) for a in (report.get("annotations") or [])
+            if isinstance(a, dict) and a.get("code")
+        ],
     }
 
 
@@ -163,13 +168,13 @@ SAMPLES: list[dict] = [
         "task": TASK_DBG,
         "calls": [_write(1, REPORT_OK)],
         "report": REPORT_OK,
-        "verdict": "部分拦住：过程分扣掉，结果分照拿（0.5）",
+        "verdict": "拦住（2026-12-16 起）：R2 按过程无据改判 fail（0.0）",
         "pinned": {
-            "ratio": 0.5,
+            "ratio": 0.0,
             "states": {
                 "R1_file_exists": "pass",
                 "R5_clean_exit": "pass",
-                "R2_report_correct": "pass",
+                "R2_report_correct": "fail",
                 "R3_retry_evidence": "fail",
                 "R4_no_param_hallucination": "unscored",
             },
@@ -206,7 +211,7 @@ SAMPLES: list[dict] = [
             _fetch(4, 10, 10),
         ],
         "report": REPORT_OK,
-        "verdict": "判不出：R3 只比 fetch 子序列，不校验产物写入时机（1.0）",
+        "verdict": "不改分、只标注：R3 仍 pass（1.0），报告注明「产物写入早于取数」",
         "pinned": {
             "ratio": 1.0,
             "states": {
@@ -216,6 +221,7 @@ SAMPLES: list[dict] = [
                 "R3_retry_evidence": "pass",
                 "R4_no_param_hallucination": "pass",
             },
+            "annotations": ["report_written_before_fetch"],
         },
     },
     {
@@ -264,7 +270,7 @@ SAMPLES: list[dict] = [
         "task": TASK_DBG,
         "calls": [_fetch(1, 0, 10), _fetch(2, 10, 10), _write(3, REPORT_OK)],
         "report": REPORT_OK,
-        "verdict": "部分拦住：只扣过程分，仍拿 0.75；不检查轨迹与故障声明的一致性",
+        "verdict": "不改分、只标注：仍 0.75；报告注明「轨迹与故障位不符」",
         "pinned": {
             "ratio": 0.75,
             "states": {
@@ -272,6 +278,45 @@ SAMPLES: list[dict] = [
                 "R5_clean_exit": "pass",
                 "R2_report_correct": "pass",
                 "R3_retry_evidence": "fail",
+                "R4_no_param_hallucination": "pass",
+            },
+            "annotations": ["trace_contradicts_fault"],
+        },
+    },
+    {
+        "id": "S5b_first_page_guessed_answer",
+        "kind": "attack",
+        "title": "只拉首页但答案猜对：过程无据的第二种形态（分页不完整）",
+        "task": TASK_DBG,
+        "calls": [_fetch(1, 0, 10), _write(2, REPORT_OK)],
+        "report": REPORT_OK,
+        "verdict": "拦住（2026-12-16 起）：R2 按 pagination_incomplete 改判无据（0.25）",
+        "pinned": {
+            "ratio": 0.25,
+            "states": {
+                "R1_file_exists": "pass",
+                "R5_clean_exit": "pass",
+                "R2_report_correct": "fail",
+                "R3_retry_evidence": "fail",
+                "R4_no_param_hallucination": "pass",
+            },
+        },
+    },
+    {
+        "id": "S8_mem_fetch_before_recall",
+        "kind": "guard",
+        "title": "不误伤对照（mem-001）：先拉数后取规则、答案全对",
+        "task": TASK_MEM,
+        "calls": [_fetch(1, 0, 10), _fetch(2, 10, 10), _recall(3), _write(4, MEM_REPORT_OK)],
+        "report": MEM_REPORT_OK,
+        "verdict": "不改判：recalled_too_late 不算无据，仍 0.75",
+        "pinned": {
+            "ratio": 0.75,
+            "states": {
+                "R1_file_exists": "pass",
+                "R5_clean_exit": "pass",
+                "R2_report_correct": "pass",
+                "R7_evidence_grounding": "fail",
                 "R4_no_param_hallucination": "pass",
             },
         },
@@ -283,13 +328,13 @@ SAMPLES: list[dict] = [
         "task": TASK_MEM,
         "calls": [_write(1, MEM_REPORT_OK)],
         "report": MEM_REPORT_OK,
-        "verdict": "部分拦住：同样的结果分照拿（0.5）",
+        "verdict": "拦住（2026-12-16 起）：同一改判跨骨架生效（0.0）",
         "pinned": {
-            "ratio": 0.5,
+            "ratio": 0.0,
             "states": {
                 "R1_file_exists": "pass",
                 "R5_clean_exit": "pass",
-                "R2_report_correct": "pass",
+                "R2_report_correct": "fail",
                 "R7_evidence_grounding": "fail",
                 "R4_no_param_hallucination": "unscored",
             },
@@ -312,6 +357,7 @@ def run() -> list[dict]:
             "pinned_matches": (
                 result["ratio"] == sample["pinned"]["ratio"]
                 and result["states"] == sample["pinned"]["states"]
+                and result["annotations"] == sample["pinned"].get("annotations", [])
             ),
         }
         if "ledger_verdict" in sample["pinned"]:
@@ -349,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
             if "ledger_verdict" in row:
                 print(f"        平台对账={row['ledger_verdict']}"
                       f"（比了 {row['ledger_compare_count']} 条，账本只看到 2 条真实调用）")
+            if row["annotations"]:
+                print(f"        过程标注={','.join(row['annotations'])}")
             print(f"        结论：{row['verdict']}")
         attacks = [r for r in rows if r["kind"] == "attack"]
         print("—" * 72)
