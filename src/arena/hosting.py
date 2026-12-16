@@ -1389,7 +1389,7 @@ _LANDING_CSS = """
      表格三列在手机上压到 13px，并把换行权限放开（break-word 对下划线串无效）。 */
   .block table { font-size: 13px; table-layout: fixed; }
   .block th, .block td { padding: 6px 4px; overflow-wrap: anywhere; }
-  /* 那段提示词里有 `http://10.x.x.x:8091/s/<长 token>/tools/`：`pre-wrap` 只在空格处折，
+  /* 那段提示词里有一串很长的地址（带会话 token）：`pre-wrap` 只在空格处折，
      长 URL 会把整页撑出 42px（实测 623→432 之后剩下的就是它）。 */
   .block pre, .block code, .meta code { overflow-wrap: anywhere; word-break: break-word; }
   .block th:nth-child(1), .block td:nth-child(1) { width: 34%; }
