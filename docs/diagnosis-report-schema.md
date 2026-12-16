@@ -42,7 +42,11 @@ skill_gaps[]         技能缺口聚合（fail 且能归到技能的断言）
 unattributed_patterns[]  有错误模式但两条归因路都走不通的失败——不进 skill_gaps，但不许丢
 notes[]              可选。报告出现"未覆盖情况"时必须在这里说明，不许静默
 annotations[]        可选（2026-12-16）。不改分的过程标注：{code, text}——先写产物后取数 /
-                     轨迹与故障位不符。只给读者看，不进分数、不进掌握度
+                     轨迹与故障位不符。只给读者看，不进分数
+verification         判定可信度（2026-12-16，与 score.ratio 分层）：{level, label, source, reasons,
+                     enters_mastery, counts_as_pass, note}。verified=平台账本且时序无矛盾 /
+                     reference=自报未对账、时序矛盾或轨迹与故障位不符 / insufficient=本次没评上或不算数。
+                     **只有 verified 计入掌握度、才算通过**；旧报告没有这个键（按旧口径）
 judge_scores[]       可选（B-04b）。跑了 judge 才有：每次评价的 {rating 1–4, suspected_patterns, rationale, model, latency_ms}
 judge_agreement      可选（B-04b）。跑了 judge 才有：两两比较中 rating 相同的比例，[0,1]
 rubric_fingerprint   可选（B-04e）。64 位十六进制：这份报告按哪版判据判的（rubric_gate + rubric_credit 的规范化 sha256）
@@ -207,6 +211,21 @@ v1 的分母是 6，语义是"缺数据也不缩小分母"，方向正确。但�
 于是"什么都不做"自动拿 2/6 = **33%**。而"假重试"（交了产物但结果和过程都错）拿 3/6 = 50%。**3 个"没做错事"恰好等于 1 个"做对了核心事"**，分数失去分辨力。详见 §8。
 
 ---
+
+### 3.4 `verification`：判定可信度（2026-12-16 外部裁判后新增）
+
+`score.ratio` 只回答**产物对不对**；`verification` 回答**这份判定可不可信、能不能作为通过/掌握度的依据**。两层分开，因为分数不改也照样会被下游误读成「证据完整」：
+
+| level | 条件 | 分数 | 计入掌握度 / 算通过 |
+|---|---|---|---|
+| `verified` | `submission.provenance == "session_ledger"` 且没有矛盾标注、本次不算数/没评上 | 照算 | 是 |
+| `reference` | 自报（缺省按自报保守处理）；或标注含 `report_written_before_fetch` / `trace_contradicts_fault` | **照算**（只反映产物） | **否** |
+| `insufficient` | 作废（版本不一致）/ 缺过程 / 没取到任何证据 | 已为 0 | 否 |
+
+- **为什么分数不动**：外部裁判本轮明确「这比再加一条备注更重要」，但也没要求改分母；分数保持单调，改动只在「这份分数能拿去干什么」。
+- **下游执行者**：`mastery.skill_evidence()` 读 `verification.enters_mastery=false` ⇒ 整份不计入 P（`ignored` 记 `unverified:state=...`，`skipped` 记 `unverified`）；`store.effective_passed()` 读 `counts_as_pass=false` ⇒ 满分也不算通过（`hosting.board` 与刷题区「已通过」都用它）；报告页与 web 报告页把 `note` 整句渲染出来，参考结果不给「全过了」。
+- **旧报告缺该键**：按旧口径处理（不追溯改历史），不补默认值——与 `rubric_fingerprint` 等可选键同款约定。
+- **仍没解决的**：碰巧调对（S2）在平台账本下仍是 `verified`（账本只证明调用发生过，不证明答案是从返回算的）；要真正关闭它得改任务结构（第二次调用的参数由第一次返回决定），不在本轮。
 
 ## 4. `assertions[]`：四态 + 分层 + 归因
 

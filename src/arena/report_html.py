@@ -83,8 +83,28 @@ def _verdict(report: dict) -> tuple[str, str]:
     if int(by.get("blocked") or 0) or int(by.get("unscored") or 0):
         return "没判出来", "unscored"
     if int(by.get("pass") or 0):
+        # 产物全对但判定不可信（参考结果）时，不给「全过」这个完整通过结论
+        verification = report.get("verification")
+        if isinstance(verification, dict) and verification.get("level") == "reference":
+            return "全对，但仅作参考", "unscored"
         return "全过", "ok"
     return "还没判", "blocked"
+
+
+def _verification_block(report: dict) -> str:
+    """判定可信度（2026-12-16 外部裁判后的两层口径）：与分数分开摆。
+
+    文案整句由报告 `verification.note` 给出，页面不另拼一句话。
+    旧报告没有这个块时整块不出现（缺失 = 旧口径，不补默认值）。
+    """
+    v = report.get("verification")
+    if not isinstance(v, dict) or not v.get("note"):
+        return ""
+    level = str(v.get("level") or "")
+    tag = "ok" if level == "verified" else ("unscored" if level == "insufficient" else "warn")
+    label = str(v.get("label") or level)
+    return ('<div class="card"><span class="tag ' + tag + '">' + _esc(label) + '</span>'
+            f'<div class="ttl">{_esc(v.get("note"))}</div></div>')
 
 
 # 分组的顺序就是优先级：**失败置顶**，其次两种"没判"，最后才是通过。
@@ -313,9 +333,12 @@ def _score_block(report: dict) -> str:
     ratio = float(score.get("ratio") or 0.0)
     by_state = score.get("by_state") or {}
     verdict, tone = _verdict(report)
+    verification = report.get("verification")
+    reference = isinstance(verification, dict) and verification.get("level") == "reference"
+    caption = "产物得分（参考，不计入掌握度）" if reference else "这道题这次拿到的分"
     pieces = [
         f'<div class="score"><b>{ratio * 100:.0f}%</b>'
-        f'<span>这道题这次拿到的分</span></div>'
+        f'<span>{caption}</span></div>'
     ]
     # 总判定排在四个计数前面：先回答"整体怎么样"，再给"各几条"
     chips = [f'<span class="verdict {tone}">{_esc(verdict)}</span>']
@@ -530,6 +553,13 @@ def _all_pass_block(report: dict) -> str:
         if label not in names:
             names.append(label)
     detail = f"这次没扣分的是：{'、'.join(names)}。" if names else "这一题的检查全过了。"
+    verification = report.get("verification")
+    if isinstance(verification, dict) and verification.get("level") == "reference":
+        # 参考结果不给「全过了」这个完整通过结论：产物对，但证据没通过核验
+        return ('<div class="card"><span class="tag warn">产物全对（仅参考）</span>'
+                f'<div class="ttl">{_esc(detail)}</div>'
+                '<div class="hint">这只说明产物对：本次判定未通过核验，'
+                "不计入掌握度，也不算通过。</div></div>")
     return ('<div class="card"><span class="tag ok">全过了</span>'
             f'<div class="ttl">{_esc(detail)}</div>'
             '<div class="hint">下一步：换一道同族更难的，或者把这次的做法用自己的话写三行——'
@@ -686,6 +716,7 @@ def render_html(report: dict, *, task_title: str = "", task_id: str = "",
         '<p class="note">这一页判的是你实际发出去的调用序列与写出的产物。</p>',
         _source_line(submission),
         _score_block(report),
+        _verification_block(report),
         _annotation_block(report),
         _all_pass_block(report),
         _grouped_assertions(report),

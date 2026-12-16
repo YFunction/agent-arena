@@ -55,6 +55,7 @@ def _payload(*, submission_id: str = "s-1", user_id: str = USER,
         "invoke": sub.get("invoke"),
         "trace": raw.get("trace"),
         "artifacts": raw.get("artifacts"),
+        "provenance": "session_ledger",   # 夹具提交按平台账本算（历史分析要看计入证据）
     }
 
 

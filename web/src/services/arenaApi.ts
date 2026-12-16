@@ -61,6 +61,15 @@ export interface LiveReport {
     provenance?: 'self_report' | 'session_ledger' | string;
   };
   annotations?: Array<{ code: string; text: string }>;
+  verification?: {
+    level: 'verified' | 'reference' | 'insufficient' | string;
+    label: string;
+    source?: string;
+    reasons?: string[];
+    enters_mastery: boolean;
+    counts_as_pass: boolean;
+    note: string;
+  };
   display_labels?: { fields?: Record<string, string> };
   report_attribution?: { counts_toward_mastery: boolean };
   score: {

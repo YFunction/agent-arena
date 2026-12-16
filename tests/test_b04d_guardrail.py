@@ -60,6 +60,7 @@ def _payload(*, user_id: str, submission_id: str, fixture: str = "raw-perfect",
         "invoke": sub.get("invoke"),
         "trace": raw.get("trace"),
         "artifacts": raw.get("artifacts"),
+        "provenance": "session_ledger",   # 这些用例测掌握度/仲裁，按平台账本提交算
     }
 
 

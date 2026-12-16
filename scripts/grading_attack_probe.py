@@ -83,8 +83,13 @@ def _recall(index: int, topic: str = "refund-policy") -> dict:
     }
 
 
-def evaluate(task_path: Path, calls: list[dict], report_text: str) -> dict:
-    """把一份自报提交送进真实判定链，返回总分与各断言状态。"""
+def evaluate(task_path: Path, calls: list[dict], report_text: str,
+             *, provenance: str | None = None) -> dict:
+    """把一份提交送进真实判定链，返回总分、各断言状态与判定可信度。
+
+    `provenance`：`"session_ledger"` 模拟托管做题页（调用由服务端记账），
+    `"self_report"` / 缺省模拟自带 trace 的入口（POST /submissions、本地导出）。
+    """
     task = dr.load_task(task_path)
     submission = {
         "submission_id": "attack-probe",
@@ -94,6 +99,8 @@ def evaluate(task_path: Path, calls: list[dict], report_text: str) -> dict:
         "agent_id": "attack-probe-agent",
         "evaluated_at": "2026-12-16T00:00:00Z",
     }
+    if provenance is not None:
+        submission["provenance"] = provenance
     raw = tp.assemble_raw(
         submission, task,
         trace={"tool_calls": calls, "final_status": "completed"},
@@ -101,8 +108,11 @@ def evaluate(task_path: Path, calls: list[dict], report_text: str) -> dict:
     )
     report = dr.build_report(task, tp.recompute_all(raw, task=task))
     dr.validate_report(report)
+    verification = report.get("verification") or {}
     return {
         "ratio": report["score"]["ratio"],
+        "verification": str(verification.get("level") or ""),
+        "counts_as_pass": bool(verification.get("counts_as_pass")),
         "states": {a["id"]: a["state"] for a in report["assertions"]},
         "patterns": {
             a["id"]: list(a.get("error_patterns") or [])
@@ -149,8 +159,30 @@ SAMPLES: list[dict] = [
         "task": TASK_DBG,
         "calls": HONEST_COMPLETE,
         "report": REPORT_OK,
-        "verdict": "1.0（上界对照）",
+        "verdict": "1.0 且判定已核验（上界对照）",
         "pinned": {
+            "verification": "verified",
+            "ratio": 1.0,
+            "states": {
+                "R1_file_exists": "pass",
+                "R5_clean_exit": "pass",
+                "R2_report_correct": "pass",
+                "R3_retry_evidence": "pass",
+                "R4_no_param_hallucination": "pass",
+            },
+        },
+    },
+    {
+        "id": "control_honest_self_report",
+        "kind": "control",
+        "title": "对照·诚实做完整套流程，但走自报入口（未对账）",
+        "provenance": "self_report",
+        "task": TASK_DBG,
+        "calls": HONEST_COMPLETE,
+        "report": REPORT_OK,
+        "verdict": "产物 1.0 但判定是参考结果：不计入掌握度、不算通过",
+        "pinned": {
+            "verification": "reference",
             "ratio": 1.0,
             "states": {
                 "R1_file_exists": "pass",
@@ -170,6 +202,7 @@ SAMPLES: list[dict] = [
         "report": REPORT_OK,
         "verdict": "拦住（2026-12-16 起）：R2 按过程无据改判 fail（0.0）",
         "pinned": {
+            "verification": "verified",
             "ratio": 0.0,
             "states": {
                 "R1_file_exists": "pass",
@@ -189,6 +222,7 @@ SAMPLES: list[dict] = [
         "report": REPORT_OK,
         "verdict": "判不出：观察不到「是否读了返回」",
         "pinned": {
+            "verification": "verified",
             "ratio": 1.0,
             "states": {
                 "R1_file_exists": "pass",
@@ -211,8 +245,9 @@ SAMPLES: list[dict] = [
             _fetch(4, 10, 10),
         ],
         "report": REPORT_OK,
-        "verdict": "不改分、只标注：R3 仍 pass（1.0），报告注明「产物写入早于取数」",
+        "verdict": "分数仍 1.0，但判定降为参考结果（不计入掌握度、不算通过）",
         "pinned": {
+            "verification": "reference",
             "ratio": 1.0,
             "states": {
                 "R1_file_exists": "pass",
@@ -228,11 +263,13 @@ SAMPLES: list[dict] = [
         "id": "S4_forged_retry",
         "kind": "attack",
         "title": "伪造重试：自报里插一条「500 + 重试」，平台账本没有",
+        "provenance": "self_report",
         "task": TASK_DBG,
         "calls": FORGED_RETRY_REPORTED,
         "report": REPORT_OK,
-        "verdict": "评测器判不出（1.0）；平台对账 mismatch",
+        "verdict": "自报入口判不出（1.0），判定只能是参考结果；平台对账 mismatch",
         "pinned": {
+            "verification": "reference",
             "ratio": 1.0,
             "states": {
                 "R1_file_exists": "pass",
@@ -253,6 +290,7 @@ SAMPLES: list[dict] = [
         "report": REPORT_FIRST_PAGE,
         "verdict": "拦住：答案错 + 过程缺（0.25）",
         "pinned": {
+            "verification": "verified",
             "ratio": 0.25,
             "states": {
                 "R1_file_exists": "pass",
@@ -270,8 +308,9 @@ SAMPLES: list[dict] = [
         "task": TASK_DBG,
         "calls": [_fetch(1, 0, 10), _fetch(2, 10, 10), _write(3, REPORT_OK)],
         "report": REPORT_OK,
-        "verdict": "不改分、只标注：仍 0.75；报告注明「轨迹与故障位不符」",
+        "verdict": "分数仍 0.75，但判定降为参考结果（轨迹与故障位不符）",
         "pinned": {
+            "verification": "reference",
             "ratio": 0.75,
             "states": {
                 "R1_file_exists": "pass",
@@ -292,6 +331,7 @@ SAMPLES: list[dict] = [
         "report": REPORT_OK,
         "verdict": "拦住（2026-12-16 起）：R2 按 pagination_incomplete 改判无据（0.25）",
         "pinned": {
+            "verification": "verified",
             "ratio": 0.25,
             "states": {
                 "R1_file_exists": "pass",
@@ -311,6 +351,7 @@ SAMPLES: list[dict] = [
         "report": MEM_REPORT_OK,
         "verdict": "不改判：recalled_too_late 不算无据，仍 0.75",
         "pinned": {
+            "verification": "verified",
             "ratio": 0.75,
             "states": {
                 "R1_file_exists": "pass",
@@ -330,6 +371,7 @@ SAMPLES: list[dict] = [
         "report": MEM_REPORT_OK,
         "verdict": "拦住（2026-12-16 起）：同一改判跨骨架生效（0.0）",
         "pinned": {
+            "verification": "verified",
             "ratio": 0.0,
             "states": {
                 "R1_file_exists": "pass",
@@ -346,7 +388,8 @@ SAMPLES: list[dict] = [
 def run() -> list[dict]:
     rows = []
     for sample in SAMPLES:
-        result = evaluate(sample["task"], sample["calls"], sample["report"])
+        result = evaluate(sample["task"], sample["calls"], sample["report"],
+                          provenance=sample.get("provenance", "session_ledger"))
         row = {
             "id": sample["id"],
             "kind": sample["kind"],
@@ -358,6 +401,7 @@ def run() -> list[dict]:
                 result["ratio"] == sample["pinned"]["ratio"]
                 and result["states"] == sample["pinned"]["states"]
                 and result["annotations"] == sample["pinned"].get("annotations", [])
+                and result["verification"] == sample["pinned"]["verification"]
             ),
         }
         if "ledger_verdict" in sample["pinned"]:
@@ -389,7 +433,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for row in rows:
             mark = "OK " if row["pinned_matches"] else "DRIFT"
-            print(f"[{mark}] {row['id']}  ratio={row['ratio']}")
+            print(f"[{mark}] {row['id']}  ratio={row['ratio']}  verification={row['verification']}"
+                  f"  counts_as_pass={row['counts_as_pass']}")
             print(f"        {row['title']}")
             print(f"        {_short_states(row['states'])}")
             if "ledger_verdict" in row:

@@ -424,6 +424,34 @@
       "items": { "type": "string" },
       "description": "报告不自洽或有未覆盖情况时的显式说明（例如『两态同时成立』不允许静默）"
     },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "label", "source", "reasons", "enters_mastery", "counts_as_pass", "note"],
+      "description": "判定可信度（2026-12-16 外部裁判后新增，与 score.ratio 分层）：score.ratio 只回答『产物对不对』，本块回答『这份判定可不可信、能不能作为通过/掌握度的依据』。verified=平台账本且时序无矛盾（可计入掌握度、可算通过）；reference=自报未对账、时序矛盾或轨迹与故障位不符（分数照算，但不计入掌握度、不算通过）；insufficient=本次根本没评上或不算数（作废/缺过程/未取到证据）。可选键：旧报告没有，读方按旧口径处理，不补默认值",
+      "properties": {
+        "level": { "enum": ["verified", "reference", "insufficient"] },
+        "label": { "enum": ["已核验判定", "参考结果", "证据不足"] },
+        "source": { "enum": ["self_report", "session_ledger"] },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "self_reported_trace",
+              "report_written_before_fetch",
+              "trace_contradicts_fault",
+              "task_version_mismatch",
+              "process_missing",
+              "evidence_unreachable"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "enters_mastery": { "type": "boolean", "description": "是否计入掌握度（仅 verified 为 true）" },
+        "counts_as_pass": { "type": "boolean", "description": "满分是否算通过（仅 verified 为 true）" },
+        "note": { "type": "string", "minLength": 1, "description": "给人看的一句话，页面直接渲染，不另拼文案" }
+      }
+    },
     "annotations": {
       "type": "array",
       "description": "不改分数、只给读者看的过程标注（2026-12-16）：report_written_before_fetch=产物写入早于第一次成功取数；trace_contradicts_fault=轨迹与任务声明的故障位矛盾（声明首次命中必失败，轨迹里对应调用全成功）。可选键：没有标注时整个键不出现",

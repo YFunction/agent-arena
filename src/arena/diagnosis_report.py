@@ -41,7 +41,7 @@ REPORT_VERSION = "v2"
 # 门禁口径、状态判定、错误模式映射、分母策略。不升的后果不是"少个字段"，是
 # 「同一份 trace 在改前改后判出两个分数，而库里两份记录长得一模一样」，事后无法解释。
 # 与 `task_git_hash`（题目版本）是两件事：题目没动、规则动了，也要能看出来。
-SCORING_VERSION = "2026-12-16.1"   # R2 无据改判 fail（猜中答案不再照拿结果分）
+SCORING_VERSION = "2026-12-16.2"   # R2 无据改判 fail；新增 verification（已核验/参考/证据不足）
 # 判据指纹的算法版本（B-04e）。换定义必须升这个串——否则"改了归一化规则"和
 # "改了判据"在库里长得一模一样，历史指纹会集体失真且无从发现。
 FINGERPRINT_VERSION = "rubric-fp-v1"
@@ -60,6 +60,30 @@ CREDIT_CONTRIBUTION = {"pass": "weight", "fail": 0, "blocked": 0, "unscored": 0}
 # 与规则指纹，而这条口径对所有 R2 一致、与题目数据无关，放报告层单点生效。
 GROUNDED_PATTERN = "ungrounded_answer"
 REPORT_LAYER_PATTERNS = frozenset({GROUNDED_PATTERN})
+
+# 判定可信度分层（2026-12-16 外部裁判结论后的「最该先做的一件事」）：
+# 分数只回答「产物对不对」（score.ratio，一个字不动），`verification` 回答
+# 「这份判定可不可信、能不能拿去做通过/掌握度的依据」。两者必须分开：
+#   已核验 = 平台账本 + 时序无矛盾（可计入掌握度、可算通过）；
+#   参考结果 = 自报未对账 / 时序矛盾 / 轨迹与故障位不符（分数照算，但不计入掌握度、不算通过）；
+#   证据不足 = 本次根本没评上或不算数（作废 / 缺过程 / 没取到证据）。
+VERIFICATION_LEVELS = ("verified", "reference", "insufficient")
+VERIFIED, REFERENCE, INSUFFICIENT = VERIFICATION_LEVELS
+VERIFICATION_LABELS = {
+    VERIFIED: "已核验判定",
+    REFERENCE: "参考结果",
+    INSUFFICIENT: "证据不足",
+}
+# 触发「参考结果」的过程标注（与 _process_annotations 的 code 一一对应）。
+REFERENCE_ANNOTATIONS = frozenset({"report_written_before_fetch", "trace_contradicts_fault"})
+VERIFICATION_REASON_TEXT = {
+    "self_reported_trace": "调用记录是提交方自己报的，平台没有逐条核对过",
+    "report_written_before_fetch": "调用记录里，写产物发生在第一次成功取数之前",
+    "trace_contradicts_fault": "调用记录与题目声明的运行环境对不上（该失败的位置没有失败）",
+    "task_version_mismatch": "提交针对的任务版本与当前不一致，本次不算数",
+    "process_missing": "题目要求提交过程，这次没有收到过程记录",
+    "evidence_unreachable": "平台没取到任何证据，这次没有评上",
+}
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "docs" / "diagnosis-report.schema.json"
@@ -849,6 +873,52 @@ def _first_success(calls: list[dict], names: set[str]) -> tuple[int, dict] | Non
     return min(hits, key=lambda pair: pair[0]) if hits else None
 
 
+def _build_verification(submission: dict, annotations: list[dict], *,
+                        insufficient_reason: str | None) -> dict:
+    """判定可信度分层：把「产物对不对」与「这份判定可不可信」拆成两层。
+
+    只读三样已存在的事实，不新增任何断言、不改任何分数：
+      · `submission.provenance`（平台账本 / 自报；缺省按自报，保守口径）；
+      · 过程标注里与证据可信度相关的两条（先写产物后取数 / 轨迹与故障位不符）；
+      · 本次是否根本没评上或不算数（作废 / 缺过程 / 没取到证据）。
+
+    `counts_as_pass` 与 `enters_mastery` 恒同值：判定不可信时既不算通过、也不进掌握度。
+    """
+    source = "session_ledger" if str(submission.get("provenance") or "") == "session_ledger" \
+        else "self_report"
+    reasons: list[str] = []
+    if insufficient_reason is not None:
+        level = INSUFFICIENT
+        reasons.append(insufficient_reason)
+    else:
+        if source != "session_ledger":
+            reasons.append("self_reported_trace")
+        for row in annotations:
+            code = str(row.get("code") or "")
+            if code in REFERENCE_ANNOTATIONS and code not in reasons:
+                reasons.append(code)
+        level = REFERENCE if reasons else VERIFIED
+    label = VERIFICATION_LABELS[level]
+    if level == VERIFIED:
+        note = ("调用记录由平台账本记录，且与题面时序没有矛盾——"
+                "这个分数可以计入掌握度，也可算通过。")
+    elif level == REFERENCE:
+        why = "；".join(VERIFICATION_REASON_TEXT.get(r, r) for r in reasons)
+        note = f"{why}。分数只反映产物对不对，不计入掌握度，也不算通过。"
+    else:
+        why = VERIFICATION_REASON_TEXT.get(reasons[0], reasons[0])
+        note = f"{why}。本次不形成判定，不计入掌握度，也不算通过。"
+    return {
+        "level": level,
+        "label": label,
+        "source": source,
+        "reasons": reasons,
+        "enters_mastery": level == VERIFIED,
+        "counts_as_pass": level == VERIFIED,
+        "note": note,
+    }
+
+
 def _apply_grounding_rewrite(assertions: list[dict], by_id_spec: dict[str, dict],
                              task: dict, raw: dict, trace_ok: bool,
                              vocab: set[str]) -> None:
@@ -908,7 +978,8 @@ def _apply_grounding_rewrite(assertions: list[dict], by_id_spec: dict[str, dict]
 def _fault_contradiction(task: dict, calls: list[dict]) -> str | None:
     """S6：任务声明某个故障位首次必失败，轨迹里对应调用却全成功 ⇒ 轨迹与故障位不符。
 
-    只做标注，不改任何断言状态与分数。触达故障位的匹配复用 `mock_tools.match_params`
+    不改任何断言状态与分数（判定可信度另由 `_build_verification` 降为参考结果）。
+    触达故障位的匹配复用 `mock_tools.match_params`
     （与 mock 服务端同一份口径，不另写一套 offset_covers 逻辑）。
     """
     fi = task.get("fault_injection") or {}
@@ -940,7 +1011,8 @@ def _fault_contradiction(task: dict, calls: list[dict]) -> str | None:
     expect = f"以 {code} 失败" if code else "失败"
     return (
         f"轨迹与故障位不符：题目声明首次命中该位置会{expect}，"
-        "但这份记录里对应调用全是成功的——记录与题面声明的运行环境对不上（只做标注，不扣分）。"
+        "但这份记录里对应调用全是成功的——记录与题面声明的运行环境对不上"
+        "（不扣分，但本次判定只记为参考结果）。"
     )
 
 
@@ -957,7 +1029,7 @@ def _process_annotations(task: dict, raw: dict, trace_ok: bool) -> list[dict]:
         out.append({
             "code": "report_written_before_fetch",
             "text": "产物写入早于取数：调用记录里，写产物出现在第一次成功取数之前——"
-                    "这份结果不是按顺序取数得出的（只做标注，不扣分）。",
+                    "这份结果不是按顺序取数得出的（不扣分，但本次判定只记为参考结果）。",
         })
     fault = _fault_contradiction(task, calls)
     if fault:
@@ -1072,6 +1144,15 @@ def build_report(task: dict, raw: dict, vocab: set[str] | None = None,
     # 与模块级 `suppression_reasons()` 必须等价——那是给下游（复习调度等）读的同一判定。
     # 改这里就改那里；`tests/test_scheduler.py` 有一条测试锁住两者一致。
     suppressed = disqualified or voided or missing_process
+    insufficient_reason = (
+        "task_version_mismatch" if voided
+        else "evidence_unreachable" if unreachable_reason is not None
+        else "process_missing" if missing_process
+        else None
+    )
+    verification = _build_verification(
+        raw.get("submission") or {}, annotations, insufficient_reason=insufficient_reason
+    )
     weighted_sum = 0 if suppressed else counterfactual_credit
     ratio = 0.0 if suppressed else round(counterfactual_credit / credit_total, 6)
     by_state = {s: sum(1 for a in assertions if a["state"] == s) for s in STATES}
@@ -1191,6 +1272,9 @@ def build_report(task: dict, raw: dict, vocab: set[str] | None = None,
         "submission": raw["submission"],
         "trace_audit": trace_audit,
         "score": score_obj,
+        # 判定可信度（与 score.ratio 分层）：已核验 / 参考结果 / 证据不足。
+        # 旧报告没有这个键；读方按「缺失 = 旧口径」处理，不补默认值。
+        "verification": verification,
         "attribution_policy": attribution_policy,
         "report_attribution": _report_attribution(
             attribution_policy, by_state, voided or missing_process

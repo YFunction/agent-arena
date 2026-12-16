@@ -614,9 +614,11 @@ def board(conn) -> list[dict]:
             continue
         try:
             ratio = float(store.effective_ratio(conn, row["submission_id"]))
+            passed = store.effective_passed(conn, row["submission_id"])
         except store.StoreError:
-            ratio = None
-        latest[key] = {"ratio": ratio, "submission_id": str(row["submission_id"])}
+            ratio, passed = None, False
+        latest[key] = {"ratio": ratio, "passed": passed,
+                       "submission_id": str(row["submission_id"])}
 
     told = {str(row["submission_id"]) for row in conn.execute(
         "SELECT submission_id FROM recalls").fetchall()}
@@ -645,7 +647,7 @@ def board(conn) -> list[dict]:
             "name": str(user["display_name"] or ""),
             "links": links.get(user_id, 0),
             "done": len(mine),
-            "passed": sum(1 for value in ratios if value >= 1.0),
+            "passed": sum(1 for item in mine.values() if item["passed"]),
             "avg": (sum(ratios) / len(ratios)) if ratios else None,
             "pending_reviews": pending.get(user_id, 0),
             "silent_perfect": len(silent),
@@ -1807,9 +1809,11 @@ def problems_of(conn, user_id: str, *, catalog) -> dict:
             continue
         try:
             ratio = float(store.effective_ratio(conn, row["submission_id"]))
+            verified_pass = store.effective_passed(conn, row["submission_id"])
         except store.StoreError:                   # 提交被删了：照样列题，只是没分数
-            ratio = None
-        latest[task_id] = {"ratio": ratio, "at": str(row["created_at"])}
+            ratio, verified_pass = None, False
+        latest[task_id] = {"ratio": ratio, "at": str(row["created_at"]),
+                           "passed": verified_pass}
 
     open_tokens: dict[str, str] = {}
     rows = conn.execute(
@@ -1830,8 +1834,7 @@ def problems_of(conn, user_id: str, *, catalog) -> dict:
             family = str(meta.get("family_id") or "")
             difficulty = meta.get("difficulty")
             seen = latest.get(task_id)
-            passed = bool(seen is not None and seen["ratio"] is not None
-                          and seen["ratio"] >= 1.0)
+            passed = bool(seen is not None and seen["passed"])
             # **"手上还有没交卷的那条"优先于"上次过没过"**：那条链接才是他点"接着做"
             # 会落到的地方。反之会出现"标着已通过、按钮写再做一遍、点下去却回到原页"
             # ——看着像按钮坏了，其实是状态没把两条事实叠在一起。

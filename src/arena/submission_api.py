@@ -1856,6 +1856,14 @@ npm run build</pre>
                 return
             if path == "/submissions":
                 payload = self._read_json()
+                if isinstance(payload, dict) and payload.get("provenance") == "session_ledger":
+                    # 平台账本只能由服务端托管做题页写入（hosting.grade 直接调 submit）：
+                    # 外部提交方自报 session_ledger 等于自己宣布「已核验」，必须拒绝
+                    raise SubmissionError(
+                        "invalid_field",
+                        "provenance=session_ledger 只能由平台托管做题页写入，提交方不能自报",
+                        details={"field": "provenance"},
+                    )
                 report = submit(payload, registry=self.ctx["registry"],
                                 conn_factory=self.ctx["conn_factory"])
                 self._send(201, report)

@@ -71,13 +71,15 @@ export const LiveExperience: React.FC<{
   const unscored = report?.assertions.filter((item) => item.state === 'unscored') ?? [];
   const passed = report?.assertions.filter((item) => item.state === 'pass') ?? [];
   const hasJudgment = failed.length + blocked.length + unscored.length + passed.length > 0;
+  // 判定可信度（与分数分层）：参考结果不给「全部通过」的结论，也不计入掌握度
+  const reference = report?.verification?.level === 'reference';
   // 两种“没判”不能合并成“未判定”：blocked 是流程没跑完（可归因），
   // unscored 是平台缺证据（禁止归因）。分开数、分开写。
   const resultLine = [
     failed.length ? `${failed.length} 项未通过` : '',
     blocked.length ? `${blocked.length} 项没跑完` : '',
     unscored.length ? `${unscored.length} 项证据不足` : '',
-  ].filter(Boolean).join('，') || (passed.length ? '全部通过' : '暂无判定结果');
+  ].filter(Boolean).join('，') || (passed.length ? (reference ? '产物全对，仅作参考' : '全部通过') : '暂无判定结果');
   const issueGroups = ([
     { state: 'fail' as const, label: '未通过', items: failed },
     { state: 'blocked' as const, label: '没跑完', items: blocked },
@@ -230,7 +232,7 @@ export const LiveExperience: React.FC<{
     {!report ? <Card className="live-empty"><h2>还没有报告</h2><p>完成这道题后再来看。</p><Button onClick={() => onNavigate('workspace')}>继续做题</Button></Card> : <>
       <ReportSummary
         score={report.score.voided || !hasJudgment ? '—' : percent(report.score.ratio)}
-        scoreLabel={report.score.voided ? '本次不计分' : hasJudgment ? '本次得分' : '暂无判定结果'}
+        scoreLabel={report.score.voided ? '本次不计分' : reference ? '产物得分（参考）' : hasJudgment ? '本次得分' : '暂无判定结果'}
         result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
       />
       <p className="live-feedback">这一页判的是本次的调用序列与写出的产物。</p>
@@ -239,6 +241,8 @@ export const LiveExperience: React.FC<{
           ? '平台账本（每次工具调用由服务端记录）。'
           : '自报（未对账）——调用记录由提交方提供，平台没有逐条核对过。'}
       </p>
+      {report.verification &&
+        <p className="live-feedback" role="status"><strong>{report.verification.label}</strong>：{report.verification.note}</p>}
       {report.report_attribution?.counts_toward_mastery === false &&
         <p className="live-feedback" role="status">本次结果不计入掌握度，不能仅凭这次分数判断能力。</p>}
       <VerdictStrip assertions={report.assertions} />

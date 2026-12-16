@@ -1168,17 +1168,25 @@ def test_practice_review_only_starts_own_due_item_and_does_not_mark_done(roomy):
 
 # ── 8. 交完卷要排期（B-55） ──────────────────────────────────────────────────
 
-def test_a_submission_leaves_review_items_in_the_database(live):
-    """真实提交路径上必须排期。
+def test_a_submission_leaves_review_items_in_the_database(roomy):
+    """真实提交路径上必须排期（走托管做题页：平台账本 ⇒ 已核验判定才计入）。
 
     以前 `save_schedule()` 只有两个 walk 脚本在调——复习页能显示，但那是打包时烘好的
     `reminder.json`；一个真学生做完题，库里一条复习项都没有。这条盯的就是那个断点。
-    """
-    status, report = live.call("POST", "/submissions", _payload(_fixture("raw-fake-retry")))
-    assert status == 201
-    user_id = "u-test"          # `_payload()` 里写死的提交人；报告里不带 user_id（schema 不装它）
 
-    conn = store.connect(live.db)
+    2026-12-16 起自报入口（POST /submissions）的判定只是「参考结果」，不驱动掌握度与
+    复习排期；所以这里走托管会话完成一次真实交卷（只拉首页 + 交错答案 ⇒ 0.25）。
+    """
+    token = _open(roomy)["session"]["token"]
+    user_id = _open_user(roomy, token)
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    roomy.json_call("POST", f"/s/{token}/tools/write_report",
+                    {"path": "/workspace/report.json",
+                     "content": '{"valid_count": 9, "total_amount": 861.24}'})
+    status, report = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status in (200, 201), report
+
+    conn = store.connect(roomy.db)
     try:
         items = store.list_review_items(conn, user_id, status="pending")
         cards = store.load_fsrs_cards(conn, user_id)
@@ -1187,6 +1195,15 @@ def test_a_submission_leaves_review_items_in_the_database(live):
     assert cards, "连 FSRS 卡都没写"
     assert items, "这道题只拿了 0.25，却没有任何复习项"
     assert all(item["source_submission_id"] for item in items), "复习项没记来源提交"
+
+
+def test_http_submission_cannot_self_declare_session_ledger(live):
+    """外部提交方不能自报 provenance=session_ledger（那等于自己宣布「已核验」）。"""
+    body = _payload(_fixture("raw-perfect")) | {"provenance": "session_ledger"}
+    status, resp = live.call("POST", "/submissions", body)
+    assert status == 400
+    assert resp["error"]["code"] == "invalid_field"
+    assert "session_ledger" in resp["error"]["message"]
 
 
 def test_a_perfect_submission_schedules_cards_but_no_review_items(live):

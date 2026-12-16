@@ -30,7 +30,8 @@ from arena.trace_pipeline import run_fixture  # noqa: E402
 @pytest.fixture(scope="module")
 def real_report() -> dict:
     """真报告：走 夹具 → 五条断言现算 → build_report → 过 schema。"""
-    return run_fixture("raw-fake-retry")
+    # 当作平台账本提交（已核验判定）——页面常态形态；自报/参考结果见 test_verification_layer
+    return run_fixture("raw-fake-retry", provenance="session_ledger")
 
 
 @pytest.fixture(scope="module")
@@ -153,7 +154,7 @@ def test_all_pass_page_says_what_went_right():
     """
     from arena.trace_pipeline import run_fixture
 
-    report = run_fixture("raw-perfect")
+    report = run_fixture("raw-perfect", provenance="session_ledger")
     page = report_html.render_html(report, task_title="订单数据核对报告")
     body = page.split("</style>", 1)[-1]
     assert "全过了" in body
@@ -199,7 +200,9 @@ def test_page_without_task_still_renders_but_omits_those_blocks():
     """没给任务就只出诊断部分——不能因为缺数据就崩，也不能瞎编一张训练单。"""
     from arena.trace_pipeline import run_fixture
 
-    body = report_html.render_html(run_fixture("raw-perfect")).split("</style>", 1)[-1]
+    body = report_html.render_html(
+        run_fixture("raw-perfect", provenance="session_ledger")
+    ).split("</style>", 1)[-1]
     assert "接下来练什么" not in body
     assert "讲一遍（复述）" not in body
     assert "全过了" in body, "诊断部分照旧"

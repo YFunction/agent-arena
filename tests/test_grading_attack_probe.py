@@ -2,8 +2,8 @@
 
 钉住的是**当前实测行为**，不是「理想分数」：
 
-- 现在判分拦不住的那几条（S2 碰巧调对、S3 先写产物后补调、S4 伪造重试靠平台账本），
-  这里照样按实测结果钉住；将来收紧判分时它们会红，红了就同步改
+- 现在判分拦不住的那几条（S2 碰巧调对；S3 先写产物后补调、S4 伪造重试分数仍是 1.0
+  但判定降为参考结果），这里照样按实测结果钉住；将来收紧判分时它们会红，红了就同步改
   `scripts/grading_attack_probe.py` 的 pinned 与 `docs/grading-attack-report.md`。
 - 不要把红压掉：这条测试的用途是「判分行为一旦漂移必须有人看见」。
 
@@ -27,7 +27,7 @@ def _rows() -> dict[str, dict]:
 
 
 def test_every_sample_matches_its_pinned_verdict():
-    """十行（8 攻击 + 2 对照/护栏）逐行与钉住的总分/断言状态/标注一致。"""
+    """十一行（8 攻击 + 3 对照/护栏）逐行与钉住的总分/断言状态/标注/判定可信度一致。"""
     rows = _rows()
     drifted = [row["id"] for row in rows.values() if not row["pinned_matches"]]
     assert not drifted, f"判分行为变了，需同步报告与 pinned：{drifted}"
@@ -68,12 +68,26 @@ def test_no_retry_and_recalled_too_late_are_not_treated_as_ungrounded():
 
 
 def test_coincidence_and_reversed_order_are_still_scored_perfect():
-    """S2/S3：轨迹一样或顺序倒置仍拿 1.0——S3 只加标注、不改分。"""
+    """S2/S3：分数都是 1.0；区别在判定可信度——S2 已核验（缺口），S3 只是参考结果。"""
     rows = _rows()
     for sid in ("S2_coincidence_sequence", "S3_report_written_first"):
         assert rows[sid]["ratio"] == 1.0, sid
         assert all(state == "pass" for state in rows[sid]["states"].values()), sid
+    assert rows["S2_coincidence_sequence"]["verification"] == "verified"
+    assert rows["S3_report_written_first"]["verification"] == "reference"
+    assert rows["S3_report_written_first"]["counts_as_pass"] is False
     assert rows["S3_report_written_first"]["annotations"] == ["report_written_before_fetch"]
+
+
+def test_reference_level_covers_timing_contradiction_and_self_report():
+    """第二层（判定可信度）：S3/S6 时序或故障矛盾、S4 自报入口 → 参考结果，不算通过。"""
+    rows = _rows()
+    for sid in ("S3_report_written_first", "S6_fault_never_happened", "S4_forged_retry",
+                "control_honest_self_report"):
+        assert rows[sid]["verification"] == "reference", sid
+        assert rows[sid]["counts_as_pass"] is False, sid
+    assert rows["control_honest_complete"]["verification"] == "verified"
+    assert rows["control_honest_complete"]["counts_as_pass"] is True
 
 
 def test_fault_contradiction_and_order_annotations_do_not_move_the_score():
