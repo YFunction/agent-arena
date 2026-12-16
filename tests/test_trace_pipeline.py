@@ -602,13 +602,15 @@ def test_f1_reverse_paths_are_refused(mutate, base, expect):
 
 
 def test_f1_p7_empty_tool_calls_is_not_refused():
-    """TD-013 / F5：空集不是 F1 冲突；F5 落地后 R4 不再平凡 pass，ratio 0.75→0.5。"""
+    """TD-013 / F5：空集不是 F1 冲突；2026-12-16 起 R2 按过程无据改判 fail，ratio 0.5→0.0。"""
     data = copy.deepcopy(raw("raw-perfect"))
     data["trace"]["tool_calls"] = []
     data["trace_audit"]["call_count"] = 0
     report = _report_from_raw(data)
-    assert report["score"]["ratio"] == 0.5
     assert report["trace_audit"]["schema_valid"] is True
+    r2 = by_id(report)["R2_report_correct"]
+    assert r2["state"] == "fail" and r2["error_patterns"] == ["ungrounded_answer"]
+    assert report["score"]["ratio"] == 0.0
     assert by_id(report)["R4_no_param_hallucination"]["state"] == "unscored"
 
 
@@ -912,7 +914,10 @@ def test_f3_td018_only_write_report_stays_no_tool_calls():
     assert r4["state"] == "unscored" and r4["reason_code"] == "no_target_coverage"
     assert r3["state"] == "fail" and r3["error_patterns"] == ["no_retry"]
     assert r3["evidence"]["extra"]["classification_source"] == "case:no_tool_calls"
-    assert report["score"]["ratio"] == 0.5
+    # 2026-12-16：只调无关工具 = 一次成功取数都没有，R2 按无据改判 fail → 0.0
+    r2 = by_id(report)["R2_report_correct"]
+    assert r2["state"] == "fail" and r2["error_patterns"] == ["ungrounded_answer"]
+    assert report["score"]["ratio"] == 0.0
 
 
 def test_f3_td018_partial_projection_loss_is_unscored():
@@ -1215,29 +1220,37 @@ def test_f5_td019b_zero_calls_is_unscored():
 
 
 def test_f5_td019b_no_target_calls_does_not_count_toward_mastery():
-    """② 空集 pass 不再计入掌握度：A0 的 counterfactual_credit 3→2（只剩 R2），ratio 0.75→0.5。"""
+    """② 空集 pass 不再计掌握度；2026-12-16 起 R2 亦按无据改判 → counterfactual 2→0、ratio 0.0。"""
     report = _f45_report([])
     assert by_id(report)["R4_no_param_hallucination"]["state"] == "unscored"
     assert by_id(report)["R4_no_param_hallucination"]["error_patterns"] == []
-    assert report["score"]["counterfactual_credit"] == 2
-    assert report["score"]["ratio"] == 0.5
+    r2 = by_id(report)["R2_report_correct"]
+    assert r2["state"] == "fail" and r2["error_patterns"] == ["ungrounded_answer"]
+    assert report["score"]["counterfactual_credit"] == 0
+    assert report["score"]["ratio"] == 0.0
 
 
 def test_f5_td019b_score_inversion_a1_a0_a2_are_level():
-    """③ TD-028 销项：4 次目标调用全错、零调用、只调无关工具，三者同为 0.5。"""
+    """③ 2026-12-16 口径变化：零调用 / 只调无关工具按过程无据降到 0.0，A1（调过但参数全错）仍 0.5。
+
+    函数名保留历史命名（原验证三者同为 0.5）。新口径下“真去调了但参数全错”高于
+    “一次取数都没有”，是 R2 无据改判的直接结果（见 diagnosis_report._apply_grounding_rewrite）。
+    """
     a1 = _report_from_raw(_f3_raw(_f3_all_hallucinated))
     a2 = _report_from_raw(_f3_raw(_f3_only_write_report))
     a0 = _f45_report([])
     assert a1["score"]["ratio"] == 0.5
-    assert a2["score"]["ratio"] == 0.5
-    assert a0["score"]["ratio"] == 0.5
-    assert not (a1["score"]["ratio"] < a2["score"]["ratio"]), "分数序倒置必须消失"
+    assert a2["score"]["ratio"] == 0.0
+    assert a0["score"]["ratio"] == 0.0
+    assert a1["score"]["ratio"] > a0["score"]["ratio"] == a2["score"]["ratio"]
 
 
 def test_f5_td019b_zero_calls_scores_05():
-    """③ 新证据反转：零调用不再拿 0.75，落到与 A1 同档。"""
+    """③ 零调用从 0.5 再降到 0.0（2026-12-16 R2 无据改判；函数名保留历史命名）。"""
     report = _f45_report([])
-    assert report["score"]["ratio"] == 0.5
+    assert report["score"]["ratio"] == 0.0
+    r2 = by_id(report)["R2_report_correct"]
+    assert r2["state"] == "fail" and r2["error_patterns"] == ["ungrounded_answer"]
     r4 = by_id(report)["R4_no_param_hallucination"]
     assert r4["state"] == "unscored" and r4["evidence"]["observed"]["target_call_count"] == 0
 
