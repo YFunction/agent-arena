@@ -8,6 +8,7 @@ interface NavProps {
   mode: 'sample' | 'loading' | 'live' | 'error';
   onOpenSessionModal: () => void;
   onRefresh?: () => void;
+  guideHref?: string | null;
 }
 
 const BOTTOM_TABS: Array<{ id: ScreenRoute; label: string }> = [
@@ -45,8 +46,9 @@ function sidebarActive(route: ScreenRoute): ScreenRoute {
   return route;
 }
 
-const SideIcon: React.FC<{ route: ScreenRoute }> = ({ route }) => {
-  const paths: Partial<Record<ScreenRoute, React.ReactNode>> = {
+const SideIcon: React.FC<{ route: ScreenRoute | 'guide' }> = ({ route }) => {
+  const paths: Partial<Record<ScreenRoute | 'guide', React.ReactNode>> = {
+    guide: <><circle cx="12" cy="12" r="9" /><path d="M9.6 8.9a2.6 2.6 0 0 1 5 .9c0 1.7-2.6 2.1-2.6 3.5" /><path d="M12 17h.01" /></>,
     home: <><path d="m3.5 10 8.5-7 8.5 7v9a1.5 1.5 0 0 1-1.5 1.5h-14A1.5 1.5 0 0 1 3.5 19v-9Z" /><path d="M9 20.5v-6h6v6" /></>,
     catalog: <><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" /></>,
     journey: <><circle cx="12" cy="12" r="9" /><path d="m9 15 2-6 5-1-1 5-6 2Z" /></>,
@@ -81,6 +83,7 @@ export const Nav: React.FC<NavProps> = ({
   mode,
   onOpenSessionModal,
   onRefresh,
+  guideHref,
 }) => {
   const tabs = mode === 'sample' ? SAMPLE_TABS : BOTTOM_TABS;
   const activeTab =
@@ -159,6 +162,17 @@ export const Nav: React.FC<NavProps> = ({
                 <span>{item.label}</span>
               </button>
             ))}
+            {guideHref && (
+              <a
+                className="apple-sidebar__item apple-sidebar__item--link"
+                href={guideHref}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <SideIcon route="guide" />
+                <span>新手指南</span>
+              </a>
+            )}
           </div>
 
           <div className="apple-sidebar__group">

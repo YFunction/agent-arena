@@ -208,6 +208,7 @@
     transition: background-color 160ms ease, color 160ms ease;
   }
   .apple-sidebar__item:hover { background: var(--color-bg-subtle); color: var(--color-text-primary); }
+  .apple-sidebar__item--link { box-sizing: border-box; text-decoration: none; }
   .apple-sidebar__item[aria-current="page"] {
     background: var(--color-accent-soft);
     color: var(--color-accent);

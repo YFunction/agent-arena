@@ -215,6 +215,7 @@ export const App: React.FC = () => {
         mode={!session ? 'sample' : liveState.status === 'ready' ? 'live' : liveState.status}
         onOpenSessionModal={openSessionModal}
         onRefresh={refreshSession}
+        guideHref={session ? `/s/${encodeURIComponent(session.token)}/guide` : null}
       />
 
       <main ref={page} className="container app-main">
