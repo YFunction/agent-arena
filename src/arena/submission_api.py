@@ -1021,6 +1021,44 @@ npm run build</pre>
         default_task = "dbg-001-order-report" if "dbg-001-order-report" in ids else ids[0]
         return sessions.create(default_task, user_id=user_id)["token"]
 
+    # 人的页面必须本人登录（2026-12-17 A 方案）：`/s/<token>/...` 除 AI 端点外都要
+    # 登录 cookie，且账号必须是这条会话的主人。只有 `/tools/<name>` 与 `prompt.txt`
+    # 保持"token 即凭证"——前者是 AI 调工具的唯一入口，后者是贴给 AI 的说明文本。
+    _BROWSER_GET_PAGES = frozenset({"app", "problems", "progress", "review", "guide",
+                                    "report", "manual", "submit"})
+
+    def _is_browser_get(self, parts: list[str]) -> bool:
+        if len(parts) == 2:
+            return True
+        if len(parts) == 3 and parts[2] in self._BROWSER_GET_PAGES:
+            return True
+        if len(parts) == 4 and parts[2] == "manual" and parts[3] == "runner.bat":
+            return True
+        if len(parts) == 5 and parts[2] == "review" and parts[4] == "done":
+            return True
+        return False
+
+    def _gate_owner(self, session: dict, *, browser: bool) -> bool:
+        """检查登录 cookie 是否为会话主人；不通过时写响应并返回 False。
+
+        - 没登录：浏览器页面 303 `/login`；JSON 接口 401 `login_required`。
+        - 登录了但不是本人：浏览器页面 303 `/`（回自己的工作台）；接口 403 `not_your_session`。
+        """
+        if self._admin_ok():
+            return True          # 管理口令（助教抽查 / smoke 自检）不看登录 cookie
+        cookie_user = self._cookie_user_id()
+        if cookie_user is None:
+            if browser:
+                self._redirect("/login")
+                return False
+            raise SubmissionError("login_required", "先登录再访问：/login", status=401)
+        if cookie_user != session["user_id"]:
+            if browser:
+                self._redirect("/")
+                return False
+            raise SubmissionError("not_your_session", "这不是你的会话", status=403)
+        return True
+
     def _entry_route(self) -> None:
         """`/` 与裸 `/app`：登录过送到这个人的工作台，没登录送到登录页。"""
         user_id = self._cookie_user_id()
@@ -1556,6 +1594,18 @@ npm run build</pre>
             return False
         sessions = self._sessions()
         token = parts[1]
+        if len(parts) == 4 and parts[2] == "tools":
+            # AI 直连的唯一入口：仍只认 token，不看登录 cookie。
+            self._session_tool(sessions, token, parts[3])
+            return True
+        # 其余 /s/<token>/... 写操作都要求本人登录（2026-12-17 A 方案）。
+        try:
+            session = sessions.get(token)
+        except hosting.HostError as exc:
+            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        browser = len(parts) == 3 and parts[2] == "manual"
+        if not self._gate_owner(session, browser=browser):
+            return True
         if len(parts) == 4 and parts[2:] == ["practice", "start"]:
             self._start_practice(sessions, token)
             return True
@@ -1570,9 +1620,6 @@ npm run build</pre>
             return True
         if len(parts) == 4 and parts[2:] == ["hints", "reveal"]:
             self._reveal_hint(sessions, token)
-            return True
-        if len(parts) == 4 and parts[2] == "tools":
-            self._session_tool(sessions, token, parts[3])
             return True
         if len(parts) == 3 and parts[2] == "manual":
             self._manual_post(sessions, token)
@@ -1851,20 +1898,37 @@ npm run build</pre>
         if len(parts) < 2:
             raise SubmissionError("not_found", "缺会话编号", status=404)
 
+        sessions = self._sessions()
+        token = parts[1]
+
         if len(parts) == 3 and parts[2] == "app":
-            # React 工作台的入口。**不校验 token**：链接作废时也应该让页面自己
-            # 打开并显示「会话已失效」，而不是把一个 JSON 404 丢给学生。
-            # 这里只回静态 index，不读任何会话数据。
+            # React 工作台入口（2026-12-17 A 方案起）：必须先登录本人账号，
+            # 没登录去登录页、登录了别人回自己的工作台；会话本身不存在才 404。
+            cookie_user = self._cookie_user_id()
+            if not self._admin_ok():
+                if not cookie_user:
+                    self._redirect("/login")
+                    return
+                try:
+                    session = sessions.get(token)
+                except hosting.HostError as exc:
+                    raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+                if session["user_id"] != cookie_user:
+                    self._redirect("/")
+                    return
             if not self._try_static("", fallback_index=True):
                 self._send_web_missing()
             return
 
-        sessions = self._sessions()
-        token = parts[1]
         try:
             session = sessions.get(token)
         except hosting.HostError as exc:
             raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+
+        # `prompt.txt` 是给 AI 的说明文本，仍只认 token（与 /tools 同一条豁免）。
+        if not (len(parts) == 3 and parts[2] == "prompt.txt"):
+            if not self._gate_owner(session, browser=self._is_browser_get(parts)):
+                return
 
         if len(parts) == 3 and parts[2] == "practice":
             self._send(200, self._practice_offer(sessions, session))
@@ -2143,11 +2207,16 @@ npm run build</pre>
                     # 有 cookie 送工作台，没有送登录页。
                     self._entry_route()
                 return
-            if path == "/app":
-                self._entry_route()
-                return
-            if path.startswith("/app/"):
-                self._send_app(path)
+            if path == "/app" or path.startswith("/app/"):
+                # 前端静态入口也要求先登录：否则 `/app/?token=<旧token>` 能绕过
+                # `/s/<token>/app` 那道门（React 的 bootstrapSession 认 ?token=）。
+                if not self._cookie_user_id():
+                    self._redirect("/login")
+                    return
+                if path == "/app":
+                    self._entry_route()
+                else:
+                    self._send_app(path)
                 return
             if self._try_static(path, fallback_index=False):
                 return

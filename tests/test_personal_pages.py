@@ -31,6 +31,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from arena import auth  # noqa: E402
 from arena import diagnosis_report as dr  # noqa: E402
 from arena import hosting  # noqa: E402
 from arena import mastery as m  # noqa: E402
@@ -56,9 +57,28 @@ def env(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     sessions = hosting.SessionRegistry(ROOT / "tasks", conn_factory=lambda: store.connect(db))
 
-    def call(method: str, path: str, *, admin: bool = False):
+    def _login_cookie(token: str) -> str | None:
+        """A 方案（2026-12-17）：/s/<token>/... 人的页面要本人登录 cookie。
+        测试夹具按路径里的 token 现登一个，业务断言仍看页面内容。"""
+        try:
+            sess = sessions.get(token)
+        except hosting.HostError:
+            return None
+        c = store.connect(db)
+        try:
+            store.ensure_user(c, sess["user_id"])
+            return "arena_login=" + auth.issue_login(c, sess["user_id"])
+        finally:
+            c.close()
+
+    def call(method: str, path: str, *, admin: bool = False, authenticated: bool = True):
         conn = http.client.HTTPConnection(host, port, timeout=20)
         headers = {"X-Admin-Token": ADMIN} if admin else {}
+        m = re.match(r"^/s/([^/?#]+)", path)
+        if m and authenticated:
+            ck = _login_cookie(m.group(1))
+            if ck:
+                headers["Cookie"] = ck
         conn.request(method, path, headers=headers)
         resp = conn.getresponse()
         body = resp.read().decode("utf-8")
@@ -337,12 +357,15 @@ def test_all_six_pages_carry_the_same_nav(env, path, current):
     assert "<script" not in ui.strip_sidebar_script(page).lower()
 
 
-def test_pages_are_reachable_by_token_only(env):
-    """两条路都只认 token：拼错的给 404，没这串的给 404，不是 500。"""
+def test_pages_are_reachable_only_after_login_and_bad_token_is_404(env):
+    """A 方案（2026-12-17）：本人的页面登录后能看；没登录去登录页；拼错的 token 仍是 404。"""
     token = env.sessions.create(TASK_ID, user_id="u-1")["token"]
     for path in ("/problems", "/progress", "/review", "/guide"):
         status, _ = env.call("GET", f"/s/{token}{path}")
         assert status == 200, path
+        anon_status, _ = env.call("GET", f"/s/{token}{path}", authenticated=False)
+        assert anon_status == 303, f"{path} 未登录没有去登录页"
+    for path in ("/problems", "/progress", "/review", "/guide"):
         status, _ = env.call("GET", f"/s/nope-nope{path}")
         assert status == 404, f"{path} 对不存在的会话应 404"
     # 只拼错一段（`/progressx`）也不该落到"这页不存在"以外的地方

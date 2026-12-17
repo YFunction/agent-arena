@@ -17,6 +17,7 @@ AI 说一步、他贴一步。所以这里每一条判据都在守"搬运"这件
 from __future__ import annotations
 
 import http.client
+import re
 import urllib.parse
 
 import json
@@ -30,6 +31,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from arena import auth  # noqa: E402
 from arena import hosting  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
@@ -54,10 +56,23 @@ def env(tmp_path):
         conn = http.client.HTTPConnection(host, port, timeout=20)
         body = None
         headers = {}
+        m = re.match(r"^/s/([^/?#]+)", path)
+        if m:
+            try:
+                sess = sessions.get(m.group(1))
+            except hosting.HostError:
+                sess = None
+            if sess is not None:
+                c = store.connect(db)
+                try:
+                    store.ensure_user(c, sess["user_id"])
+                    headers["Cookie"] = "arena_login=" + auth.issue_login(c, sess["user_id"])
+                finally:
+                    c.close()
         if form is not None:
             body = urllib.parse.urlencode(form)
-            headers = {"Content-Type": "application/x-www-form-urlencoded",
-                       "Content-Length": str(len(body.encode()))}
+            headers.update({"Content-Type": "application/x-www-form-urlencoded",
+                            "Content-Length": str(len(body.encode()))})
         conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         text = resp.read().decode("utf-8")

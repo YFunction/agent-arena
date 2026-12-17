@@ -31,6 +31,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from arena import auth  # noqa: E402
 from arena import diagnosis_report as dr  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
@@ -713,11 +714,41 @@ def _hosted_server(tmp_path, *, max_calls: int, name: str):
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
 
+    _cookies: dict[str, str] = {}
+
+    def _cookie_for(token: str) -> str | None:
+        """A 方案（2026-12-17）：/s/<token>/... 人的页面要本人登录 cookie。
+        夹具按 token 现登一个；工具与 prompt.txt 豁免，加了也不影响。"""
+        if token in _cookies:
+            return _cookies[token]
+        c = store.connect(db)
+        try:
+            row = c.execute("SELECT user_id FROM sessions WHERE token = ?", (token,)).fetchone()
+            if row is None:
+                return None
+            store.ensure_user(c, str(row["user_id"]))
+            value = "arena_login=" + auth.issue_login(c, str(row["user_id"]))
+            _cookies[token] = value
+            return value
+        finally:
+            c.close()
+
+    def _with_login_cookie(path: str, hdrs: dict) -> dict:
+        if "Cookie" in hdrs:
+            return hdrs
+        m = re.match(r"^/s/([^/?#]+)", path)
+        if m:
+            ck = _cookie_for(m.group(1))
+            if ck:
+                hdrs["Cookie"] = ck
+        return hdrs
+
     def call(method: str, path: str, body=None, headers: dict | None = None):
         conn = http.client.HTTPConnection(host, port, timeout=20)
         data = json.dumps(body).encode() if body is not None else None
         hdrs = {"Content-Type": "application/json"}
         hdrs.update(headers or {})
+        _with_login_cookie(path, hdrs)
         conn.request(method, path, body=data, headers=hdrs)
         resp = conn.getresponse()
         payload = resp.read().decode("utf-8")
@@ -734,8 +765,8 @@ def _hosted_server(tmp_path, *, max_calls: int, name: str):
         """浏览器表单：`application/x-www-form-urlencoded`，与页面上的 `<form>` 一致。"""
         conn = http.client.HTTPConnection(host, port, timeout=20)
         data = urlencode(fields).encode("utf-8")
-        conn.request(method, path, body=data,
-                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        hdrs = _with_login_cookie(path, {"Content-Type": "application/x-www-form-urlencoded"})
+        conn.request(method, path, body=data, headers=hdrs)
         resp = conn.getresponse()
         payload = resp.read().decode("utf-8")
         location = resp.getheader("Location")

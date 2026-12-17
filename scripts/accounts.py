@@ -59,8 +59,8 @@ def _read_roster(path: str) -> list[tuple[str, str]]:
                 continue
             first = row[0].strip()
             # 表头行：第一列写着"学号/账号/用户名"之类时跳过
-            if index == 1 and first.lower() in ("学号", "账号", "用户名", "user", "username",
-                                               "student_id", "id"):
+            if index == 1 and first.lower() in ("学号", "账号", "用户名", "姓名", "user", "username",
+                                               "student_id", "id", "name"):
                 continue
             name = row[1].strip() if len(row) > 1 else ""
             if first:

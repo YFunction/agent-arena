@@ -227,7 +227,8 @@ def test_two_accounts_never_share_progress(login_server):
     login_server.call("POST", f"/s/{alice_token}/tools/write_report",
                       body={"path": "/workspace/report.json",
                             "content": '{"valid_count": 9, "total_amount": 861.24}'})
-    submit = login_server.call("POST", f"/s/{alice_token}/submit")
+    submit = login_server.call("POST", f"/s/{alice_token}/submit",
+                               headers={"Cookie": alice_cookie})
     assert submit.status in (200, 201), submit.text[:200]
 
     # 甲看得到自己的记录，乙看不到
@@ -311,17 +312,51 @@ def test_password_change_requires_login_and_kicks_other_devices(login_server):
     assert _login(login_server, "s1", "newpass456").status == 303
 
 
-def test_token_links_and_ai_endpoints_do_not_need_the_login_cookie(login_server):
-    """老路不改：token 就是凭证；AI 直连的 /tools、prompt.txt 照旧只认 token。"""
+def test_human_pages_require_login_of_the_session_owner(login_server):
+    """A 方案（2026-12-17）：/s/<token>/... 人的页面必须本人登录；AI 端点仍只认 token。"""
     login_server.seed("s1", "secret123")
+    login_server.seed("other", "secret123")
     resp = _login(login_server, "s1", "secret123")
     token = resp.location.split("/")[2]
-    for path in (f"/s/{token}/app", f"/s/{token}/guide", f"/s/{token}/problems",
-                 f"/s/{token}/prompt.txt"):
-        assert login_server.call("GET", path).status == 200, path
+    cookie = _cookie_from(resp)
+    other_cookie = _cookie_from(_login(login_server, "other", "secret123"))
+
+    # 没登录（旧链接直接打开）：页面去登录页，JSON 接口 401
+    for path in (f"/s/{token}", f"/s/{token}/app", f"/s/{token}/guide",
+                 f"/s/{token}/problems", f"/s/{token}/progress", f"/s/{token}/review",
+                 f"/s/{token}/report"):
+        anon = login_server.call("GET", path)
+        assert anon.status == 303 and anon.location == "/login", path
+    s, body = login_server.json_call("GET", f"/s/{token}/dashboard")
+    assert s == 401 and body["error"]["code"] == "login_required"
+    s, body = login_server.json_call("POST", f"/s/{token}/practice/start", body={"kind": "next"})
+    assert s == 401 and body["error"]["code"] == "login_required"
+    # 前端静态入口也不能绕过：/app/ 与 /app/?token= 没登录都去登录页
+    for path in ("/app", "/app/", f"/app/?token={token}"):
+        anon = login_server.call("GET", path)
+        assert anon.status == 303 and anon.location == "/login", path
+
+    # 登录了别人：页面回自己的工作台，接口 403
+    wrong = login_server.call("GET", f"/s/{token}/app", headers={"Cookie": other_cookie})
+    assert wrong.status == 303 and wrong.location == "/"
+    s, body = login_server.json_call("GET", f"/s/{token}/dashboard", cookie=other_cookie)
+    assert s == 403 and body["error"]["code"] == "not_your_session"
+
+    # 登录本人：全部照常
+    for path in (f"/s/{token}", f"/s/{token}/app", f"/s/{token}/guide",
+                 f"/s/{token}/problems"):
+        assert login_server.call("GET", path, headers={"Cookie": cookie}).status == 200, path
+    s, _ = login_server.json_call("GET", f"/s/{token}/dashboard", cookie=cookie)
+    assert s == 200
+
+    # AI 直连的两条端点仍只认 token，不需要 cookie
+    assert login_server.call("GET", f"/s/{token}/prompt.txt").status == 200
     call = login_server.call("POST", f"/s/{token}/tools/fetch_orders",
                              body={"offset": 0, "limit": 10})
     assert call.status == 200, call.text[:200]
+    # 老的 /app/?token= 在有登录 cookie 时也只是打开登录后的工作台，不会凭 token 直进别人
+    still = login_server.call("GET", f"/app/?token={token}", headers={"Cookie": cookie})
+    assert still.status in (200, 303)
 
 
 def test_cli_imports_roster_and_never_overwrites_existing_accounts(tmp_path, capsys):
