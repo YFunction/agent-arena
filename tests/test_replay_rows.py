@@ -101,11 +101,16 @@ def test_a_failed_page_is_recorded_but_not_refilled():
     （与 YAML `execution.platform_retry: 0` 同一条理由）。
     """
     task = dr.load_task(MAIN)
-    calls = [{"call_index": 1, "name": "fetch_orders", "params": {"offset": 10, "limit": 10}}]
+    calls = [
+        {"call_index": 1, "name": "fetch_orders", "params": {"offset": 0, "limit": 10}},
+        {"call_index": 2, "name": "fetch_orders",
+         "params": {"offset": 10, "limit": 10, "cursor": "replay-page-2"}},
+    ]
     rows, _ = rp.derive_from_calls(task, calls)
 
-    assert rows.rows == [] and rows.used == []
-    assert rows.skipped == [{"call_index": 1, "reason": "http_500"}], (
+    assert rows.rows == task["test_inputs"]["orders_fixture"][:10]
+    assert rows.used == [1]
+    assert rows.skipped == [{"call_index": 2, "reason": "http_500"}], (
         f"失败页的记录不对：{rows.skipped}——应只有一条 http_500，且不该有任何行进来"
     )
 

@@ -51,11 +51,21 @@ def env(tmp_path):
         conn.close()
 
 
+def _paged(env, token: str) -> None:
+    cursor = None
+    for offset in (0, 10, 10):
+        params = {"offset": offset, "limit": 10}
+        if offset > 0:
+            params["cursor"] = cursor
+        _idx, status, body = env.sessions.call(token, "fetch_orders", params)
+        if status == 200:
+            cursor = body.get("next_cursor")
+
+
 def _submit(env, user_id: str, *, task_id: str = TASK_A, content: dict | None = None) -> str:
     """做一份 dbg-001 的卷子并交卷，返回 token。默认交一份**做错的**（9 条、100 元）。"""
     token = env.sessions.create(task_id, user_id=user_id)["token"]
-    for offset in (0, 10, 10):
-        env.sessions.call(token, "fetch_orders", {"offset": offset, "limit": 10})
+    _paged(env, token)
     env.sessions.call(token, "write_report", {
         "path": "/workspace/report.json",
         "content": json.dumps(content or {"valid_count": 9, "total_amount": 100}),
@@ -107,8 +117,7 @@ def test_a_submitted_link_is_reissued_only_when_asked(env):
                    base_url="http://h")
     token = env.conn.execute(
         "SELECT token FROM sessions WHERE user_id = '2023001'").fetchone()["token"]
-    for offset in (0, 10, 10):
-        env.sessions.call(token, "fetch_orders", {"offset": offset, "limit": 10})
+    _paged(env, token)
     env.sessions.call(token, "write_report", {"path": "/workspace/report.json",
                                               "content": json.dumps({"valid_count": 9})})
     env.sessions.grade(token, env.submit)

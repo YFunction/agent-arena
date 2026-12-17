@@ -175,7 +175,7 @@ def test_report_page_shows_ungrounded_human_sentence():
 
 def _payload(**over) -> dict:
     body = {
-        "task_id": "dbg-001-order-report", "task_version": "2026-11-13.1",
+        "task_id": "dbg-001-order-report", "task_version": "2026-12-17.1",
         "user_id": "u-test", "agent_id": "a",
         "trace": None, "artifacts": {},
     }

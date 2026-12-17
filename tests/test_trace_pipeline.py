@@ -953,8 +953,9 @@ def test_f3_td018_missing_and_wrong_http_status_are_distinguishable():
     r2 = _f3_assertion(b2, "R3_retry_evidence")
     assert (r1["state"], r1.get("reason_code"), r1["error_patterns"]) == (
         "unscored", "trace_invalid", [])
+    # 404 在参数面门口被拒，未触达故障注入点；新分类是 no_retry，不是触达后的错误重试。
     assert (r2["state"], r2.get("reason_code"), r2["error_patterns"]) == (
-        "fail", None, ["retry_wrong_params"])
+        "fail", None, ["no_retry"])
     assert b1["score"]["ratio"] == b2["score"]["ratio"] == 0.75
     assert r1["evidence"]["observed"]["http_statuses"] == [None, None]
     assert r2["evidence"]["observed"]["http_statuses"] == [404, None]

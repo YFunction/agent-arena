@@ -105,7 +105,7 @@ def _payload(raw: dict, **over) -> dict:
     sub = raw["submission"]
     body = {
         "task_id": sub["task_id"],
-        "task_version": "2026-11-13.1",
+        "task_version": "2026-12-17.1",
         "user_id": "u-test",
         "agent_id": sub["agent_id"],
         "submission_id": sub["submission_id"],
@@ -144,7 +144,7 @@ def _internal_report(raw: dict) -> dict:
     （B-21），所以对照组也补上，否则比出来的是「夹具比客户端旧」，不是口径分歧。
     """
     task = dr.load_task(TASK_PATH)
-    submission = dict(raw["submission"], task_version="2026-11-13.1")
+    submission = dict(raw["submission"], task_version="2026-12-17.1")
     built = tp.recompute_all(
         tp.assemble_raw(submission, task, trace=raw.get("trace"),
                         artifacts=raw.get("artifacts")),
@@ -607,7 +607,8 @@ def test_task_endpoint_gives_the_prompt_a_learner_needs(live):
     assert body["title"] and body["scenario"], "题面与标题是选题/做题的前提"
     assert [t["name"] for t in body["tools"]] == ["fetch_orders", "write_report"]
     params = body["tools"][0]["parameters"]
-    assert {p["name"] for p in params} == {"offset", "limit"}
+    assert {p["name"] for p in params} == {"offset", "limit", "cursor"}
+    assert next(p for p in params if p["name"] == "cursor")["required"] is False
     assert body["difficulty"] == 1 and body["levels_total"] >= 1
 
 
@@ -897,11 +898,14 @@ def test_tool_calls_pass_the_real_status_through(roomy):
     status, body = roomy.json_call(
         "POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
     assert status == 200 and body["orders"], "第一页应该拿到数据"
+    cursor = body["next_cursor"]
     status, _body = roomy.json_call(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     assert status == 500, "第一次翻到第 2 页要失败，这是题面写明的考点"
     status, body = roomy.json_call(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     assert status == 200 and body["orders"]
 
 

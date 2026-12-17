@@ -83,6 +83,7 @@ def verify_log(log_path: str | Path, task: dict, *,
     declared = {tool.get("name") for tool in (task.get("tools") or []) if isinstance(tool, dict)}
 
     server, _service = serve(task, port=port, quiet=True)
+    _service.prime_replay(calls)
     host, real_port = server.server_address[:2]
     base = f"http://{host}:{real_port}"
     thread = threading.Thread(target=server.serve_forever, daemon=True)

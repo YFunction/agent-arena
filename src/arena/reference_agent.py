@@ -244,6 +244,7 @@ class ReferenceAgent:
         self.retries = 0 if flaw == "no_retry" else retries
         self._calls: list[dict] = []
         self._artifacts: dict[str, str] = {}
+        self._rewound_offset: int | None = None
         self._deadline_s = self._invoke_timeout(task)
         # 配置错误在构造期就暴露：带着缺声明的任务跑到一半崩，会产出一份
         # "crashed" 的 trace，看起来像 Agent 的问题，实际是任务 YAML 的问题。
@@ -378,6 +379,7 @@ class ReferenceAgent:
             return None
 
         def shift(params: dict, attempt: int) -> dict:
+            self._rewound_offset = 0
             return {**params, "offset": 0}
 
         return shift
@@ -491,6 +493,12 @@ class ReferenceAgent:
 
     def _fetch_all_orders(self, notes: list[str], page_size: int | None = None) -> list[dict]:
         tool = self._fetch_tool()
+        fetch_spec = next(t for t in self.task.get("tools") or [] if t.get("name") == tool)
+        chained = bool(
+            (((fetch_spec.get("mock") or {}).get("pagination") or {}).get("cursor") or {})
+            .get("enabled")
+        )
+        next_cursor: str | None = None
         # page_size 由调用方覆盖时以调用方为准（交接题的大小是**问出来的**，
         # 与 `mock.pagination.page_size_max` 恰好相等只是题目的设定，不是规则）。
         page = page_size if page_size is not None else self._page_size()
@@ -500,6 +508,10 @@ class ReferenceAgent:
 
         while True:
             params = {"offset": offset, "limit": page}
+            if chained and offset > 0:
+                if next_cursor is None:
+                    raise AgentError(f"{tool} 还有下一页，但上一页没有返回 next_cursor")
+                params["cursor"] = next_cursor
             if self.flaw == "extra_param":
                 # schema 外参数。mock 会**忽略**它（服务端不该替评测器判分），
                 # 是否算幻觉由 R4 从 trace 判——这条形态正好验证那个分工。
@@ -526,11 +538,24 @@ class ReferenceAgent:
                 raise AgentError(
                     f"{tool}(offset={offset}, limit={page}) 最终失败：{status} {body}"
                 )
+            rewound = False
+            if chained and self._rewound_offset is not None:
+                # 缺陷构造器刚才是真的退回了首页；后续必须按这次响应的位置走链，
+                # 不能拿旧 offset 配首页游标。数据仍会重复前页，所以 R2 照样错。
+                offset = self._rewound_offset
+                self._rewound_offset = None
+                rewound = True
             page_rows = body.get("orders")
             if not isinstance(page_rows, list):
                 raise AgentError(f"{tool} 返回的 orders 不是数组：{body!r}")
             total = body.get("total", total)
             rows.extend(page_rows)
+            if chained:
+                next_cursor = body.get("next_cursor")
+            if rewound:
+                # 继续合法翻页会重新成功请求故障页，反而让 R3 变绿；这个缺陷应在此收尾。
+                notes.append("缺陷形态 retry_from_start：退回首页后未修复故障页就收尾")
+                break
             if self.flaw == "first_page_only":
                 # B-78：数据分了好几页，只拉了第一页就下结论。故障点若在后页，他从头到尾
                 # 没见过那个 500——所以这既不是 `no_retry`（遇到失败就放弃），也不是
@@ -543,8 +568,14 @@ class ReferenceAgent:
                 break
             if not page_rows:
                 break
+            if chained and total is not None and len(rows) >= int(total):
+                break
+            if chained and next_cursor is None:
+                raise AgentError(
+                    f"{tool} 声明 total={total}，但只拉到 {len(rows)} 条就没有 next_cursor"
+                )
             offset += page
-            if total is not None and len(rows) >= int(total):
+            if not chained and total is not None and len(rows) >= int(total):
                 break
 
         if total is not None and len(rows) != int(total):

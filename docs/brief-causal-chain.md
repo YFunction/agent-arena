@@ -50,11 +50,11 @@
 
 ## 4. 需求（可机器验证的判据，缺一不可）
 
-**G1 链式契约**：范围内每道题的「完成所需」调用链中，至少有一个**必填**参数只能来自前一次工具调用的返回。
+**G1 链式契约**：范围内每道题的「完成所需」调用链中，至少有一个**后续页条件必填**参数只能来自前一次工具调用的返回。
 该值必须：① 由服务端**每会话随机生成**；② 不出现在题面（`scenario`）、工具静态描述、任务 YAML 里可被学习者看到的任何地方，也不能由 offset/页号/时间等可预测值推出；③ 服务端校验，缺失/伪造/跨会话一律 4xx 拒绝（错误码写进工具响应的 `error`，与现有 `invalid_limit` 同级处理）。
 
 > 建议形态（可换名）：分页工具每页返回 `{"orders":[...],"total":N,"next_cursor":"<随机串>"}`（最后一页为 `null`）；
-> 请求参数增加必填 `cursor`（首页第一次调用允许由服务端接受一个初始游标/空值，或规定的首页参数，由你定并写清楚）。
+> YAML 中 `cursor` 始终声明为**可选**参数：首页不传；`offset>0` 时由服务端条件必填，绝不能写进 `tools[].parameters.required`，否则 R4 会把合法首页判成漏参数。
 > 游标的后继关系由服务端按会话保存映射：第 k 页返回的游标才允许请求第 k+1 页对应的位置。
 > **不是**把 `offset+limit` 编码进一个看似游标的字符串（那仍可硬算）。
 
@@ -87,10 +87,10 @@ R1/R5/R2/R3/R4（mem 系含 R7）全 pass，`ratio=1.0, verification=verified`�
 
 ## 5. 范围
 
-**默认范围（做这些）**：三套「取数分页」母本族，共 30 题——
+**本轮拍板范围（做这些）**：`dbg-001` 族 22 题——
 - `dbg-001-order-report` 及其 21 个变体（dbg / prm / ret 系）
-- `mem-001-remember-policy` 及其 2 个变体
-- `ask-001-report-handover` 及其 4 个变体
+- 后续再做、不在本轮：`mem-001-remember-policy` 及其 2 个变体
+- 后续再做、不在本轮：`ask-001-report-handover` 及其 4 个变体
 
 游标链落在 `fetch_orders` 分页上即可覆盖这三族。`mem-001` 的可选增强：`recall_context` 返回的
 `source_doc`/`policy_id` 作为调用 `fetch_orders` 的必填凭据之一（让「先取规则再取数」也变成链式）；
@@ -198,8 +198,8 @@ PYTHONPATH=src python scripts/push_gate.py --range origin/feat/foundation-chapte
 
 ## 10. 需要产品负责人拍板的点（都有默认值，不回就按默认开工）
 
-- **Q1 范围**：默认 = 三套取数母本族 30 题（dbg / mem / ask）；`fix` 系 6 题不做。若你评估后认为一次性改 30 题风险过大，可以先只交付 `dbg-001` 族（22 题）并在报告里如实缩小「已关闭 S2」的范围声明，不要口头扩大。
-- **Q2 游标落点**：默认 = 只给 `fetch_orders` 分页加必填游标；`mem` 的规则/资料凭据链为加分项，可后置。
+- **Q1 范围**：产品负责人已拍板，本轮只做 `dbg-001` 族 22 题；mem 3 题、ask 5 题待本族回归稳定后再铺开，`fix` 系 6 题不做。范围声明不得扩大到 30 题。
+- **Q2 游标落点**：只给 `fetch_orders` 分页加后续页条件必填游标；`mem` 的规则/资料凭据链后置。
 - **Q3 是否做「每会话随机数据 + 动态期望」**（连答案本身都无法预猜）：默认**不做**，列为下一阶段。
   若你判断只加游标仍挡不住「机械透传游标但不算数」的极端情况，可以写进交付说明作为剩余风险，不擅自扩大改动。
 
@@ -211,8 +211,8 @@ PYTHONPATH=src python scripts/push_gate.py --range origin/feat/foundation-chapte
   有些变体（prm 系）改了 `pagination.page_size_max`（3/4/5/6/10 等），游标语义必须对任何合法 `limit` 都成立
   （不能只在 `limit=10` 时链得上）；故障位 `offset_covers` 也随页大小变化（ret-003 在第 4 页等）。
 - **`first_page_only` / `param_missing` 等缺陷形态**：`reference_agent` 里刻意构造的缺陷（少传 `limit`、多传参数、
-  `limit=0` 等）会在新契约下改变行为——例如 `param_missing` 去掉的如果是 `limit` 没问题，但若必填游标变成
-  「只有 offset>0 才需要」或「首页也要」，这些缺陷样本的预期结果可能变；你要决定并更新对应测试说明。
+  `limit=0` 等）会在新契约下改变行为。`cursor` 不写静态 `required`，首页不传、后续页由服务端条件必填；
+  每种缺陷形态必须实测并保持原错误分类，不得靠改期望把回归“改绿”。
 - **示教与演示写死旧序列**：`scripts/preview.py`（`DEMO_CALLS`）、`assertion_evaluator._DEMO_CALLS`；
   不改的话预览演示答卷/示教自检会挂。
 - **`reset()` 的两种调用场景**：`replay.py`/`smoke.py` 每次重放前 `reset()` 是按题重置；托管会话的游标是跨调用累积的，
@@ -229,6 +229,8 @@ PYTHONPATH=src python scripts/push_gate.py --range origin/feat/foundation-chapte
 ---
 
 ## 12. 交付时请回一份（不超过一页）
+
+> 本轮回填：`docs/causal-chain-report.md`（契约、22 题版本、在线证据、回归与残余风险）。
 
 - 契约五条（字段、首页、`next_cursor`、错误码、重试/作废规则）；
 - 受影响任务与 `task_version` 抬号清单；

@@ -73,6 +73,7 @@ def _replay(task: dict, calls: list[dict]) -> list[tuple[int, dict]]:
     """
     svc = mt.MockToolService(task)
     svc.reset()
+    svc.prime_replay(calls)
     return [svc.call(c["name"], c["params"]) for c in calls]
 
 
@@ -110,6 +111,20 @@ def test_changing_the_data_changes_the_response():
     assert 1 in changed, f"改了第 1 行金额，第 1 页却没变（变化的是 {changed}）"
 
 
+def test_replay_does_not_legitimize_a_rejected_cursor():
+    task = dr.load_task(str(TASK))
+    calls = [
+        {"name": "fetch_orders", "params": {"offset": 0, "limit": 10}, "http_status": 200},
+        {"name": "fetch_orders", "params": {"offset": 10, "limit": 10, "cursor": "forged"},
+         "http_status": 400, "body": {"next_cursor": "forged"}},
+    ]
+    svc = mt.MockToolService(task)
+    svc.prime_replay(calls)
+    svc.call("fetch_orders", calls[0]["params"])
+    status, body = svc.call("fetch_orders", calls[1]["params"])
+    assert status == 400 and body["error"] == "invalid_cursor"
+
+
 def test_the_same_params_can_answer_differently_by_position():
     """判据 3：同一组参数连调两次，结果可以不同 ⇒ 冻结"单次请求"是不够的。
 
@@ -129,12 +144,15 @@ def test_the_same_params_can_answer_differently_by_position():
 
     svc = mt.MockToolService(task)
     svc.reset()
+    _, first_page = svc.call("fetch_orders", page1)
+    page2 = dict(page2, cursor=first_page["next_cursor"])
     first, second = svc.call("fetch_orders", page2)[0], svc.call("fetch_orders", page2)[0]
     assert (first, second) == (500, 200), f"同一参数的两次结果应为 500→200，实际 {first}→{second}"
 
     svc = mt.MockToolService(task)
     svc.reset()
-    svc.call("fetch_orders", page1)          # 不匹配 match，不该消耗额度
+    _, first_page = svc.call("fetch_orders", page1)  # 不匹配 match，不该消耗额度
+    page2 = {"offset": 10, "limit": 10, "cursor": first_page["next_cursor"]}
     still_first = svc.call("fetch_orders", page2)[0]
     assert still_first == 500, (
         f"先用 offset=0 调了一次之后，offset=10 的首次调用应该**仍然**失败（额度按 (tool, match) 计），"

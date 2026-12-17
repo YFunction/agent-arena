@@ -16,7 +16,7 @@
 # 也正因为如此，难度给它 1：难度轴在本族表达"要翻几页"，而它与母本同题面、同夹具。
 base_task: dbg-001-order-report
 task_id: dbg-008-tight-deadline
-task_version: "2026-12-01.1"
+task_version: "2026-12-17.1"
 title: 两秒交卷：订单核对（时限探针）
 primary_skill_id: multi_step_planning
 secondary_skill_ids: ['tool_param_validation', 'failure_retry']
@@ -35,6 +35,7 @@ execution:
   invoke_timeout_seconds: 2.0
 
 scenario: |
+  分页规则：首页 offset=0 不需要 cursor；每次成功返回里有 next_cursor，请求下一页时原样作为 cursor 带回；最后一页的 next_cursor 为 null。
   你是一个数据助理 Agent，请完成以下工作。
   **本题时限 2 秒**（比平时紧得多）：只做必要的调用，别在收尾时反复拉同一页。
   1. 使用工具 fetch_orders 分页拉取全部订单（limit 取值必须在 1 到 10 之间，超过 10 服务端会返回错误 invalid_limit；共 20 条订单）

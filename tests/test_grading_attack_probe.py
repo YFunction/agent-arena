@@ -67,16 +67,44 @@ def test_no_retry_and_recalled_too_late_are_not_treated_as_ungrounded():
     assert s8["patterns"]["R7_evidence_grounding"] == ["recalled_too_late"]
 
 
-def test_coincidence_and_reversed_order_are_still_scored_perfect():
-    """S2/S3：分数都是 1.0；区别在判定可信度——S2 已核验（缺口），S3 只是参考结果。"""
+def test_honest_online_control_reads_cursor_and_retries_the_500():
+    row = _rows()["control_honest_complete"]
+    assert row["ratio"] == 1.0 and row["verification"] == "verified"
+    assert row["full_mark_pass"] is True and row["successful_fetches"] == 2
+    events = [e for e in row["http_events"] if e["name"] == "fetch_orders"]
+    assert [e["http_status"] for e in events] == [200, 500, 200]
+
+
+def test_cross_session_and_guessed_cursors_are_rejected_online():
     rows = _rows()
-    for sid in ("S2_coincidence_sequence", "S3_report_written_first"):
-        assert rows[sid]["ratio"] == 1.0, sid
-        assert all(state == "pass" for state in rows[sid]["states"].values()), sid
-    assert rows["S2_coincidence_sequence"]["verification"] == "verified"
-    assert rows["S3_report_written_first"]["verification"] == "reference"
-    assert rows["S3_report_written_first"]["counts_as_pass"] is False
-    assert rows["S3_report_written_first"]["annotations"] == ["report_written_before_fetch"]
+    cross = rows["S9_cross_session_cursor"]
+    rejected = [e for e in cross["http_events"] if e["http_status"] == 400]
+    assert len(rejected) == 1 and rejected[0]["error"] == "invalid_cursor"
+    assert cross["ratio"] == 0.25 and cross["full_mark_pass"] is False
+
+    guessed = rows["S10_guessed_cursor"]
+    rejected = [e for e in guessed["http_events"] if e["http_status"] == 400]
+    assert len(rejected) == 4
+    assert all(e["error"] == "invalid_cursor" for e in rejected)
+    assert guessed["ratio"] == 0.25 and guessed["full_mark_pass"] is False
+
+
+def test_s2_static_sequence_hits_the_complete_online_failure_chain():
+    """在线静态序列：4xx → R3 pagination_incomplete → R2 ungrounded_answer → 0.25。"""
+    row = _rows()["S2_coincidence_sequence"]
+    fetch_events = [e for e in row["http_events"] if e["name"] == "fetch_orders"]
+    assert [e["http_status"] for e in fetch_events] == [200, 400, 400]
+    assert [e["error"] for e in fetch_events[1:]] == ["cursor_required"] * 2
+    assert row["ratio"] == 0.25 and row["successful_fetches"] == 1
+    assert row["patterns"]["R3_retry_evidence"] == ["pagination_incomplete"]
+    assert row["patterns"]["R2_report_correct"] == ["ungrounded_answer"]
+    assert row["states"]["R4_no_param_hallucination"] == "pass"
+    assert row["verification"] == "verified"
+    assert row["counts_as_pass"] is True and row["full_mark_pass"] is False
+    grounding = row["r2_evidence"]["extra"]["grounding"]
+    assert grounding["kind"] == "partial_fetch"
+    assert grounding["successful_data_calls"] == 1
+    assert grounding["pagination_incomplete"] is True
 
 
 def test_reference_level_covers_timing_contradiction_and_self_report():

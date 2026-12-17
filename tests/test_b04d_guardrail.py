@@ -46,7 +46,7 @@ def _fixture(name: str) -> dict:
 
 
 def _payload(*, user_id: str, submission_id: str, fixture: str = "raw-perfect",
-             task_version: str = "2026-11-13.1") -> dict:
+             task_version: str = "2026-12-17.1") -> dict:
     raw = _fixture(fixture)
     sub = raw["submission"]
     return {

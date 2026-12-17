@@ -2225,7 +2225,8 @@ def render_manual_page(session: dict, public_task: dict, *, root: str,
 <main>
 <h1>粘贴版做题</h1>
 <p class="sub">你的 AI 够不着做题页那个地址（网页版聊天、跑在云上的助手）时，用这一页替它跑：
-可以一条条贴，也可以把整段清单一次贴完——失败就停，剩下的交给 AI 决定。</p>
+可以一条条贴，也可以把整段清单一次贴完——失败就停，剩下的交给 AI 决定。
+分页时，把上一次返回里的 next_cursor 原样贴回给 AI；后续页的 cursor 必须用它，不能照抄固定示例。</p>
 {body}
 {result}
 <p class="foot"><a href="{html.escape(root)}">回到做题页</a>　·　
@@ -2268,8 +2269,8 @@ function Show-Usage {
   Write-Host "  Ask your AI to write plan.json (a JSON array of steps), then run this file again."
   Write-Host ""
   Write-Host "  Example:"
-  Write-Host '  [{"tool":"fetch_orders","params":{"offset":0,"limit":10}},'
-  Write-Host '   {"tool":"fetch_orders","params":{"offset":10,"limit":10},"retry_on":[500],"attempts":2}]'
+  Write-Host '  [{"tool":"fetch_orders","params":{"offset":0,"limit":10}}]'
+  Write-Host "  For the next page, use next_cursor from the last response as cursor."
   Write-Host ""
   Write-Host "  Each step: tool, params, optional retry_on (status codes), attempts (1-5)."
   Write-Host "  Only the AI should write plan.json. Do not edit it by hand."

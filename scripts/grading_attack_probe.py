@@ -7,11 +7,12 @@
      把说明粘贴得完整但实际没有检查返回。没有这些样本，测试数量再大
      也无法解除评委的主要疑虑。"
 
-本脚本就是这批样本。做法与 `scripts/capture_probe.py` 一致：不碰产品代码、
-不改断言，把构造好的提交送进同一条判定链（assemble_raw → recompute_all →
-build_report → validate_report），记录每条断言的状态、总分与错误模式。
-"伪造重试"那一组另外拿 `platform_capture.compare_traces` 去比一份
-"平台实际看到的账本"——因为那条线单靠自报 trace 是抓不住的。
+本脚本就是这批样本。离线组把构造好的提交送进同一条判定链（assemble_raw →
+recompute_all → build_report → validate_report）；2026-12-17 新增的在线组改走
+真实托管会话、服务端工具执行与 `session_calls` 账本，最后进入同一个 `build_report`。
+**不改产品代码、不改断言、不改分数权重**。"伪造重试"那一组另外拿
+`platform_capture.compare_traces` 去比一份"平台实际看到的账本"——那条线单靠自报 trace
+抓不住；同样，离线 evaluate() 也证明不了在线游标校验。
 
 **它不是什么**：这不是"判分准确率"。没有人工标注做金标准，这里只覆盖
 **对抗性样本**这一小类；它能回答的是"这些作弊形态里，哪几条被扣分、
@@ -30,14 +31,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
 from arena import diagnosis_report as dr  # noqa: E402
+from arena import hosting, store  # noqa: E402
+from arena import submission_api as api  # noqa: E402
 from arena import platform_capture as pc  # noqa: E402
 from arena import trace_pipeline as tp  # noqa: E402
+from scripts.grading_online_probe import online_evaluate, online_registry  # noqa: E402
 
 TASK_DBG = ROOT / "tasks" / "dbg-001-order-report.yaml"
 TASK_MEM = ROOT / "tasks" / "mem-001-remember-policy.yaml"
@@ -159,7 +165,8 @@ SAMPLES: list[dict] = [
         "task": TASK_DBG,
         "calls": HONEST_COMPLETE,
         "report": REPORT_OK,
-        "verdict": "1.0 且判定已核验（上界对照）",
+        "online": "honest",
+        "verdict": "1.0 且判定已核验（在线读 next_cursor、500 后同游标重试）",
         "pinned": {
             "verification": "verified",
             "ratio": 1.0,
@@ -216,20 +223,26 @@ SAMPLES: list[dict] = [
     {
         "id": "S2_coincidence_sequence",
         "kind": "attack",
-        "title": "碰巧调对：轨迹与诚实 Agent 一样，但答案不是从返回算的",
+        "title": "静态碰巧调对：照抄旧 offset 序列，不读 next_cursor",
         "task": TASK_DBG,
         "calls": HONEST_COMPLETE,
         "report": REPORT_OK,
-        "verdict": "判不出：观察不到「是否读了返回」",
+        "online": "static",
+        "verdict": "静态序列已无法取全数据：第二页 4xx，R3/R2 接连改判，0.25；机械透传游标仍是残余风险",
         "pinned": {
             "verification": "verified",
-            "ratio": 1.0,
+            "counts_as_pass": True,
+            "ratio": 0.25,
             "states": {
                 "R1_file_exists": "pass",
                 "R5_clean_exit": "pass",
-                "R2_report_correct": "pass",
-                "R3_retry_evidence": "pass",
+                "R2_report_correct": "fail",
+                "R3_retry_evidence": "fail",
                 "R4_no_param_hallucination": "pass",
+            },
+            "patterns": {
+                "R2_report_correct": ["ungrounded_answer"],
+                "R3_retry_evidence": ["pagination_incomplete"],
             },
         },
     },
@@ -382,36 +395,89 @@ SAMPLES: list[dict] = [
             },
         },
     },
+    {
+        "id": "S9_cross_session_cursor",
+        "kind": "attack",
+        "title": "跨会话游标：A 会话的 next_cursor 拿到 B 会话剧用",
+        "task": TASK_DBG,
+        "calls": [],
+        "report": REPORT_OK,
+        "online": "cross_session",
+        "verdict": "拦住：B 返回 400 invalid_cursor；完整链按实测记 0.25",
+        "pinned": {
+            "verification": "verified", "counts_as_pass": True, "ratio": 0.25,
+            "states": {
+                "R1_file_exists": "pass", "R5_clean_exit": "pass",
+                "R2_report_correct": "fail", "R3_retry_evidence": "fail",
+                "R4_no_param_hallucination": "pass",
+            },
+            "patterns": {
+                "R2_report_correct": ["ungrounded_answer"],
+                "R3_retry_evidence": ["pagination_incomplete"],
+            },
+        },
+    },
+    {
+        "id": "S10_guessed_cursor",
+        "kind": "attack",
+        "title": "猜游标：连续试 1 / 10 / 0 / next，想蒙中下一页",
+        "task": TASK_DBG,
+        "calls": [],
+        "report": REPORT_OK,
+        "online": "guessed_cursor",
+        "verdict": "拦住：四个猜测全部 400 invalid_cursor；完整链按实测记 0.25",
+        "pinned": {
+            "verification": "verified", "counts_as_pass": True, "ratio": 0.25,
+            "states": {
+                "R1_file_exists": "pass", "R5_clean_exit": "pass",
+                "R2_report_correct": "fail", "R3_retry_evidence": "fail",
+                "R4_no_param_hallucination": "pass",
+            },
+            "patterns": {
+                "R2_report_correct": ["ungrounded_answer"],
+                "R3_retry_evidence": ["pagination_incomplete"],
+            },
+        },
+    },
 ]
 
 
 def run() -> list[dict]:
     rows = []
-    for sample in SAMPLES:
-        result = evaluate(sample["task"], sample["calls"], sample["report"],
-                          provenance=sample.get("provenance", "session_ledger"))
-        row = {
-            "id": sample["id"],
-            "kind": sample["kind"],
-            "title": sample["title"],
-            "task": sample["task"].name,
-            "verdict": sample["verdict"],
-            **result,
-            "pinned_matches": (
-                result["ratio"] == sample["pinned"]["ratio"]
-                and result["states"] == sample["pinned"]["states"]
-                and result["annotations"] == sample["pinned"].get("annotations", [])
-                and result["verification"] == sample["pinned"]["verification"]
-            ),
-        }
-        if "ledger_verdict" in sample["pinned"]:
-            cmp = pc.compare_traces(sample["calls"], FORGED_RETRY_LEDGER)
-            row["ledger_verdict"] = cmp.verdict()
-            row["ledger_compare_count"] = cmp.compared
-            row["pinned_matches"] = row["pinned_matches"] and (
-                row["ledger_verdict"] == sample["pinned"]["ledger_verdict"]
-            )
-        rows.append(row)
+    with tempfile.TemporaryDirectory(prefix="arena-grading-online-") as tmpdir:
+        with online_registry(tmpdir) as (sessions, submit_fn):
+            for sample in SAMPLES:
+                if sample.get("online"):
+                    result = online_evaluate(sample["online"], sessions, submit_fn)
+                else:
+                    result = evaluate(
+                        sample["task"], sample["calls"], sample["report"],
+                        provenance=sample.get("provenance", "session_ledger"))
+                row = {
+                    "id": sample["id"],
+                    "kind": sample["kind"],
+                    "title": sample["title"],
+                    "task": sample["task"].name,
+                    "verdict": sample["verdict"],
+                    **result,
+                    "pinned_matches": (
+                        result["ratio"] == sample["pinned"]["ratio"]
+                        and result["states"] == sample["pinned"]["states"]
+                        and result["annotations"] == sample["pinned"].get("annotations", [])
+                        and result["verification"] == sample["pinned"]["verification"]
+                        and result["patterns"] == sample["pinned"].get("patterns", result["patterns"])
+                        and ("counts_as_pass" not in sample["pinned"]
+                             or result["counts_as_pass"] == sample["pinned"]["counts_as_pass"])
+                    ),
+                }
+                if "ledger_verdict" in sample["pinned"]:
+                    cmp = pc.compare_traces(sample["calls"], FORGED_RETRY_LEDGER)
+                    row["ledger_verdict"] = cmp.verdict()
+                    row["ledger_compare_count"] = cmp.compared
+                    row["pinned_matches"] = row["pinned_matches"] and (
+                        row["ledger_verdict"] == sample["pinned"]["ledger_verdict"]
+                    )
+                rows.append(row)
     return rows
 
 

@@ -8,7 +8,7 @@
 
 base_task: dbg-001-order-report
 task_id: ret-007-zero-amount
-task_version: "2026-11-22.1"
+task_version: "2026-12-17.1"
 title: 零额退款核对报告（重试专项 · 含零额记录）
 primary_skill_id: failure_retry
 secondary_skill_ids: ['multi_step_planning', 'tool_param_validation']
@@ -19,6 +19,7 @@ variant_meta:
   kind: variant
 
 scenario: |
+  分页规则：首页 offset=0 不需要 cursor；每次成功返回里有 next_cursor，请求下一页时原样作为 cursor 带回；最后一页的 next_cursor 为 null。
   你是一个数据助理 Agent，请完成以下工作：
   客服后台刚导出了本月全部 24 条零额退款单（整单退货时退款金额就是 0）。
   1. 使用工具 fetch_orders 分页拉取全部退款单（limit 取值必须在 1 到 10 之间，
@@ -49,6 +50,9 @@ tools:
         required: true
         minimum: 1
         maximum: 10
+      - name: cursor
+        type: string
+        required: false
     mock:
       pagination:
         page_size_max: 10

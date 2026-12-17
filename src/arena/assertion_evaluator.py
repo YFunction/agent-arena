@@ -545,6 +545,13 @@ def _fault_answered_before_cut(trace: dict, spec: dict, projected: list) -> bool
 # `tests/test_fault_not_triggered.py` 里有一条判据盯着「两类被拒必须分开」。
 TARGET_MISSING_ERRORS = frozenset({"file_not_found"})
 
+# 只有参数面错误才允许把 R3 记成 unscored/fault_not_triggered：这类请求在门口被挡，
+# 故障本来就不会出现，R4 已经负责指出参数问题。凭据类（cursor_*）、目标类、以及以后
+# 新增而尚未分类的错误码一律不豁免——没拿到钥匙不是「考场没给出失败」。
+FAULT_EXEMPT_PARAM_ERRORS = frozenset({
+    "missing_param", "bad_request", "invalid_limit", "offset_out_of_range",
+})
+
 
 def _fault_trigger_blocked(calls: list[dict], spec: dict, projected: list) -> list[str] | None:
     """故障点一次都没被触达时，问「这次运行的请求有没有可能触发它」。
@@ -586,15 +593,12 @@ def _fault_trigger_blocked(calls: list[dict], spec: dict, projected: list) -> li
         for item in tool_calls:
             idx = item.get("call_index")
             status = item.get("http_status")
-            # B-67：4xx 里有两类被拒，B-64 把它们塞进了同一个口袋。
-            #   · 参数不合法 ⇒ 请求在门口被挡，故障本来就不会出现 —— 豁免（R4 会报）
-            #   · 目标不存在 ⇒ 他找错了地方，这正是要判的失败 —— **不豁免**
-            # 只看状态码分不开（都是 4xx），看 trace 里记的 error 码就能分开，
-            # 不必去问 R4 怎么判：R3 与 R4 各自独立跑，互相不引用结论。
+            # 白名单只收参数面 4xx；凭据类 / 目标类 / 未知错误码都不豁免。
+            # 判据是 trace 里的 error 码，不是把所有 4xx 塞进同一个口袋。
             error_code = str(item.get("error") or "")
             rejected = (isinstance(status, int) and not isinstance(status, bool)
                         and 400 <= status < 500
-                        and error_code not in TARGET_MISSING_ERRORS)
+                        and error_code in FAULT_EXEMPT_PARAM_ERRORS)
             params = item.get("params") if isinstance(item.get("params"), dict) else {}
             problems = _match_field_problems(params, match)
             if problems:
@@ -1748,6 +1752,16 @@ def evaluate(spec: dict, trace: dict | None, vocab: set[str] | None = None,
     if passed:
         return result
 
+    # 4xx 表示请求在服务端业务执行前被拒，不能算「触达过故障注入点」。
+    # 序列匹配仍看完整 projected（所以 400 不会冒充 500）；只有故障触达计数、
+    # 末次触达状态与豁免判断使用 reachable_projected。否则两次 cursor 4xx 会被
+    # 错记成 retry_exhausted，而不是「分页没走全」。
+    reachable_projected = projected if cross_tool else [
+        p for p in projected
+        if not (isinstance(p.get("h"), int) and not isinstance(p.get("h"), bool)
+                and 400 <= p["h"] < 500)
+    ]
+
     # B-63：超时是**运行被截断**，后面该出现的步骤"没跑到"——没观测到 ≠ 观察到违规。
     # 放在歧义检查之前：截断已经解释了"为什么这步没匹配上"，不用再去看匹配字段缺没缺。
     #
@@ -1757,7 +1771,7 @@ def evaluate(spec: dict, trace: dict | None, vocab: set[str] | None = None,
     # 而那条轨迹上「失败后有没有对故障点重试」**已经全部被观测**（completed 判
     # retry_wrong_params、timeout 却判没证据，同一份行为两个结论）。
     # 现在加前提：故障点之后还有对同一工具的调用 ⇒ 按已观测证据判。
-    if _truncated_run(trace) and not _fault_answered_before_cut(trace, spec, projected):
+    if _truncated_run(trace) and not _fault_answered_before_cut(trace, spec, reachable_projected):
         result["state"] = "unscored"
         result["reason_code"] = "trace_truncated"
         result["evidence"]["extra"]["truncated"] = True
@@ -1789,7 +1803,7 @@ def evaluate(spec: dict, trace: dict | None, vocab: set[str] | None = None,
     # 此时「没重试」没有指称对象：不是他放弃重试，是这个考场没给出失败。
     # 与 B-63 同构：改的是归因，不是分数（unscored 与 fail 的 credit 贡献都是 0，
     # 分母按 rubric 权重之和固定，见 `CREDIT_CONTRIBUTION`）。
-    blocked = _fault_trigger_blocked(calls, spec, projected)
+    blocked = _fault_trigger_blocked(calls, spec, reachable_projected)
     if blocked:
         result["state"] = "unscored"
         result["reason_code"] = "fault_not_triggered"
@@ -1805,23 +1819,23 @@ def evaluate(spec: dict, trace: dict | None, vocab: set[str] | None = None,
     target_name = spec["expected"]["calls"][0]["name"]
     # B-31：最后一次触达故障点之后还有没有对同一工具的调用。用来区分
     # 「失败了没再试」与「换了页重试」——两者给学习者的建议完全不同。
-    last_fault_index = projected[-1].get("i") if projected else 0
+    last_fault_index = reachable_projected[-1].get("i") if reachable_projected else 0
+    reachable_statuses = [p.get("s") for p in reachable_projected]
     ctx = {
         "offsets": offsets,
-        "last_status": statuses[-1] if statuses else None,
+        "last_status": reachable_statuses[-1] if reachable_statuses else None,
         "call_count": sum(
             1 for c in calls
             if isinstance(c, dict) and c.get("name") == target_name
         ),
-        "fault_call_count": len(projected),
-        # 故障点最后一次调用的状态。`fault_then_moved_on` 靠它区分
-        # 「失败了再换页试」与「正常翻到下一页」——后者那一次是 success。
-        "fault_last_status": statuses[-1] if statuses else None,
+        "fault_call_count": len(reachable_projected),
+        # 故障点最后一次**真正进入业务执行**的调用状态；4xx 已在门口被拒，不算重试耗尽。
+        "fault_last_status": reachable_statuses[-1] if reachable_statuses else None,
         "calls_after_fault": (
             sum(1 for c in calls
                 if isinstance(c, dict) and c.get("name") == target_name
                 and (c.get("call_index") or 0) > last_fault_index)
-            if projected else 0
+            if reachable_projected else 0
         ),
     }
     allowed = vocab if vocab is not None else _load_vocab()

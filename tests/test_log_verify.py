@@ -163,16 +163,18 @@ def _run_five_calls(task, log_path, on_call):
                                      {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req) as resp:
-                return resp.status
+                return resp.status, json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            return exc.code
+            return exc.code, json.loads(exc.read().decode("utf-8"))
 
     try:
-        post("fetch_orders", {"offset": 0, "limit": 10})
+        _status, first = post("fetch_orders", {"offset": 0, "limit": 10})
+        cursor = first["next_cursor"]
         # 第 2 次乱加一个题面没有的参数：工具服务照常返回 200，判分侧才判 R4
         post("fetch_orders", {"offset": 0, "limit": 10, "sort": "amount"})
-        post("fetch_orders", {"offset": 10, "limit": 10})
-        post("fetch_orders", {"offset": 10, "limit": 10})
+        request = {"offset": 10, "limit": 10, "cursor": cursor}
+        post("fetch_orders", request)
+        post("fetch_orders", request)
         post("write_report", {"path": "/workspace/report.json",
                               "content": '{"valid_count": 17, "total_amount": 1837.99}'})
     finally:

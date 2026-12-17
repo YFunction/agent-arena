@@ -224,16 +224,21 @@ def _walk(client: _Client, admin_token: str, task_id: str, steps: list[Step]) ->
     if rows != 10:
         fail(title, f"第一页应有 10 条，实际 {rows} 条")
     ok(title, f"{rows} 条，total={(payload or {}).get('total')}")
+    cursor = (payload or {}).get("next_cursor")
+    if not cursor:
+        fail(title, "第一页没有返回 next_cursor，无法按链式契约翻页")
 
     title = "踩到故障：500 原样回放"
     status, _payload, body = client.json(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     _expect_status(title, 500, status, body)
     ok(title, "状态码没被吞成 200——这一页就是考点")
 
     title = "重试同一页：200"
     status, payload, body = client.json(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     _expect_status(title, 200, status, body)
     ok(title, f"{len((payload or {}).get('orders') or [])} 条（故障只用掉一次额度）")
 
