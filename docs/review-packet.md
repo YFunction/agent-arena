@@ -1,4 +1,4 @@
-<!-- packet-sha256=528ba1ac2b318e8a snapshot-sha=c4e471c generated=2026-12-17T21:31:17+08:00 -->
+<!-- packet-sha256=ef5d0d6f63c62aa6 snapshot-sha=e107b83 generated=2026-12-17T22:27:38+08:00 -->
 # 外部评审包 —— 请审查并回答问题
 
 > **元指令（给外部 AI）**
@@ -105,20 +105,20 @@ Agent 开发学习领域的**自适应诊断与训练闭环**：学习者提交�
 > 2 优先于 1：一个带失败记录的包若先被报成"陈旧"，会把人引去「重新生成」——
 > 而重新生成出来的仍是带失败的包。判序在代码里锁了（`test_block_precedes_stale`）。
 
-- 生成锚点：`c4e471c`（本节提交列表固定在该提交，不随后续提交变化）
+- 生成锚点：`e107b83`（本节提交列表固定在该提交，不随后续提交变化）
 - 单元测试：**3265 个用例被收集**（`pytest tests/ --collect-only` 计数）
-- 单元测试实测：当前工作区本地实测 **3179 passed, 86 skipped / 3265 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `c4e471c`，生成锚点 `c4e471c`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
+- 单元测试实测：当前工作区本地实测 **3179 passed, 86 skipped / 3265 total**（`pytest tests/ -q -n 4 --dist loadfile`；本地 HEAD `e107b83`，生成锚点 `e107b83`；测试跑的是当前工作区而非锚点提交，仅陈述本次本地结果，不宣称普适正确）；**并行口径比串行多 1 条 skipped**：`test_count_agrees_with_this_session` 在 xdist 下每个 worker 各收集一遍，与会话级总数语义不同，用例**主动跳过**（不是失败被藏；串行与并行的逐用例 outcome 已做三轮全等比对）
 
 **锚点处最近 8 条提交**
 
+- `e107b83` feat(auth): 人的页面必须本人登录（A 方案）——只有 /tools 与 prompt.txt 仍凭 token（2026-12-17）
+- `15a5fcd` chore(packet): 重生成评审包（3265 用例，3179 passed / 86 skipped，snapshot c4e471c）（2026-12-17）
 - `c4e471c` feat(auth): 登录页——名单 + 初始口令、HttpOnly cookie、修改密码与退出（2026-12-17）
 - `3827b81` feat(web): 侧边栏加“新手指南”入口，直接打开 /s/<token>/guide（2026-12-17）
 - `60bc74e` Merge branch 'review/human-double-review'（2026-12-17）
 - `04a43d0` Merge pull request #11 from dkh2007/feat/foundation-chapter（2026-12-17）
 - `c0d364f` docs(review): 同步链式游标落地状态（dbg 族 22 题）与正式包抽样前提（2026-12-17）
 - `2824c71` feat(review): 人工双标复核包——盲标导出、双人标注表、一致率与机器对照（2026-12-17）
-- `0cb123d` chore(packet): regenerate review packet for chained cursors（2026-12-17）
-- `303962e` feat(cursor): chain order-report pagination to prior responses（2026-12-17）
 
 ### 4.1 评分口径的实测分数（同一任务，五份假提交）
 
