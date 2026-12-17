@@ -199,6 +199,8 @@ export const Nav: React.FC<NavProps> = ({
             >
               {modeLabel}
             </button>
+            <a className="apple-sidebar__link apple-sidebar__link--account" href="/password">修改密码</a>
+            <a className="apple-sidebar__link apple-sidebar__link--account" href="/logout">退出登录</a>
           </div>
         </div>
       </nav>

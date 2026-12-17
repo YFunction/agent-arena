@@ -20,7 +20,10 @@
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | POST | `/sessions` | 开一条做题链接（要 `X-Admin-Token`） |
-| GET | `/` · `/app/` | React 工作台（`web/dist` 存在时托管；同源访问 API） |
+| GET·POST | `/login` | 登录页（账号 + 口令；成功后设 cookie 303 到自己的 `/s/<token>/app`） |
+| GET·POST | `/logout` | 退出登录（删服务端登录会话并清 cookie） |
+| GET·POST | `/password` | 登录后修改密码（改完踢下线其他设备） |
+| GET | `/` · `/app/` | 登录过送自己的工作台；没登录送登录页（`web/dist` 存在时托管） |
 | GET | `/s/{token}` | 学习者那一页（题面 / 交卷入口 / 复习项 / 和上次比） |
 | GET | `/s/{token}/app` | 这一条会话的 React 工作台入口（页面从地址栏读 token） |
 | GET | `/s/{token}/practice` | 下一档任务与本人今日复习项（JSON） |
@@ -145,6 +148,7 @@ import uuid
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -152,6 +156,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 try:  # 作为包被 import
     from . import assertion_evaluator as ae
+    from . import auth
     from . import authoring
     from . import diagnosis_report as dr
     from . import evidence_map
@@ -160,6 +165,7 @@ try:  # 作为包被 import
     from . import hosting
     from . import hints
     from . import llm_judge as lj
+    from . import login_page
     from . import report_html
     from . import scheduler as sch
     from . import store
@@ -170,6 +176,7 @@ try:  # 作为包被 import
 except ImportError:  # 作为独立脚本运行
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import assertion_evaluator as ae  # type: ignore[no-redef]
+    import auth  # type: ignore[no-redef]
     import authoring  # type: ignore[no-redef]
     import diagnosis_report as dr  # type: ignore[no-redef]
     import evidence_map  # type: ignore[no-redef]
@@ -180,6 +187,7 @@ except ImportError:  # 作为独立脚本运行
     import scheduler as sch  # type: ignore[no-redef]
     import judge_pipeline as jp  # type: ignore[no-redef]
     import llm_judge as lj  # type: ignore[no-redef]
+    import login_page  # type: ignore[no-redef]
     import store  # type: ignore[no-redef]
     import training  # type: ignore[no-redef]
     import transfer  # type: ignore[no-redef]
@@ -784,10 +792,16 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _redirect(self, location: str, status: int = 303) -> None:
-        """303：交完卷用 GET 去取报告页，浏览器地址栏停在报告上，刷新不会重复交卷。"""
+    def _redirect(self, location: str, status: int = 303,
+                  headers: dict[str, str] | None = None) -> None:
+        """303：交完卷用 GET 去取报告页，浏览器地址栏停在报告上，刷新不会重复交卷。
+
+        `headers` 给登录/退出的 `Set-Cookie` 用；其余调用不传，行为不变。
+        """
         self.send_response(status)
         self.send_header("Location", location)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -964,6 +978,171 @@ npm run build</pre>
         except UnicodeDecodeError as exc:
             raise SubmissionError("bad_form", "表单不是 UTF-8", status=400) from exc
         return {key: values[0] for key, values in pairs.items() if values}
+
+    # -- 登录页（2026-12-17）：账号口令 → HttpOnly cookie → 这个人的工作台 --
+
+    def _cookie_token(self) -> str | None:
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None
+        jar = SimpleCookie()
+        try:
+            jar.load(raw)
+        except CookieError:
+            return None
+        morsel = jar.get(auth.LOGIN_COOKIE)
+        return morsel.value if morsel is not None and morsel.value else None
+
+    def _cookie_user_id(self) -> str | None:
+        token = self._cookie_token()
+        if not token:
+            return None
+        conn = self.ctx["conn_factory"]()
+        try:
+            return auth.resolve_login(conn, token)
+        finally:
+            conn.close()
+
+    def _home_token_for(self, user_id: str) -> str | None:
+        """把登录用户换成他的工作台链接：有会话就取最早一条，没有就用默认题补开一条。"""
+        conn = self.ctx["conn_factory"]()
+        try:
+            token = auth.existing_home_token(conn, user_id)
+        finally:
+            conn.close()
+        if token:
+            return token
+        sessions = self.ctx.get("sessions")
+        if sessions is None:
+            return None
+        ids = self.ctx["registry"].ids()
+        if not ids:
+            return None
+        default_task = "dbg-001-order-report" if "dbg-001-order-report" in ids else ids[0]
+        return sessions.create(default_task, user_id=user_id)["token"]
+
+    def _entry_route(self) -> None:
+        """`/` 与裸 `/app`：登录过送到这个人的工作台，没登录送到登录页。"""
+        user_id = self._cookie_user_id()
+        if user_id:
+            token = self._home_token_for(user_id)
+            if token:
+                self._redirect(f"/s/{token}/app")
+                return
+        self._redirect("/login")
+
+    def _send_login(self, status: int = 200, *, error: str | None = None,
+                    notice: str | None = None, username: str = "") -> None:
+        conn = self.ctx["conn_factory"]()
+        try:
+            has = auth.has_accounts(conn)
+        finally:
+            conn.close()
+        self._send_html(status, login_page.render(
+            error=error, notice=notice, username=username, has_accounts=has,
+        ))
+
+    def _login_throttle(self) -> auth.LoginThrottle:
+        throttle = self.ctx.get("login_throttle")
+        if throttle is None:
+            throttle = auth.LoginThrottle()
+            self.ctx["login_throttle"] = throttle
+        return throttle
+
+    def _handle_login(self) -> None:
+        form = self._read_form()
+        username = (form.get("username") or "").strip()
+        password = form.get("password") or ""
+        ip = self.client_address[0] if self.client_address else ""
+        throttle = self._login_throttle()
+        key = f"{ip}|{username.lower()}"
+        wait = throttle.retry_after(key)
+        if wait > 0:
+            minutes = max(1, (wait + 59) // 60)
+            self._send_html(429, login_page.render(
+                error=f"试错次数太多，请 {minutes} 分钟后再试。", username=username,
+            ))
+            return
+        conn = self.ctx["conn_factory"]()
+        try:
+            user_id = auth.authenticate(conn, username, password)
+            if user_id is None:
+                throttle.record_failure(key)
+                self._send_login(401, error="用户名或密码不对。", username=username)
+                return
+            throttle.reset(key)
+            login_token = auth.issue_login(conn, user_id)
+        finally:
+            conn.close()
+        home = self._home_token_for(user_id)
+        if not home:
+            self._send_login(503, error="这台服务器还没开托管会话，暂时不能登录。",
+                             username=username)
+            return
+        self._redirect(f"/s/{home}/app",
+                       headers={"Set-Cookie": auth.cookie_header(login_token)})
+
+    def _handle_logout(self) -> None:
+        token = self._cookie_token()
+        if token:
+            conn = self.ctx["conn_factory"]()
+            try:
+                auth.revoke_login(conn, token)
+            finally:
+                conn.close()
+        self._redirect("/login", headers={"Set-Cookie": auth.clear_cookie_header()})
+
+    def _send_password_page(self, status: int = 200, *, error: str | None = None,
+                            notice: str | None = None) -> None:
+        user_id = self._cookie_user_id()
+        if not user_id:
+            self._redirect("/login")
+            return
+        conn = self.ctx["conn_factory"]()
+        try:
+            account = auth.get_account_by_user(conn, user_id)
+        finally:
+            conn.close()
+        if account is None:
+            self._redirect("/login")
+            return
+        self._send_html(status, login_page.render_password(
+            username=str(account["username"]), error=error, notice=notice,
+        ))
+
+    def _handle_password_change(self) -> None:
+        user_id = self._cookie_user_id()
+        if not user_id:
+            self._redirect("/login")
+            return
+        form = self._read_form()
+        old_password = form.get("old_password") or ""
+        new_password = form.get("new_password") or ""
+        confirm = form.get("confirm_password") or ""
+        conn = self.ctx["conn_factory"]()
+        try:
+            account = auth.get_account_by_user(conn, user_id)
+            if account is None:
+                self._redirect("/login")
+                return
+            username = str(account["username"])
+            if auth.authenticate(conn, username, old_password) != user_id:
+                self._send_password_page(400, error="当前密码不对。")
+                return
+            if new_password != confirm:
+                self._send_password_page(400, error="两次输入的新密码不一样。")
+                return
+            try:
+                auth.set_password(conn, username, new_password)
+            except auth.AuthError as exc:
+                self._send_password_page(400, error=exc.message)
+                return
+            # 改密码会清掉该用户全部登录会话（安全），当前浏览器随即重新发一张
+            fresh = auth.issue_login(conn, user_id)
+        finally:
+            conn.close()
+        self._redirect("/password?changed=1",
+                       headers={"Set-Cookie": auth.cookie_header(fresh)})
 
     def _guard(self, fn) -> None:
         """统一错误出口。**只有这里能写响应**，避免一条请求写两次响应。"""
@@ -1852,6 +2031,15 @@ npm run build</pre>
             if path == "/sessions":
                 self._open_session()
                 return
+            if path == "/login":
+                self._handle_login()
+                return
+            if path == "/logout":
+                self._handle_logout()
+                return
+            if path == "/password":
+                self._handle_password_change()
+                return
             if self._session_post(path):
                 return
             if path == "/submissions":
@@ -1908,6 +2096,21 @@ npm run build</pre>
                     self.ctx["registry"].get(task_id), self.ctx["registry"].items()
                 ))
                 return
+            if path == "/login":
+                q = parse_qs(parts.query)
+                notice = "已退出登录。" if (q.get("out") or [""])[0] == "1" else None
+                self._send_login(200, notice=notice)
+                return
+            if path == "/logout":
+                self._handle_logout()
+                return
+            if path == "/password":
+                changed = (parse_qs(parts.query).get("changed") or [""])[0] == "1"
+                self._send_password_page(
+                    200,
+                    notice="密码已更新，其他设备上的登录已失效。" if changed else None,
+                )
+                return
             if path.startswith("/s/"):
                 self._session_get(path)
                 return
@@ -1933,10 +2136,17 @@ npm run build</pre>
             # 静态前端：`/` 与 `/app/...` 是工作台入口；其余路径仍按 API 优先。
             # 放在所有 API 路由之后，避免 `/assets/...` 以外的新接口被静态匹配抢走。
             if path in ("/", "/index.html"):
-                if not self._try_static("", fallback_index=True):
+                if self._web_root() is None:
                     self._send_web_missing()
+                else:
+                    # 根路径是"登录后进哪个人"的入口，不是静态首页：
+                    # 有 cookie 送工作台，没有送登录页。
+                    self._entry_route()
                 return
-            if path == "/app" or path.startswith("/app/"):
+            if path == "/app":
+                self._entry_route()
+                return
+            if path.startswith("/app/"):
                 self._send_app(path)
                 return
             if self._try_static(path, fallback_index=False):
@@ -2191,6 +2401,7 @@ def make_server(db_path: str | Path, *, host: str = "127.0.0.1", port: int = 0,
         "hints": hint_catalog,
         "admin_token": admin_token,
         "web_root": str(web_root) if web_root else None,
+        "login_throttle": auth.LoginThrottle(),
     }
     return server
 

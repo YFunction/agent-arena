@@ -210,6 +210,10 @@ body[data-side="off"] .side-open { display: inline-block; }
                                  text-decoration: none; color: var(--ink); }
 .nav a:hover { background: var(--chip-bg); text-decoration: none; }
 .nav span[aria-current] { background: var(--chip-bg); font-weight: 600; color: var(--ink-strong); }
+.side-account { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px;
+                padding: 8px 12px 0; border-top: 1px solid var(--line-soft); font-size: 13px; }
+.side-account a { color: var(--ink-soft); text-decoration: none; padding: 3px 0; }
+.side-account a:hover { color: var(--brand); }
 /* 右栏只在 1240px 以上单独成列：1280 的壳减去 208 导航与 280 右栏，
    主区只剩 700 出头，题目行里的标题会被挤成两行三行——那还不如早点落成一栏。
    **这一条必须排在 1000px 那条之前**：两条 media query 在 900px 宽度上同时命中，
@@ -225,6 +229,7 @@ body[data-side="off"] .side-open { display: inline-block; }
   .brand { margin: 0 0 8px; padding: 0 2px; }
   .nav { flex-direction: row; flex-wrap: wrap; gap: 4px; }
   .nav a, .nav span[aria-current] { padding: 8px 14px; }
+  .side-account { flex-direction: row; gap: 16px; padding: 6px 2px 0; }
 }
 
 /* 状态标签：符号 + 文案，两样都不靠颜色（灰度打印、色盲都要能分） */
@@ -428,6 +433,10 @@ def sidebar(root: str, current: str) -> str:
         '<aside class="side" id="side">'
         '<div class="brand">练习台<span>这条链接就是你的编号</span></div>'
         f'<nav class="nav">{"".join(links)}</nav>'
+        '<div class="side-account">'
+        '<a href="/password">修改密码</a>'
+        '<a href="/logout">退出登录</a>'
+        '</div>'
         '<button type="button" class="side-toggle" id="side-toggle"'
         ' aria-controls="side" aria-expanded="true"'
         ' title="收起侧栏（Ctrl+B）">收起</button>'

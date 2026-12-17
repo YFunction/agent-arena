@@ -70,7 +70,7 @@ VOCAB_PATH = ROOT / "docs" / "error-patterns-v0.yaml"
 # 以前写着"写完把这段文字发回给我"，却没有任何地方能收：文本只在浏览器里，
 # 关掉就没了。表里存的是**原文**，不存分数：复述不给分（没有第二真相源），
 # 它的用途是给人看，而不是喂掌握度。
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 # 迁移步骤表：按版本号逐级升。写成数据而不是一串 if，是为了加 v4 时只加一行，
 # 以及让"从这个版本升到那个版本要跑哪几步"能被测试逐一覆盖。
@@ -411,9 +411,29 @@ CREATE TABLE IF NOT EXISTS session_hints (
 );
 """
 
+SCHEMA_SQL_V14 = """
+-- 账号（2026-12-17）：名单 + 初始口令的登录页。口令只存 scrypt 哈希，不存明文。
+CREATE TABLE IF NOT EXISTS user_accounts (
+    user_id       TEXT PRIMARY KEY REFERENCES users(user_id),
+    username      TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+
+-- 登录态（服务器可撤销）：cookie 里放 token，退出/改密码就删行。
+CREATE TABLE IF NOT EXISTS login_sessions (
+    token      TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(user_id),
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_sessions_user ON login_sessions(user_id);
+"""
+
 SCHEMA_SQL = (SCHEMA_SQL_V1 + SCHEMA_SQL_V2 + SCHEMA_SQL_V3 + SCHEMA_SQL_V5
               + SCHEMA_SQL_V6 + SCHEMA_SQL_V7 + SCHEMA_SQL_V8 + SCHEMA_SQL_V10
-              + SCHEMA_SQL_V11 + SCHEMA_SQL_V12 + SCHEMA_SQL_V13)
+              + SCHEMA_SQL_V11 + SCHEMA_SQL_V12 + SCHEMA_SQL_V13 + SCHEMA_SQL_V14)
 
 
 def _ensure_artifacts_column(conn: sqlite3.Connection) -> None:
@@ -468,6 +488,7 @@ MIGRATION_STEPS: dict[int, tuple[Any, tuple[str, ...]]] = {
     11: (SCHEMA_SQL_V11, ("user_skill_deadlines",)),
     12: (SCHEMA_SQL_V12, ("practice_links",)),
     13: (SCHEMA_SQL_V13, ("session_hints",)),
+    14: (SCHEMA_SQL_V14, ("user_accounts", "login_sessions")),
 }
 
 
@@ -495,10 +516,11 @@ def _reconcile_legacy_b_layout(conn: sqlite3.Connection, current: int) -> list[s
     )}
     added = []
     for step in range(11, min(current, SCHEMA_VERSION) + 1):
-        table = MIGRATION_STEPS[step][1][0]
-        if table not in names:
+        missing = [t for t in MIGRATION_STEPS[step][1] if t not in names]
+        if missing:
             _apply_step(conn, step)
-            added.append(table)
+            added.extend(missing)
+            names.update(missing)
     return added
 
 

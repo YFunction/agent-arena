@@ -184,6 +184,22 @@ def main(argv: list[str] | None = None) -> int:
     student_url = f"{base}/s/{session['token']}"
     app_url = f"{student_url}/app"
 
+    # 本机预览也开一个能登录的账号（口令随机生成、只打印在窗口里）；
+    # 已有同名账号就沿用原口令，不覆盖。
+    from arena import auth  # noqa: PLC0415
+    login_account = None
+    conn = ctx["conn_factory"]()
+    try:
+        if auth.get_account(conn, args.user) is None:
+            try:
+                pwd = auth.generate_password()
+                auth.create_account(conn, args.user, pwd, display_name=args.user)
+                login_account = (args.user, pwd)
+            except auth.AuthError:
+                login_account = None
+    finally:
+        conn.close()
+
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if not _wait_until_up(f"{base}/healthz"):
         print(f"服务没起来（{base}/healthz 连不上）")
@@ -202,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f" 工作台   {app_url}    （React 界面，直接读真实数据）")
     else:
         print(" 工作台   未构建（cd web; npm ci; npm run build）")
+    print(f" 登录页   {base}/login" + (f"    （账号 {login_account[0]} / 口令 {login_account[1]}）"
+                                     if login_account else ""))
     print(f" 做题页   {student_url}")
     print(f" 刷题区   {student_url}/problems    （按知识点分板块的题库）")
     print(f" 报告页   {student_url}/report    （自己交卷后才有内容）")

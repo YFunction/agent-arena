@@ -232,6 +232,7 @@
   .apple-sidebar__link:hover { background: var(--color-bg-subtle); color: var(--color-text-primary); }
   .apple-sidebar__link[aria-current="page"] { color: var(--color-accent); font-weight: var(--weight-semibold); }
   .apple-sidebar__link--meta { color: var(--color-text-tertiary); font-size: 12px; }
+  .apple-sidebar__link--account { box-sizing: border-box; text-decoration: none; display: block; }
 }
 
 .apple-card {

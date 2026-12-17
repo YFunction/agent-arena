@@ -46,8 +46,8 @@ def db(tmp_path):
 
 # --- 地基：建表、外键、真的落了盘 -------------------------------------------------
 
-def test_init_db_is_idempotent_and_creates_eighteen_tables(tmp_path):
-    """建表两次不报错、表齐十八张、结构版本可读。
+def test_init_db_is_idempotent_and_creates_twenty_tables(tmp_path):
+    """建表两次不报错、表齐二十张、结构版本可读。
 
     **现状锁，改一次反转一次**：round-88（B-07c）7 → 8 张，round-90（B-04b）→ 9 张，
     round-91（B-04d）只加列不加表（v4），round-92 加 `reappraisals` → 10 张（v5），
@@ -56,7 +56,8 @@ def test_init_db_is_idempotent_and_creates_eighteen_tables(tmp_path):
     → 14 张（v8，托管会话：过程记录存服务端），2026-11-27 加 `recalls`
     → 15 张（v10，费曼复述原文）；2026-12-03 加 `user_skill_deadlines`
     → 16 张（v11，A 线，每人每技能的截止；B-09b ①）；2026-12-02 加
-    `practice_links` → 17 张（v12），加 `session_hints` → 18 张（v13）。
+    `practice_links` → 17 张（v12），加 `session_hints` → 18 张（v13）；
+    2026-12-17 登录页加 `user_accounts` / `login_sessions` → 20 张（v14）。
     锁的**不是数字本身**，而是「`init_db()` 会顺带把版本抬到 `SCHEMA_VERSION`」——
     表建了而版本没抬，才是真故障（半迁移）。
     """
@@ -68,9 +69,10 @@ def test_init_db_is_idempotent_and_creates_eighteen_tables(tmp_path):
             "user_skill_states", "review_items", "mastery_snapshots",
             "arbitration_queue", "reappraisals", "unrecoverable_marks",
             "appeals", "sessions", "session_calls", "recalls", "practice_links",
-            "session_hints", "user_skill_deadlines"} <= names
-    assert len({n for n in names if not n.startswith("sqlite_")}) == 18
-    assert store.schema_version(conn) == store.SCHEMA_VERSION == 13
+            "session_hints", "user_skill_deadlines",
+            "user_accounts", "login_sessions"} <= names
+    assert len({n for n in names if not n.startswith("sqlite_")}) == 20
+    assert store.schema_version(conn) == store.SCHEMA_VERSION == 14
     cols = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
     assert "artifacts" in cols
     assert "scoring_version" in cols, "v9：判分规则版本要能按列查"
@@ -91,8 +93,8 @@ def test_v10_database_upgrades_through_v13_without_changing_existing_rows(tmp_pa
     assert result["added_tables"] == ["practice_links"]
     assert store.schema_version(conn) == 12
     result = store.migrate(conn)
-    assert result["added_tables"] == ["session_hints"]
-    assert store.schema_version(conn) == 13
+    assert result["added_tables"] == ["session_hints", "user_accounts", "login_sessions"]
+    assert store.schema_version(conn) == 14
     conn.close()
 
 
@@ -101,6 +103,7 @@ def test_migration_step_tables_lock_version_semantics():
     assert store.MIGRATION_STEPS[11][1] == ("user_skill_deadlines",)
     assert store.MIGRATION_STEPS[12][1] == ("practice_links",)
     assert store.MIGRATION_STEPS[13][1] == ("session_hints",)
+    assert store.MIGRATION_STEPS[14][1] == ("user_accounts", "login_sessions")
 
 
 def test_legacy_b_layout_without_deadlines_is_reconciled_by_table_name(tmp_path):
@@ -126,7 +129,7 @@ def test_legacy_b_layout_without_deadlines_is_reconciled_by_table_name(tmp_path)
     )}
     assert {"user_skill_deadlines", "practice_links", "session_hints"} <= names
     assert action["added_tables"][0] == "user_skill_deadlines"
-    assert store.schema_version(conn) == 13
+    assert store.schema_version(conn) == 14
     conn.close()
 
 
@@ -146,8 +149,9 @@ def test_legacy_b_v12_layout_with_hints_still_gets_deadlines(tmp_path):
         "SELECT name FROM sqlite_master WHERE type = 'table'"
     )}
     assert {"user_skill_deadlines", "practice_links", "session_hints"} <= names
-    assert action["added_tables"] == ["user_skill_deadlines", "session_hints"]
-    assert store.schema_version(conn) == 13
+    assert action["added_tables"] == ["user_skill_deadlines", "session_hints",
+                                      "user_accounts", "login_sessions"]
+    assert store.schema_version(conn) == 14
     conn.close()
 
 

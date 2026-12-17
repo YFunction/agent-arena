@@ -1,9 +1,11 @@
 # 数据模型 v0.1（M-1 第 2 步）
 
-> 状态：**v0.9（2026-12-08 / 双轨 schema 编号对账。`SCHEMA_VERSION` 仍为 13，但版本号含义
-> 按 A 线 main 统一：v11 = `user_skill_deadlines`（A 线，见 §5.9），v12 = `practice_links`，
-> v13 = `session_hints`。双轨旧库若版本号已到、对应表却缺失，由
-> `store._reconcile_legacy_b_layout()` 按真实表名补齐；迁移仍是单向。旧表一个字段没动、没删。
+> 状态：**v0.10（2026-12-17 / 登录页：`SCHEMA_VERSION` 13→14。新增第十九、二十张表
+> `user_accounts`（账号 + scrypt 口令哈希）与 `login_sessions`（服务端可撤销的登录态），
+> 见 §2 末两节。只加表，旧表一个字段没动、没删；token 链接与 `/tools/` 那条线不受影响。
+> 上一版：**v0.9（2026-12-08 / 双轨 schema 编号对账。`SCHEMA_VERSION` 13：v11 = `user_skill_deadlines`
+> （A 线，见 §5.9），v12 = `practice_links`，v13 = `session_hints`。双轨旧库若版本号已到、
+> 对应表却缺失，由 `store._reconcile_legacy_b_layout()` 按真实表名补齐；迁移仍是单向。
 > 上一版：**v0.8（2026-12-03 / B-09b ①：`SCHEMA_VERSION` 12→13。新增第十八张表
 > `user_skill_deadlines`（每人每技能的截止，见 §5.9）。旧表一个字段没动、没删；
 > 排程的截止因子从「只有接口、没有数据」变成「有表、但录入口未做 ⇒ 真实库通常仍是 0 行」。
@@ -142,6 +144,7 @@
 > PracticeLink。它只记录“从哪份会话/复习项领取了哪道题”，不存成绩，也不改变
 > `Submission`、`ReviewItem` 或掌握度的判定口径。旧库由 `store.migrate()` 从 v10 增量升级。
 > 同日 v13 新增 `session_hints`：每个会话每级提示只领取一次，保存当时看到的文字快照。
+> 2026-12-17（v14）新增 `user_accounts` / `login_sessions`：登录页的账号与服务端登录态。
 
 ### PracticeLink（练习来源，v12）
 
@@ -685,6 +688,30 @@
 截止因子照旧弃权——**表存在不等于数据存在**，对外措辞仍按
 「四因子框架、三因子已接数据、截止留接口」说。
 
+### UserAccount（账号，v14）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| user_id | TEXT PK FK→User | 与 `users.user_id` 同一人；默认等于规范化后的登录名 |
+| username | TEXT UNIQUE | 登录名（小写规范化；不区分大小写） |
+| password_hash | TEXT | `scrypt$n$r$p$salt$hash`，不存明文 |
+| created_at / updated_at | DATETIME | 开通 / 最近改口令 |
+
+账号是"登录页"的人机身份；学习记录仍以 `user_id` 归并。没有账号的老用户（如 `preview`）
+照旧可用 token 链接访问，登录页与 token 路是并行的。
+
+### LoginSession（登录态，v14）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| token | TEXT PK | 浏览器 cookie（`arena_login`，HttpOnly + SameSite=Lax）里的随机串 |
+| user_id | TEXT FK→User | 这个登录态属于谁 |
+| created_at / expires_at | DATETIME | 默认 30 天；过期在读取时顺手删除 |
+
+退出登录删一行、改密码删该用户全部行——服务端可撤销，不是"签名 cookie 知道密钥就能伪造"。
+登录成功后服务端把用户换成他的工作台链接（最早一条 session；没有就用默认题补开一条），
+303 到 `/s/<token>/app`。
+
 ## 3. 关系一览
 
 ```
@@ -694,6 +721,8 @@ User ──1:N── Submission ──N:1── Task ──N:1── Skill（pri
   │                └─ source_submission_id ←─────┼── ReviewItem ──N:1── Skill
   └──1:N── UserSkillState ──N:1── Skill          └── ErrorPattern ──N:N── Skill（mapped_skill_ids）
   └──1:N── UserSkillDeadline ──N:1── Skill（每人每技能的截止，v11（A 线） / B-09b）
+  ├──1:1── UserAccount（登录名 + 口令哈希，v14）
+  └──1:N── LoginSession（登录态，v14）
 ```
 
 一次闭环的数据流：提交 → Submission（trace+分数+检出模式）→ detected_patterns ∘ mapped_skill_ids 定位技能缺口 → 初始化/更新 UserSkillState 卡片（fsrs_rating）→ 生成 ReviewItem（due）→ 排程层读 due 集合 + 卡片 + 历史产出建议排期（§5.3：四因子加权，三因子有数据、截止弃权）。
