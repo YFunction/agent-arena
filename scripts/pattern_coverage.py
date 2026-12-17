@@ -59,7 +59,13 @@ VOCAB = ROOT / "docs" / "error-patterns-v0.yaml"
 # + 形态 `slow_repeat`：Agent 侧收尾重拉两次第 1 页，2 秒时限下必然越界）。
 # 白名单因此回到空。**机制留着不删**：下一条新码进来时空转必须显式登记理由，
 # 这个空 dict 就是"当前一条都不许空转"的那句声明。
-KNOWN_GAPS: dict[str, str] = {}
+KNOWN_GAPS: dict[str, str] = {
+    # 2026-12-16：ungrounded_answer 不是任何执行器缺陷形态的产物，而是 build_report 在
+    # 计分前把「答案对但过程无据」的 R2 强制改判 fail 得到的（见 diagnosis_report
+    # ._apply_grounding_rewrite）。参考 Agent 的 flaw 清单里没有「不取数直接猜答案」这种
+    # 作弊形态；对抗样本与判据钉在 tests/test_grading_attack_probe.py。
+    "ungrounded_answer": "报告层强制改写 R2 产生（过程无据），不是执行器缺陷形态；对抗样本另见 test_grading_attack_probe",
+}
 
 
 def _vocab_ids() -> list[str]:

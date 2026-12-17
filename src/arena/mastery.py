@@ -146,6 +146,10 @@ class Evidence:
     # 缺过程（B-04i 甲）：题要过程而这次没收到 ⇒ 整份不计入。
     # **不塞进 gate_status**：那是门禁三态词表，排程层按它读；缺过程不是门禁判定。
     process_missing: bool = False
+    # 判定可信度（2026-12-16，报告 `verification.level`）：只有 `verified`（平台账本 +
+    # 时序无矛盾）计入掌握度；`reference`（自报未对账 / 时序矛盾）与 `insufficient`
+    # 不推进 P。旧报告没有该字段时按 `verified`（旧口径）处理，不追溯改历史。
+    verification_level: str = "verified"
 
     @property
     def counts(self) -> bool:
@@ -178,6 +182,7 @@ class Evidence:
             "counted_weight": _round(self.counted_weight),
             "gate_status": self.gate_status,
             "process_missing": self.process_missing,
+            "verification_level": self.verification_level,
             "ignored": [i.to_dict() for i in self.ignored],
         }
 
@@ -243,6 +248,30 @@ def skill_evidence(report: dict, skill_id: str, *, at: str | None = None) -> Evi
         raise MasteryError(f"{submission_id} 缺 process_fact.missing（布尔），无法判断过程是否收到")
     process_missing = process["missing"]
 
+    # 判定可信度（2026-12-16）：报告 `verification.enters_mastery=false` ⇒ 整份不计入。
+    # 缺失（旧报告 / 手写最小报告）按旧口径 `verified` 处理，不补默认值、不追溯。
+    verification = report.get("verification")
+    verification_level = "verified"
+    unverified = False
+    if verification is not None:
+        if not isinstance(verification, dict) or not isinstance(verification.get("enters_mastery"), bool):
+            raise MasteryError(
+                f"{submission_id} 的 verification.enters_mastery 缺失或非布尔——无法判断这份判定能否计入掌握度"
+            )
+        level = verification.get("level")
+        if verification["enters_mastery"]:
+            if level != "verified":
+                raise MasteryError(
+                    f"{submission_id} 的 verification 自相矛盾：level={level!r} 却 enters_mastery=true"
+                )
+        else:
+            if level not in ("reference", "insufficient"):
+                raise MasteryError(
+                    f"{submission_id} 的 verification 自相矛盾：level={level!r} 却 enters_mastery=false"
+                )
+            verification_level = level
+            unverified = True
+
     passed = counted = 0.0
     ignored: list[Ignored] = []
     for a in report.get("assertions") or []:
@@ -263,6 +292,10 @@ def skill_evidence(report: dict, skill_id: str, *, at: str | None = None) -> Evi
             # 在 ignored 里计两次；`Evidence.process_missing` 仍为 True，审计信息不丢。
             reason = "voided" if exclude_voided else "process_missing"
             ignored.append(Ignored(str(a.get("id")), f"{reason}:state={state}"))
+            continue
+        if unverified:
+            # 判定不可信（参考结果 / 证据不足）：产物判定照留，但不推动掌握度。
+            ignored.append(Ignored(str(a.get("id")), f"unverified:state={state}"))
             continue
         if not rule["counts_toward_mastery"]:
             ignored.append(Ignored(str(a.get("id")), f"not_counted:state={state}"))
@@ -286,6 +319,7 @@ def skill_evidence(report: dict, skill_id: str, *, at: str | None = None) -> Evi
         ignored=tuple(ignored),
         gate_status=gate_status,
         process_missing=process_missing,
+        verification_level=verification_level,
     )
 
 
@@ -442,8 +476,22 @@ def replay(
             raise MasteryError(
                 f"{ev.submission_id} 标记缺过程却有 {ev.counted_weight} 计入权重——口径冲突"
             )
+        if ev.verification_level not in ("verified", "reference", "insufficient"):
+            raise MasteryError(
+                f"{ev.submission_id} 的 verification_level={ev.verification_level!r} 不在三档里"
+            )
+        if ev.verification_level != "verified" and ev.counts:
+            raise MasteryError(
+                f"{ev.submission_id} 的判定不可信（{ev.verification_level}）却有 "
+                f"{ev.counted_weight} 计入权重——口径冲突"
+            )
         if not ev.counts:
-            reason = "process_missing" if ev.process_missing else "no_counted_assertion"
+            if ev.process_missing:
+                reason = "process_missing"
+            elif ev.verification_level != "verified":
+                reason = "unverified"
+            else:
+                reason = "no_counted_assertion"
             skipped.append(Skipped(ev.submission_id, ev.at, reason))
             continue
         c = ev.c

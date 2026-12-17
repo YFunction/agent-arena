@@ -56,6 +56,8 @@ FIELD_LABELS: dict[str, str] = {
     "offset": "翻页游标",
     "root_cause": "根因",
     "offending_line": "出错行号",
+    # 第四套骨架（2026-12-13）：产物里要写明"这份资料是哪来的"。
+    "source_doc": "出处",
 }
 
 # 断言类型的中文叫法。页面用它当每一条的标题——原来的标题是 `R2_report_correct`，
@@ -192,6 +194,17 @@ def _step_facts(a: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _grounding_facts(a: Mapping[str, Any]) -> dict[str, Any]:
+    """R2 过程无据：只取改写时写入的 grounding.kind（no_fetch / partial_fetch）。"""
+    grounding = _extra(a).get("grounding")
+    if not isinstance(grounding, Mapping):
+        raise NoteError("证据里没有 grounding，拼不出「结论无依据」这一句")
+    kind = str(grounding.get("kind") or "")
+    if kind not in ("no_fetch", "partial_fetch"):
+        raise NoteError(f"grounding.kind={kind!r} 不认识")
+    return {"kind": kind}
+
+
 def _param_facts(a: Mapping[str, Any]) -> dict[str, Any]:
     """参数类：取第一条违规（报告与页面都只讲最靠前那一条），另给总条数。"""
     violations = _observed(a).get("violations") or ()
@@ -227,6 +240,7 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "empty_output_file": _file_facts,
     "wrong_valid_count": lambda a: _diff_facts(a, "valid_count"),
     "wrong_total_amount": lambda a: _diff_facts(a, "total_amount"),
+    "ungrounded_answer": _grounding_facts,
     "report_missing_field": _missing_facts,
     "wrong_root_cause": lambda a: _diff_facts(a, "root_cause"),
     "wrong_offending_line": lambda a: _diff_facts(a, "offending_line"),
@@ -240,6 +254,12 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "pagination_incomplete": _step_facts,
     "no_clarification": _step_facts,
     "clarified_too_late": _step_facts,
+    # 第四套骨架（2026-12-13）：与上面两条同源——都读 R7 的 matched/total 步数，
+    # 只是"一次都没取"与"取晚了"两件事。
+    "no_recall": _step_facts,
+    "recalled_too_late": _step_facts,
+    # 出处写错：与 wrong_valid_count 同形（按字段名取一条 diff）。
+    "wrong_source_doc": lambda a: _diff_facts(a, "source_doc"),
     "param_out_of_schema": _param_facts,
     "param_missing_required": _param_facts,
     "param_type_mismatch": _param_facts,

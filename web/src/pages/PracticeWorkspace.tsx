@@ -97,6 +97,67 @@ export const PracticeWorkspace: React.FC<{
       </Card>
 
       <Card>
+        <h2 style={{ fontSize: 16, marginBottom: 8 }}>让助手真的动手：先看两件事</h2>
+        <p style={{ margin: '0 0 12px', fontSize: 14 }}>
+          选哪条路只看两件事——它会不会自己发请求；它够不够得着这台机器。
+        </p>
+        {/* 两件条件是并列的，不是「装在哪」的粗分：装在本机但不会调任意网址的聊天客户端，
+            和跑在云上、会发请求却进不来 127.0.0.1 的助手，都不是「直连」那一格。 */}
+        <div className="fork-grid">
+          <article className="fork-cell">
+            <p className="fork-when">会发请求 · 够得着</p>
+            <p className="fork-who">装在你电脑上的助手：Cursor、Claude Code、通义灵码、WorkBuddy 这类</p>
+            <a className="fork-do" href={`${sessionUrl}/prompt.txt`} target="_blank" rel="noreferrer">下载给 AI 的那段话</a>
+            <p className="fork-note">把文件交给它，它自己调；调完回来点「交卷」。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">会发请求 · 够不着</p>
+            <p className="fork-who">跑在云上的助手：会发请求，但进不来你这台机器</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
+            <p className="fork-note">它说调什么，你贴进去；贴一条也行，整段清单一次贴完也行。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">不会发请求 · 够得着</p>
+            <p className="fork-who">装在你电脑上的聊天客户端：能聊天，但不会自己调工具</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
+            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">不会发请求 · 够不着</p>
+            <p className="fork-who">网页版聊天：豆包、DeepSeek 的网页</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
+            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
+          </article>
+        </div>
+        <p className="fork-foot">不管走哪条，调用都由服务器记账；做完了回这一页点「交卷」。</p>
+      </Card>
+
+      {data.task.judges.length > 0 && (
+        <Card>
+          <h2 style={{ fontSize: 16, marginBottom: 8 }}>判分会看这几条</h2>
+          <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.8 }}>
+            {data.task.judges.map(text => <li key={text}>{text}</li>)}
+          </ul>
+          <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: '8px 0 0' }}>
+            判的是产物和调用过程，不是点了多少次。文案与报告页同一份，不在这里另写一套。
+          </p>
+        </Card>
+      )}
+
+      <Card>
+        <h2 style={{ fontSize: 16, marginBottom: 8 }}>想在自己的编辑器里做</h2>
+        <p style={{ margin: 0, fontSize: 14 }}>
+          不必在这个页面点。终端跑下面这条，它会起本地工具服务并打印工具地址、可复制的调用示例：
+        </p>
+        <pre style={{ margin: '10px 0 0', padding: '10px 12px', background: 'var(--color-code-bg)', color: 'var(--color-code-text)', borderRadius: 8, fontSize: 12, lineHeight: 1.6, overflowX: 'auto' }}>
+{`PYTHONPATH=src python -m arena.lab --task ${data.task.task_id} --log my-run.jsonl`}
+        </pre>
+        <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: '8px 0 0' }}>
+          跑完用 <code>--from-log my-run.jsonl --report report.html</code> 直接出与报告页同一份判分结果。
+        </p>
+      </Card>
+
+      <Card>
         <h2 style={{ fontSize: 16, marginBottom: 8 }}>工具调用</h2>
         <p style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>工具调用会计入次数（已用 {data.session.used} / {data.session.max_calls}）。点击一次只发一次。</p>
         <div className="tool-list">

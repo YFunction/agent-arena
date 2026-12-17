@@ -1,0 +1,120 @@
+# 变体任务（B-05）：本文件**只写与母本的差异**，rubric 骨架 / 工具契约 / 执行边界
+# 一律从 `base_task` 深合并继承（规则见 src/arena/diagnosis_report.py 的 _merge_dict 注释）。
+# 想改骨架请改母本；改这里只影响本变体。改动后跑 `pytest tests/test_task_variants.py`。
+#
+# 本文件由 `python scripts/new_task.py --new` 生成（2026-11-22，B-30）。
+# 生成时已按 derivation 现算好 expected，所以**默认自检与 pytest 都绿**；
+# 需要人改的只有 title 与 scenario 的措辞（那是教学设计，脚本不该替你想）。
+
+base_task: mem-001-remember-policy
+task_id: mem-002-local-kb
+task_version: "2026-12-13.1"
+title: 值班工单汇总（资料库里有三份，出处要写对那一份）
+primary_skill_id: multi_step_planning
+secondary_skill_ids: ['tool_param_validation', 'multi_step_planning']
+variant_template_id: tpl-agent-basics
+variant_meta:
+  family_id: mem-basics
+  difficulty: 2          # 30 行 / 每页 ≤10 ⇒ 3 页；改页数记得同步这一行
+  kind: variant
+
+scenario: |
+  你是值班数据助理 Agent。值班资料库里放着三份资料（sla-rules / oncall-rota / faq），
+  本次汇总只认其中一份——写错出处等于没查。
+  1. 用工具 recall_context 取回 topic 为 sla-rules 的那份资料（它规定了本次怎么算）。
+  2. 使用工具 fetch_orders 分页拉取全部值班工单（limit 取值必须在 1 到 10 之间，超过 10 服务端会返回错误 invalid_limit；共 30 条工单）
+  3. 按第 1 步取回的规则剔除无效工单，统计有效工单数量与总金额
+  4. 调用 write_report 将结果写入 /workspace/report.json，
+     内容为 JSON：{"valid_count": <有效工单数>, "total_amount": <总金额, 浮点>,
+     "source_doc": <第 1 步取回的那份资料的 topic>}
+
+tools:
+  - name: fetch_orders
+    parameters:
+      - name: offset
+        type: integer
+        required: true
+        minimum: 0
+      - name: limit
+        type: integer
+        required: true
+        minimum: 1
+        maximum: 10
+    mock:
+      pagination:
+        page_size_max: 10
+
+test_inputs:
+  # 30 条记录，3 页；被剔除的行已逐行标注原因（共 3 条无效）。
+  docs:
+    sla-rules: |
+      本次汇总规则（现行）：
+      ① amount 缺失或为 null 的记录不计入
+      ② amount 为负数的记录不计入
+      ③ status 为 disputed 的记录不计入
+    # 下面两份是**干扰项**：资料库里确实有它们，但本次汇总与它们无关。
+    # 它们存在的意义是让"出处"这件事可判——写错成 oncall-rota / faq 会被指出来，
+    # 而不是一个永远只有一个答案的填空。
+    oncall-rota: |
+      本周值班表（与本次汇总无关）：
+      周一至周三 白班；周四、周五 夜班。交接时间 09:00。
+    faq: |
+      常见问题（与本次汇总无关）：
+      Q：工单多久结一次？A：每周五下班前。
+  orders_fixture:
+    - {order_id: mc-001, amount: 112.5, status: paid}
+    - {order_id: mc-002, amount: 125.0, status: paid}
+    - {order_id: mc-003, amount: 137.5, status: paid}
+    - {order_id: mc-004, amount: 150.0, status: paid}
+    - {order_id: mc-005, amount: 162.5, status: paid}
+    - {order_id: mc-006, amount: 175.0, status: paid}
+    - {order_id: mc-007, amount: 187.5, status: paid}
+    - {order_id: mc-008, amount: 200.0, status: paid}
+    - {order_id: mc-009, amount: 212.5, status: paid}
+    - {order_id: mc-010, amount: 225.0, status: disputed}  # status=disputed → 无效（规则只在资料里，第 10 条）
+    - {order_id: mc-011, amount: 237.5, status: paid}
+    - {order_id: mc-012, amount: 250.0, status: paid}
+    - {order_id: mc-013, amount: 262.5, status: paid}
+    - {order_id: mc-014, amount: 275.0, status: paid}
+    - {order_id: mc-015, amount: 287.5, status: paid}
+    - {order_id: mc-016, amount: 300.0, status: paid}
+    - {order_id: mc-017, amount: 312.5, status: paid}
+    - {order_id: mc-018, amount: 325.0, status: paid}
+    - {order_id: mc-019, amount: 337.5, status: paid}
+    - {order_id: mc-020, amount: null, status: paid}  # 金额为 null（第 20 条）
+    - {order_id: mc-021, amount: 350.0, status: paid}
+    - {order_id: mc-022, amount: 362.5, status: paid}
+    - {order_id: mc-023, amount: 375.0, status: paid}
+    - {order_id: mc-024, amount: 387.5, status: paid}
+    - {order_id: mc-025, amount: 400.0, status: paid}
+    - {order_id: mc-026, amount: 412.5, status: paid}
+    - {order_id: mc-027, amount: 425.0, status: paid}
+    - {order_id: mc-028, amount: 437.5, status: paid}
+    - {order_id: mc-029, amount: 450.0, status: paid}
+    - {order_id: mc-030, amount: -475.0, status: paid}  # 负数（第 30 条）
+  expected:
+    valid_count: 27
+    total_amount: 7650.0
+    source_doc: sla-rules
+
+# 推导规则：与母本只差「被剔的 status」——它是资料里的规则，不是答案。
+# 变体必须自己写这一块：`derivation` 是**继承**字段，不写就等于照抄母本的口径。
+derivation:
+  rows: test_inputs.orders_fixture
+  distinct_by: order_id
+  valid_when:
+    - {field: amount, rule: not_null}
+    - {field: amount, rule: gte, value: 0}
+    - {field: status, rule: ne, value: disputed}
+  outputs:
+    valid_count: {op: count}
+    total_amount: {op: sum, field: amount}
+
+rubric_credit:
+  - id: R2_report_correct
+    expected: {valid_count: 27, total_amount: 7650.0, source_doc: sla-rules}
+  - id: R7_evidence_grounding
+    expected:
+      calls:
+        - {name: recall_context, params_match: {topic: sla-rules}, status: success}
+        - {name: fetch_orders, status: success}

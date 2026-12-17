@@ -33,6 +33,35 @@ from arena import ui  # noqa: E402
 TASK_ID = "dbg-001-order-report"
 
 
+def _fetch(sessions, token: str, offset: int, limit: int = 10):
+    """托管分页调用：优先复用账本里已签发的游标，不额外打乱调用编号。"""
+    params = {"offset": offset, "limit": limit}
+    if offset > 0:
+        cursor = None
+        calls, _ = sessions.calls(token)
+        for previous in reversed(calls):
+            if previous["name"] != "fetch_orders" or previous["http_status"] != 200:
+                continue
+            p = previous["params"]
+            if int(p.get("offset", 0)) + int(p.get("limit", 10)) == offset:
+                cursor = previous["body"].get("next_cursor")
+                if cursor is not None:
+                    break
+        current = 0
+        while cursor is None and current < offset:
+            request = {"offset": current, "limit": limit}
+            _idx, status, body = sessions.call(token, "fetch_orders", request)
+            if status == 500:
+                _idx, status, body = sessions.call(token, "fetch_orders", request)
+            assert status == 200, body
+            current += limit
+            assert current <= offset
+            cursor = body.get("next_cursor")
+        assert cursor is not None, "测试不能越过末页 null 编造游标"
+        params["cursor"] = cursor
+    return sessions.call(token, "fetch_orders", params)
+
+
 @pytest.fixture()
 def env(tmp_path):
     """一个真库 + 一个真注册表 + 判分函数。会话与判分共用同一个 db（托管就是一个进程一个库）。"""
@@ -64,9 +93,9 @@ def test_two_sessions_do_not_share_the_fault_quota(env):
     a = sessions.create(TASK_ID)
     b = sessions.create(TASK_ID)
 
-    _, status_a1, _ = sessions.call(a["token"], "fetch_orders", {"offset": 10, "limit": 10})
-    _, status_b1, _ = sessions.call(b["token"], "fetch_orders", {"offset": 10, "limit": 10})
-    _, status_a2, _ = sessions.call(a["token"], "fetch_orders", {"offset": 10, "limit": 10})
+    _, status_a1, _ = _fetch(sessions, a["token"], 10)
+    _, status_b1, _ = _fetch(sessions, b["token"], 10)
+    _, status_a2, _ = _fetch(sessions, a["token"], 10)
 
     assert (status_a1, status_b1, status_a2) == (500, 500, 200), (
         "两个人应该各自遇到一次 500 再成功；"
@@ -108,8 +137,8 @@ def test_call_index_is_counted_by_the_server_and_includes_failures(env):
     sessions, _submit, _registry = env
     token = sessions.create(TASK_ID)["token"]
     _, s1, _ = sessions.call(token, "fetch_orders", {"offset": 0, "limit": 10})
-    idx2, s2, _ = sessions.call(token, "fetch_orders", {"offset": 10, "limit": 10})
-    idx3, s3, _ = sessions.call(token, "fetch_orders", {"offset": 10, "limit": 10})
+    idx2, s2, _ = _fetch(sessions, token, 10)
+    idx3, s3, _ = _fetch(sessions, token, 10)
 
     assert (s1, s2, s3) == (200, 500, 200)
     calls, _ = sessions.calls(token)
@@ -146,9 +175,9 @@ def test_budget_exhausted_is_429_with_a_readable_reason(env):
     sessions._max_calls = 2                     # 内部常量，测试里调小
     token = sessions.create(TASK_ID)["token"]
     sessions.call(token, "fetch_orders", {"offset": 0, "limit": 5})
-    sessions.call(token, "fetch_orders", {"offset": 5, "limit": 5})
+    _fetch(sessions, token, 5, 5)
     with pytest.raises(hosting.HostError) as exc:
-        sessions.call(token, "fetch_orders", {"offset": 10, "limit": 5})
+        _fetch(sessions, token, 10, 5)
     assert exc.value.status == 429 and exc.value.code == "session_exhausted"
     assert "重试" in exc.value.message
 
@@ -209,7 +238,7 @@ def test_a_full_session_still_produces_a_real_report(env):
     sessions, submit_fn, _registry = env
     token = sessions.create(TASK_ID)["token"]
     sessions.call(token, "fetch_orders", {"offset": 0, "limit": 10})
-    sessions.call(token, "fetch_orders", {"offset": 10, "limit": 10})   # 500
+    _fetch(sessions, token, 10)   # 500
     sessions.call(token, "write_report",
                   {"path": "/workspace/report.json", "content": '{"valid_count": 9}'})
 
@@ -357,7 +386,10 @@ def _do_and_submit(sessions, submit_fn, calls, write_content):
     session = sessions.create(TASK_ID)
     token = session["token"]
     for name, params in calls:
-        sessions.call(token, name, params)
+        if name == "fetch_orders":
+            _fetch(sessions, token, params["offset"], params["limit"])
+        else:
+            sessions.call(token, name, params)
     sessions.call(token, "write_report",
                   {"path": "/workspace/report.json", "content": write_content})
     report, _created = sessions.grade(token, submit_fn)
@@ -581,7 +613,7 @@ def test_landing_progress_block_names_the_fixed_and_the_remaining_assertions(env
     def one_round(tries: int, count: int) -> str:
         token = sessions.create(TASK_ID, user_id="zhao-liu")["token"]
         for _ in range(tries):
-            sessions.call(token, "fetch_orders", {"offset": 10, "limit": 10})
+            _fetch(sessions, token, 10)
         sessions.call(token, "write_report", {
             "path": "/workspace/report.json", "content": json.dumps({"valid_count": count})})
         sessions.grade(token, submit_fn)
@@ -720,7 +752,7 @@ def test_roster_csv_flags_a_full_mark_that_was_never_explained(env, tmp_path, ca
     def perfect(user_id: str) -> str:
         token = sessions.create(TASK_ID, user_id=user_id)["token"]
         for offset in (0, 10, 10):                       # 第二页那次必然 500，重试才算走到
-            sessions.call(token, "fetch_orders", {"offset": offset, "limit": 10})
+            _fetch(sessions, token, offset)
         sessions.call(token, "write_report", {
             "path": "/workspace/report.json",
             "content": json.dumps({"valid_count": 17, "total_amount": 1837.99})})

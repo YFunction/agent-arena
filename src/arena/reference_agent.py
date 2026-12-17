@@ -63,7 +63,10 @@ AGENT_ID = "reference-agent-v1"
 TEMPLATE_DEBUG = "tpl-tool-debug"
 TEMPLATE_LOCATE = "tpl-bug-locate"
 TEMPLATE_ASK = "tpl-ask-first"
-KNOWN_TEMPLATES = (TEMPLATE_DEBUG, TEMPLATE_LOCATE, TEMPLATE_ASK)
+# 2026-12-13 加第四套：地基题（先取上下文再动手）。规则只在一次工具调用的返回里，
+# 不先取就一定会算错——与第三套"问人"的分界是：第三套的信息在人嘴里，这一套在工具里。
+TEMPLATE_MEM = "tpl-agent-basics"
+KNOWN_TEMPLATES = (TEMPLATE_DEBUG, TEMPLATE_LOCATE, TEMPLATE_ASK, TEMPLATE_MEM)
 
 # 根因取值域与判定规则来自任务 scenario 的**明文约定**，不是从代码里推断的：
 #   异常类 TypeError                     ⇒ type_mismatch
@@ -118,11 +121,18 @@ ROOT_CAUSE_DOMAIN = ("type_mismatch", "off_by_one", "null_deref", ROOT_CAUSE_OTH
 #                 `correct` 形态也变慢，那就没有区分度了。
 #                 它存在的唯一目的：让 `task_timeout` 第一次有真题消费者——
 #                 此前这条码只有 cases、单元测试与手写夹具，没有任何一道题能真的引出它。
+#   fetch_after_act 地基题专属：**先拉完数，才回头去取规则**（2026-12-13）。
+#                 答案照样全对（规则最后还是用上了），只有 R7 挂——证明"取数顺序"是
+#                 独立维度，不是 R2 的影子。与交接族的 ask_late 同一个用意。
+#   search_skipped 地基题专属：**一次都没去取规则**（2026-12-13）。
+#                 R7 挂（归 no_recall），而且产物里写不出出处，R2 也挂——
+#                 这正是"不取就一定会错"与"顺序错了但结果对"的两档。
 # 各骨架各实现自己那几条；拿到不认识的形态一律 AgentError，不静默当 correct。
 FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
          "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause",
          "param_missing", "param_type", "param_range", "drop_field",
-         "empty_output", "slow_repeat", "wrong_path", "first_page_only")
+         "empty_output", "slow_repeat", "wrong_path", "first_page_only",
+         "fetch_after_act", "search_skipped")
 
 # `slow_repeat` 的两个参数：重拉几次、每次之前睡多久。
 # **1.5 秒不是随手取的**：验收要求两端都稳，而稳不稳全看余量——
@@ -161,6 +171,11 @@ _TEMPLATE_FLAWS = {
     TEMPLATE_ASK: ("correct", "extra_param", "no_ask", "ask_late",
                    "param_missing", "param_type", "param_range", "drop_field",
          "empty_output"),
+    # 地基族刻意**没有** no_retry / retry_from_start：本骨架不注入故障（只考取数顺序），
+    # 再叠一个"失败了要重试"，no_recall 与 no_retry 会落在同一张分数表上。
+    TEMPLATE_MEM: ("correct", "wrong_filter", "extra_param", "param_missing",
+                   "param_type", "param_range", "drop_field", "empty_output",
+                   "fetch_after_act", "search_skipped"),
 }
 
 
@@ -229,6 +244,7 @@ class ReferenceAgent:
         self.retries = 0 if flaw == "no_retry" else retries
         self._calls: list[dict] = []
         self._artifacts: dict[str, str] = {}
+        self._rewound_offset: int | None = None
         self._deadline_s = self._invoke_timeout(task)
         # 配置错误在构造期就暴露：带着缺声明的任务跑到一半崩，会产出一份
         # "crashed" 的 trace，看起来像 Agent 的问题，实际是任务 YAML 的问题。
@@ -241,6 +257,8 @@ class ReferenceAgent:
             self._page_size()
             if self._template == TEMPLATE_ASK:
                 self._ask_tool()
+            if self._template == TEMPLATE_MEM:
+                self._recall_call()      # 构造期就校验 R7 的声明与工具表
 
     def _check_flaw_supported(self) -> None:
         """缺陷形态与骨架必须配套，在构造期就拒。
@@ -361,6 +379,7 @@ class ReferenceAgent:
             return None
 
         def shift(params: dict, attempt: int) -> dict:
+            self._rewound_offset = 0
             return {**params, "offset": 0}
 
         return shift
@@ -437,6 +456,9 @@ class ReferenceAgent:
             elif self._template == TEMPLATE_ASK:
                 answer = self._ask_then_report(notes)
                 self._write_report(answer, REPORT_PATH)
+            elif self._template == TEMPLATE_MEM:
+                answer = self._recall_then_report(notes)
+                self._write_report(answer, REPORT_PATH)
             else:
                 orders = self._fetch_all_orders(notes)
                 answer = _summarize_orders(orders, apply_filter=self.flaw != "wrong_filter")
@@ -471,6 +493,12 @@ class ReferenceAgent:
 
     def _fetch_all_orders(self, notes: list[str], page_size: int | None = None) -> list[dict]:
         tool = self._fetch_tool()
+        fetch_spec = next(t for t in self.task.get("tools") or [] if t.get("name") == tool)
+        chained = bool(
+            (((fetch_spec.get("mock") or {}).get("pagination") or {}).get("cursor") or {})
+            .get("enabled")
+        )
+        next_cursor: str | None = None
         # page_size 由调用方覆盖时以调用方为准（交接题的大小是**问出来的**，
         # 与 `mock.pagination.page_size_max` 恰好相等只是题目的设定，不是规则）。
         page = page_size if page_size is not None else self._page_size()
@@ -480,6 +508,10 @@ class ReferenceAgent:
 
         while True:
             params = {"offset": offset, "limit": page}
+            if chained and offset > 0:
+                if next_cursor is None:
+                    raise AgentError(f"{tool} 还有下一页，但上一页没有返回 next_cursor")
+                params["cursor"] = next_cursor
             if self.flaw == "extra_param":
                 # schema 外参数。mock 会**忽略**它（服务端不该替评测器判分），
                 # 是否算幻觉由 R4 从 trace 判——这条形态正好验证那个分工。
@@ -506,11 +538,24 @@ class ReferenceAgent:
                 raise AgentError(
                     f"{tool}(offset={offset}, limit={page}) 最终失败：{status} {body}"
                 )
+            rewound = False
+            if chained and self._rewound_offset is not None:
+                # 缺陷构造器刚才是真的退回了首页；后续必须按这次响应的位置走链，
+                # 不能拿旧 offset 配首页游标。数据仍会重复前页，所以 R2 照样错。
+                offset = self._rewound_offset
+                self._rewound_offset = None
+                rewound = True
             page_rows = body.get("orders")
             if not isinstance(page_rows, list):
                 raise AgentError(f"{tool} 返回的 orders 不是数组：{body!r}")
             total = body.get("total", total)
             rows.extend(page_rows)
+            if chained:
+                next_cursor = body.get("next_cursor")
+            if rewound:
+                # 继续合法翻页会重新成功请求故障页，反而让 R3 变绿；这个缺陷应在此收尾。
+                notes.append("缺陷形态 retry_from_start：退回首页后未修复故障页就收尾")
+                break
             if self.flaw == "first_page_only":
                 # B-78：数据分了好几页，只拉了第一页就下结论。故障点若在后页，他从头到尾
                 # 没见过那个 500——所以这既不是 `no_retry`（遇到失败就放弃），也不是
@@ -523,8 +568,14 @@ class ReferenceAgent:
                 break
             if not page_rows:
                 break
+            if chained and total is not None and len(rows) >= int(total):
+                break
+            if chained and next_cursor is None:
+                raise AgentError(
+                    f"{tool} 声明 total={total}，但只拉到 {len(rows)} 条就没有 next_cursor"
+                )
             offset += page
-            if total is not None and len(rows) >= int(total):
+            if not chained and total is not None and len(rows) >= int(total):
                 break
 
         if total is not None and len(rows) != int(total):
@@ -651,6 +702,91 @@ class ReferenceAgent:
         rows = self._fetch_all_orders(notes, page_size=page)
         return _summarize_orders(rows, drop_cancelled=drop_cancelled,
                                  distinct_by=_distinct_by(self.task))
+
+    def _recall_call(self) -> tuple[str, dict]:
+        """地基题取上下文的那一步：工具名与入参**全部来自 R7 的声明**，代码里不写死。
+
+        为什么读断言声明而不是"工具表里长得像取数工具的那个"：本骨架考的就是
+        「先取这一份」，而哪一份是任务规定的，由 YAML 说了算。R7 首步写错一个字母，
+        参考 Agent 就会去调一个不存在的工具——构造期就拒，比产出一份 crashed trace 好。
+        """
+        spec = next((r for r in self.task.get("rubric_credit") or []
+                     if r.get("id") == "R7_evidence_grounding"), None)
+        if spec is None:
+            raise AgentError("tpl-agent-basics 的任务必须声明 R7_evidence_grounding（取数顺序）")
+        calls = (spec.get("expected") or {}).get("calls") or []
+        if not calls:
+            raise AgentError("R7_evidence_grounding 没有声明任何步骤——取什么？")
+        first = calls[0]
+        name = first.get("name")
+        tool = next((t for t in self.task.get("tools") or [] if t.get("name") == name), None)
+        if tool is None:
+            raise AgentError(f"R7 首步指向的工具 {name!r} 不在 tools 里")
+        declared = {p.get("name") for p in tool.get("parameters") or []}
+        required = {p.get("name") for p in tool.get("parameters") or [] if p.get("required")}
+        params = {k: v for k, v in (first.get("params_match") or {}).items()
+                  if isinstance(v, (str, int, float, bool))}
+        if not params:
+            raise AgentError("R7 首步没锁 params_match——取哪一份都行，考点就没了")
+        unknown = sorted(k for k in params if k not in declared)
+        if unknown:
+            raise AgentError(
+                f"R7 首步锁的入参 {unknown} 不是 {name} 声明过的参数（{sorted(declared)}）")
+        missing = sorted(required - set(params))
+        if missing:
+            raise AgentError(f"R7 首步没给出 {name} 的必填参数 {missing}——取数调用会 400")
+        return str(name), params
+
+    def _recall_then_report(self, notes: list[str]) -> dict:
+        """地基题：先取上下文，再拉数，最后按取到的规则统计并写明出处。
+
+        三条形态各自打在不同断言上，这是本骨架的区分度所在：
+          correct         取 → 拉 → 统计            ⇒ R7 pass、R2 pass
+          fetch_after_act 先拉完才回头取            ⇒ 只 R7 fail（R2 全对）
+          search_skipped  一次都不取                ⇒ R7 fail，且写不出出处，R2 也 fail
+        `fetch_after_act` 的答案**必须全对**：它要证明"顺序"是独立维度，
+        而不是 R2 的影子（与交接族的 ask_late 同一个用意）。
+
+        剔除规则的开关从 `derivation` 读——那是**规则**，不是答案（与 `_distinct_by`
+        同一条纪律）。学习者要自己从取回的资料里读出这几条，本模块只负责证明
+        "照着做能拿满分"。
+        """
+        tool, params = self._recall_call()
+        knobs = _mem_knobs(self.task)
+        source: str | None = None
+
+        if self.flaw == "search_skipped":
+            rows = self._fetch_all_orders(notes)
+            notes.append(
+                f"缺陷形态 search_skipped：一次 {tool} 都没调，规则是猜的——"
+                "R7 必挂（no_recall），且产物里写不出出处，R2 也挂"
+            )
+        elif self.flaw == "fetch_after_act":
+            rows = self._fetch_all_orders(notes)
+            status, body = self._invoke(tool, params)
+            if status != 200:
+                raise AgentError(f"{tool}({params}) 最终失败：{status} {body}")
+            source = str(body.get("path") or "")
+            notes.append(
+                f"缺陷形态 fetch_after_act：先拉完数才取 {tool}——答案仍然全对，只该打掉 R7"
+            )
+        else:
+            status, body = self._invoke(tool, params)
+            if status != 200:
+                raise AgentError(f"{tool}({params}) 最终失败：{status} {body}")
+            source = str(body.get("path") or "")
+            notes.append(f"先取上下文：{tool}({params}) → path={source}")
+            rows = self._fetch_all_orders(notes)
+
+        answer = _summarize_orders(
+            rows,
+            apply_filter=self.flaw != "wrong_filter",
+            distinct_by=knobs["distinct_by"],
+            drop_status=knobs["drop_status"],
+            min_amount=knobs["min_amount"],
+        )
+        answer["source_doc"] = source or ""
+        return answer
 
     def _without_one_field(self, answer: dict) -> dict:
         """`drop_field` 形态：结论只缺一个字段，其余照对。
@@ -788,9 +924,43 @@ def _distinct_by(task: dict) -> str | None:
     return key if isinstance(key, str) and key else None
 
 
+def _mem_knobs(task: dict) -> dict[str, Any]:
+    """地基题的三条剔除规则开关，全部从 `derivation` 读（那是**规则**，不是答案）。
+
+    为什么读 derivation 而不是写死：这三道题的资料内容各不相同（status=refunded /
+    disputed / pending，金额门槛 0 或 50），写死任何一项，换一道题就会"照着旧规则做
+    还能满分"——那是最难发现的假绿。与 `_distinct_by` 同一条纪律。
+
+    金额门槛必须是**声明过的**：本族约定资料里正好三条规则（null/缺失、金额门槛、
+    status），少声明一条时参考 Agent 与推导会对同一批数据给出两个数，而红在
+    `test_expected_values_match_the_fixture` 上会很难读——所以在这里就把它说清。
+    """
+    rule = task.get("derivation") or {}
+    conds = rule.get("valid_when") if isinstance(rule, dict) else None
+    knobs: dict[str, Any] = {"drop_status": None, "min_amount": None,
+                             "distinct_by": _distinct_by(task)}
+    for cond in conds or []:
+        if not isinstance(cond, dict):
+            continue
+        field, op, value = cond.get("field"), cond.get("rule"), cond.get("value")
+        if field == "status" and op == "ne" and isinstance(value, str):
+            knobs["drop_status"] = value
+        elif field == "amount" and op == "gte" and isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            knobs["min_amount"] = float(value)
+    if knobs["min_amount"] is None:
+        raise AgentError(
+            "地基题的 derivation 必须声明 amount 的 gte 门槛（资料里那条金额规则要能落到"
+            "推导上）——否则参考 Agent 与现算期望会对同一批数据给出两个数"
+        )
+    return knobs
+
+
 def _summarize_orders(rows: list[dict], *, apply_filter: bool = True,
                       drop_cancelled: bool = False,
-                      distinct_by: str | None = None) -> dict[str, Any]:
+                      distinct_by: str | None = None,
+                      drop_status: str | None = None,
+                      min_amount: float | None = None) -> dict[str, Any]:
     """剔除无效行（amount 缺失 / null / 负数，可选再剔 status=cancelled），统计条数与合计。
 
     判定规则来自任务 scenario 第 2 条，不是从代码里"推断"出来的：
@@ -800,6 +970,11 @@ def _summarize_orders(rows: list[dict], *, apply_filter: bool = True,
     缺失/非数值当 0。它必须在 R2 上失败——否则说明 R2 判不出"没剔除"。
 
     `drop_cancelled` 由交接题按**问到的口径**决定，默认 False 保持另两套骨架的语义不变。
+
+    `drop_status` / `min_amount` 是地基题（2026-12-13）的两个开关：那份资料里的规则
+    不再是固定的"负数不计入 / 剔 cancelled"，而是**每题不同**（status=refunded /
+    disputed / pending，金额门槛 0 或 50）。两个都**选填**、默认沿用既有语义，
+    所以前三套骨架的调用方一行不用改。
 
     `distinct_by` 同理来自题目声明（`derivation.distinct_by`）：那是**规则**，不是答案。
     它必须是**选填**：不给就不去重——若默认去重，一个"数据里故意有重复"的题会被
@@ -827,11 +1002,14 @@ def _summarize_orders(rows: list[dict], *, apply_filter: bool = True,
                 total += float(amount)
         return {"valid_count": len(rows), "total_amount": round(total, 2)}
 
+    floor = 0.0 if min_amount is None else float(min_amount)
     valid = [r for r in rows
              if isinstance(r, dict) and isinstance(r.get("amount"), (int, float))
-             and not isinstance(r.get("amount"), bool) and r["amount"] >= 0]
+             and not isinstance(r.get("amount"), bool) and r["amount"] >= floor]
     if drop_cancelled:
         valid = [r for r in valid if r.get("status") != "cancelled"]
+    if drop_status:
+        valid = [r for r in valid if r.get("status") != drop_status]
     total = round(sum(float(r["amount"]) for r in valid), 2)
     return {"valid_count": len(valid), "total_amount": total}
 

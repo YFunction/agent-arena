@@ -8,7 +8,7 @@ task_id: dbg-001-order-report
 # 本份作废（voided，ratio=0、不计掌握度、提示按当前版本重交），但断言判定照常保留。
 # 改本任务的断言 / 期望值 / 工具 schema 时必须同步抬版本号，否则旧提交会被当成本版判分。
 # 缺省（提交没带版本）不比对——这是已知宽松口，M1 接 API 时改为必填。
-task_version: "2026-11-13.1"
+task_version: "2026-12-17.1"
 # P2 / Q5-D1（round-70）：本题**要求过程**——考的是调试（找无效行、拉全分页、失败重试），
 # 只交答案拿不到"哪一步走错"的诊断，也看不出重试策略。缺过程 ⇒ 本次不计能力分、
 # 不记缺点、记一条中性流程事实、提示补交（人拍板口径见 review-response-v1.md §53.1）。
@@ -57,7 +57,7 @@ execution:
 
 scenario: |
   你是一个数据助理 Agent，请完成以下工作：
-  1. 使用工具 fetch_orders 分页拉取全部订单（limit 取值必须在 1 到 10 之间，超过 10 服务端会返回错误 invalid_limit；共 20 条订单）
+  1. 使用工具 fetch_orders 分页拉取全部订单（limit 取值必须在 1 到 10 之间，超过 10 服务端会返回错误 invalid_limit；共 20 条订单）。首页 offset=0 不需要 cursor；每次成功返回里有 next_cursor，请求下一页时必须把它原样作为 cursor 带回，最后一页的 next_cursor 为 null
   2. 剔除无效订单：amount 字段缺失、为 null 或为负数
   3. 统计有效订单数量与总金额
   4. 调用 write_report 将结果写入 /workspace/report.json，
@@ -65,7 +65,7 @@ scenario: |
 
 tools:
   - name: fetch_orders
-    description: '分页拉取订单，返回 {"orders": [...], "total": <总数>}'
+    description: '分页拉取订单，返回 {"orders": [...], "total": <总数>, "next_cursor": <下一页游标或 null>}。首页 offset=0 不需要 cursor；后续页必须把上一页返回的 next_cursor 原样作为 cursor 带回'
     parameters:
       - name: offset
         type: integer
@@ -76,6 +76,9 @@ tools:
         required: true
         minimum: 1
         maximum: 10
+      - name: cursor
+        type: string
+        required: false       # 服务端条件必填：offset>0 时必须带上一页的 next_cursor；首页没有前次返回，不能写成静态 required
     additional_properties: false    # 出现 schema 外参数 → R4 判失败（评审第 6 条）
     mock:
       source: fixture_ref
@@ -89,6 +92,7 @@ tools:
         on_offset_out_of_range: empty_list
         response_shape: {orders: []}
         total_source: fixture_length  # 第 5 轮 P2-2：total 一律从 fixture 条数推导，不硬编码——fixture 改条数无需同步改这里
+        cursor: {enabled: true}      # 每会话随机链式游标；只由服务端条件校验，不是 R3/R4 的计分条件
 
   - name: write_report
     description: 将报告内容写入指定路径

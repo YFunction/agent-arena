@@ -1835,6 +1835,22 @@ def effective_ratio(conn: sqlite3.Connection, submission_id: str) -> float:
     return float(_require(effective_report(conn, submission_id), "score", "ratio"))
 
 
+def effective_passed(conn: sqlite3.Connection, submission_id: str) -> bool:
+    """这份作答当前生效的**通过**判定：满分且判定可信。
+
+    两层缺一不可（2026-12-16 外部裁判后的「分数分层」）：
+      · 产物对：`score.ratio >= 1.0`；
+      · 判定可信：`verification.counts_as_pass` 不为 false。参考结果（自报未对账 /
+        时序矛盾 / 轨迹与故障位不符）即使满分也不算通过。
+    旧报告没有 `verification` 块时按旧口径（只判分数），不追溯。
+    """
+    report = effective_report(conn, submission_id)
+    verification = report.get("verification")
+    if isinstance(verification, dict) and verification.get("counts_as_pass") is False:
+        return False
+    return float(_require(report, "score", "ratio")) >= 1.0
+
+
 
 # ── 复习层的落库（B-08）──────────────────────────────────────────────────────
 # 分工：调度逻辑（rating 映射、due 计算）在 `scheduler.py`，这里只负责"照写、照读"。

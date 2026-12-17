@@ -52,7 +52,7 @@ def _payload(*, submission_id: str, fixture: str = "raw-perfect",
     sub = raw["submission"]
     return {
         "task_id": sub["task_id"],
-        "task_version": "2026-11-13.1",
+        "task_version": "2026-12-17.1",
         "user_id": user_id,
         "agent_id": sub["agent_id"],
         "submission_id": submission_id,
@@ -61,6 +61,7 @@ def _payload(*, submission_id: str, fixture: str = "raw-perfect",
         "invoke": sub.get("invoke"),
         "trace": raw.get("trace"),
         "artifacts": raw.get("artifacts"),
+        "provenance": "session_ledger",   # 夹具提交按平台账本算（历史分析要看计入证据）
     }
 
 

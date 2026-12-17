@@ -71,13 +71,15 @@ export const LiveExperience: React.FC<{
   const unscored = report?.assertions.filter((item) => item.state === 'unscored') ?? [];
   const passed = report?.assertions.filter((item) => item.state === 'pass') ?? [];
   const hasJudgment = failed.length + blocked.length + unscored.length + passed.length > 0;
+  // 判定可信度（与分数分层）：参考结果不给「全部通过」的结论，也不计入掌握度
+  const reference = report?.verification?.level === 'reference';
   // 两种“没判”不能合并成“未判定”：blocked 是流程没跑完（可归因），
   // unscored 是平台缺证据（禁止归因）。分开数、分开写。
   const resultLine = [
     failed.length ? `${failed.length} 项未通过` : '',
     blocked.length ? `${blocked.length} 项没跑完` : '',
     unscored.length ? `${unscored.length} 项证据不足` : '',
-  ].filter(Boolean).join('，') || (passed.length ? '全部通过' : '暂无判定结果');
+  ].filter(Boolean).join('，') || (passed.length ? (reference ? '产物全对，仅作参考' : '全部通过') : '暂无判定结果');
   const issueGroups = ([
     { state: 'fail' as const, label: '未通过', items: failed },
     { state: 'blocked' as const, label: '没跑完', items: blocked },
@@ -107,6 +109,21 @@ export const LiveExperience: React.FC<{
     ...(data.practice.next && reviewCount ? [{ id: 'next', tone: 'next' as const, label: '接下来', title: data.practice.next.title, action: '查看题目', onAction: () => onNavigate('journey') }] : []),
     ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
   ];
+
+  // 同一道题开过几次就有几条会话。按题号去重，保留最新一条并记住次数：
+  // 次数本身是信息（来回做过几轮），重复的题号不是。
+  const recentByTask = (() => {
+    const seen = new Map<string, { task_id: string; submitted: boolean; count: number }>();
+    for (const item of data.dashboard.recent_sessions) {
+      const previous = seen.get(item.task_id);
+      seen.set(item.task_id, {
+        task_id: item.task_id,
+        submitted: item.submitted,
+        count: (previous?.count ?? 0) + 1,
+      });
+    }
+    return [...seen.values()].reverse();
+  })();
 
   const run = async (action: () => Promise<StartedSession>) => {
     setBusy(true);
@@ -170,7 +187,35 @@ export const LiveExperience: React.FC<{
   }, [expandedAssertion, route, data.evidence]);
 
   if (route === 'home') return <div className="live-stack live-dashboard">
-    <TaskDeck cards={homeCards} />
+    {/* 三个数都来自已有接口，不新造统计口径：首页原来只有一张"继续做题"卡，
+        交过卷和没交过卷长得一样，看不出自己练到哪了。 */}
+    <section className="home-glance">
+      <div className="home-glance__cell">
+        <span>最近一次</span>
+        <strong>{data.dashboard.latest_submission ? percent(data.dashboard.latest_submission.score_ratio) : '还没交过卷'}</strong>
+      </div>
+      <div className="home-glance__cell">
+        <span>待复习</span>
+        <strong>{reviewCount ? `${reviewCount} 项` : '没有'}</strong>
+      </div>
+      <div className="home-glance__cell">
+        <span>练过的题</span>
+        <strong>{recentByTask.length} 道</strong>
+      </div>
+    </section>
+    <div className="home-split">
+      <TaskDeck cards={homeCards} />
+      {recentByTask.length > 0 && <section className="home-recent">
+        <h2>最近开过的题</h2>
+        {/* 同一道题开过几次就有几条会话，原样列出来是几条一样的题号。
+            按题号去重、只留最新一条，并写明开过几次——次数本身是信息。 */}
+        <ul>{recentByTask.slice(0, 5).map((item) => <li key={item.task_id}>
+          <code title={item.task_id}>{item.task_id}</code>
+          <span>{item.count > 1 ? `开过 ${item.count} 次 · ` : ''}{item.submitted ? '已交卷' : '未交卷'}</span>
+        </li>)}</ul>
+      </section>}
+    </div>
+    {data.dashboard.skill_states.length === 0 && <p className="home-empty">掌握情况会在你交第一卷之后出现。</p>}
     {data.dashboard.skill_states.length > 0 && <div ref={skillsRef} className={`live-disclosure${skillsOpen ? ' is-open' : ''}`}>
       <button type="button" className="live-disclosure__summary" aria-expanded={skillsOpen} aria-controls="home-skill-list" onClick={() => setSkillsOpen((open) => !open)}>
         <span>掌握情况</span>
@@ -187,12 +232,21 @@ export const LiveExperience: React.FC<{
     {!report ? <Card className="live-empty"><h2>还没有报告</h2><p>完成这道题后再来看。</p><Button onClick={() => onNavigate('workspace')}>继续做题</Button></Card> : <>
       <ReportSummary
         score={report.score.voided || !hasJudgment ? '—' : percent(report.score.ratio)}
-        scoreLabel={report.score.voided ? '本次不计分' : hasJudgment ? '本次得分' : '暂无判定结果'}
+        scoreLabel={report.score.voided ? '本次不计分' : reference ? '产物得分（参考）' : hasJudgment ? '本次得分' : '暂无判定结果'}
         result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
       />
+      <p className="live-feedback">这一页判的是本次的调用序列与写出的产物。</p>
+      <p className="live-feedback">
+        来源：{report.submission.provenance === 'session_ledger'
+          ? '平台账本（每次工具调用由服务端记录）。'
+          : '自报（未对账）——调用记录由提交方提供，平台没有逐条核对过。'}
+      </p>
+      {report.verification &&
+        <p className="live-feedback" role="status"><strong>{report.verification.label}</strong>：{report.verification.note}</p>}
       {report.report_attribution?.counts_toward_mastery === false &&
         <p className="live-feedback" role="status">本次结果不计入掌握度，不能仅凭这次分数判断能力。</p>}
       <VerdictStrip assertions={report.assertions} />
+      {report.annotations?.map((item) => <p key={item.code} className="live-feedback">{item.text}</p>)}
       {issueGroups.map((group) => <section key={group.state} className="live-report-section">
         <h2>{group.label}</h2>
         <div className="live-issue-list">{group.items.map((item) => <details key={item.id} className="live-issue">

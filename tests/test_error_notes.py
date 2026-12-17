@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DBG = ROOT / "tasks" / "dbg-001-order-report.yaml"
 FIX = ROOT / "tasks" / "fix-001-token-expiry.yaml"
 ASK = ROOT / "tasks" / "ask-001-report-handover.yaml"
+MEM = ROOT / "tasks" / "mem-001-remember-policy.yaml"
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +69,9 @@ def cases() -> dict[str, dict]:
     fr2 = next(s for s in dr.load_task(FIX)["rubric_credit"] if s["id"] == "R2_diagnosis_correct")
     fr3 = next(s for s in dr.load_task(FIX)["rubric_credit"] if s["id"] == "R3_retry_evidence")
     ar6 = next(s for s in dr.load_task(ASK)["rubric_credit"] if s["id"] == "R6_ask_before_act")
+    mem_task = dr.load_task(MEM)
+    mr2 = next(s for s in mem_task["rubric_credit"] if s["id"] == "R2_report_correct")
+    mr7 = next(s for s in mem_task["rubric_credit"] if s["id"] == "R7_evidence_grounding")
     dep = {"R1_file_exists": {"state": "pass"}}
 
     results = [
@@ -121,7 +125,39 @@ def cases() -> dict[str, dict]:
             _call(1, "fetch_orders", {"offset": 0, "limit": 20})]}, vocab),
         ae.evaluate_final_status(r5, {"final_status": "crashed"}, vocab),
         ae.evaluate_final_status(r5, {"final_status": "timeout"}, vocab),
+        # 第四套骨架（2026-12-13）：取数顺序的两档（一次都没取 / 取晚了）+ 出处写错。
+        ae.evaluate(mr7, _trace(_call(1, "fetch_orders", {"offset": 0, "limit": 10})), vocab),
+        ae.evaluate(mr7, _trace(
+            _call(1, "fetch_orders", {"offset": 0, "limit": 10}),
+            _call(2, "recall_context", {"topic": "refund-policy"})), vocab),
+        ae.evaluate_json_field_equals(
+            mr2, {"/workspace/report.json":
+                  '{"valid_count": 14, "total_amount": 12281.0, "source_doc": "other-doc"}'},
+            vocab, dep),
     ]
+
+    # 2026-12-16：ungrounded_answer 不是执行器产出的，而是 build_report 在计分前
+    # 按「过程无据」强制改写 R2 得到的。仍然走真实链路造证据，不手写 evidence。
+    guess = dr.load_task(DBG)
+    guess_report_text = '{"valid_count": 17, "total_amount": 1837.99}'
+    guess_sub = {
+        "submission_id": "guess", "task_id": guess["task_id"],
+        "task_git_hash": "deadbee", "task_version": guess["task_version"],
+        "agent_id": "guess-agent", "evaluated_at": "2026-12-16T00:00:00Z",
+    }
+    guess_built = tp.recompute_all(
+        tp.assemble_raw(
+            guess_sub, guess,
+            trace=_trace(_call(1, "write_report", {
+                "path": "/workspace/report.json", "content": guess_report_text})),
+            artifacts={"/workspace/report.json": guess_report_text},
+        ),
+        task=guess,
+    )
+    guess_r2 = next(a for a in dr.build_report(guess, guess_built, vocab)["assertions"]
+                    if a["id"] == "R2_report_correct")
+    assert guess_r2["state"] == "fail" and guess_r2["error_patterns"] == ["ungrounded_answer"]
+    results.append(guess_r2)
 
     out: dict[str, dict] = {}
     for result in results:

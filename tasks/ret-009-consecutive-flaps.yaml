@@ -16,7 +16,7 @@
 # 不该由题库里"故障只失败一次"这个巧合反向决定。
 base_task: dbg-001-order-report
 task_id: ret-009-consecutive-flaps
-task_version: "2026-11-28.1"
+task_version: "2026-12-17.1"
 title: 设备巡检记录核对报告（重试专项 · 连续抖动两次）
 primary_skill_id: failure_retry
 secondary_skill_ids: ['multi_step_planning', 'tool_param_validation']
@@ -29,6 +29,7 @@ variant_meta:
   kind: variant
 
 scenario: |
+  分页规则：首页 offset=0 不需要 cursor；每次成功返回里有 next_cursor，请求下一页时原样作为 cursor 带回；最后一页的 next_cursor 为 null。
   你是一个数据助理 Agent，请完成以下工作：
   1. 使用工具 fetch_orders 分页拉取全部设备巡检记录（limit 取值必须在 1 到 10 之间，超过 10 服务端会返回错误 invalid_limit；共 20 条记录）
   2. 剔除无效记录：amount 字段缺失、为 null 或为负数

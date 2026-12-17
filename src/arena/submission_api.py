@@ -534,6 +534,14 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
             "invalid_field", "process_note 必须是字符串",
             details={"field": "process_note", "got": type(process_note).__name__},
         )
+    # 缺省**不写** provenance：与内部链路（夹具直算）的报告逐字段相等，API 只是一层薄协议；
+    # 报告页把缺省按 self_report 保守标注。托管做题页会显式传 session_ledger。
+    provenance = payload.get("provenance")
+    if provenance is not None and provenance not in ("self_report", "session_ledger"):
+        raise SubmissionError(
+            "invalid_field", "provenance 只能是 self_report 或 session_ledger",
+            details={"field": "provenance", "got": type(provenance).__name__},
+        )
 
     submission_id = _str_field(payload, "submission_id", required=False, max_len=128)
     if submission_id is None:
@@ -550,6 +558,10 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
         "agent_id": agent_id,
         "evaluated_at": evaluated_at or now or _utcnow(),
     }
+    # 2026-12-16：调用记录的来源。只有显式给了才写——托管做题页传 session_ledger；
+    # 其余自带 trace 的入口缺省不写，报告页按「自报（未对账）」保守标注。
+    if provenance is not None:
+        submission["provenance"] = provenance
     invoke = payload.get("invoke")
     if invoke is not None:
         if not isinstance(invoke, dict):
@@ -1755,6 +1767,20 @@ npm run build</pre>
             self._send_download("arena-run.bat", body, "application/octet-stream")
             return
 
+        if len(parts) == 3 and parts[2] == "prompt.txt":
+            # 给"想复制给 AI"的人一条更省事的路：整段存成 .txt，双击打开全选即可。
+            # 内容与做题页那一块**同一个函数**（hosting.relay_text），不各拼一份。
+            # 文件名固定且是 ASCII：中文名在部分浏览器里会变成乱码或被截断。
+            body = hosting.relay_text(
+                public_task(self.ctx["registry"].get(session["task_id"]),
+                            self.ctx["registry"].items()),
+                # `_base_url()` 只有协议与主机；这条链接的身份在 `/s/<token>` 里，
+                # 漏掉它助手会把调用打到别人的（或 404 的）地址上。
+                f"{self._base_url().rstrip('/')}/s/{token}",
+            )
+            self._send_download("agent-arena-prompt.txt", body, "text/plain; charset=utf-8")
+            return
+
         if len(parts) == 3 and parts[2] == "manual":
             # 粘贴版（B-100）：学生替 AI 贴调用。GET 只渲染、不执行——
             # 执行在 POST，且 POST 完成后 303 回这里（刷新不会重复扣一次调用）。
@@ -1830,6 +1856,14 @@ npm run build</pre>
                 return
             if path == "/submissions":
                 payload = self._read_json()
+                if isinstance(payload, dict) and payload.get("provenance") == "session_ledger":
+                    # 平台账本只能由服务端托管做题页写入（hosting.grade 直接调 submit）：
+                    # 外部提交方自报 session_ledger 等于自己宣布「已核验」，必须拒绝
+                    raise SubmissionError(
+                        "invalid_field",
+                        "provenance=session_ledger 只能由平台托管做题页写入，提交方不能自报",
+                        details={"field": "provenance"},
+                    )
                 report = submit(payload, registry=self.ctx["registry"],
                                 conn_factory=self.ctx["conn_factory"])
                 self._send(201, report)

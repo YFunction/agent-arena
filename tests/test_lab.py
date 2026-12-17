@@ -511,7 +511,8 @@ def test_from_log_ends_in_a_report_page(logged, tmp_path):
     assert code == 0
     page = out.read_text(encoding="utf-8")
 
-    assert "这道题这次拿到的分" in page, "没有总分"
+    # 本地日志判出来的报告走自报口径：分数照出，但标明是参考结果
+    assert "产物得分（参考，不计入掌握度）" in page, "没有总分"
     assert "逐项看" in page, "没有分组"
     assert "<script" not in page.lower(), "报告页必须零脚本"
     assert "http://" not in page and "https://" not in page, "报告页不许有外链（要能离线打开）"

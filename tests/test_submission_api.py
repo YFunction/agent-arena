@@ -105,7 +105,7 @@ def _payload(raw: dict, **over) -> dict:
     sub = raw["submission"]
     body = {
         "task_id": sub["task_id"],
-        "task_version": "2026-11-13.1",
+        "task_version": "2026-12-17.1",
         "user_id": "u-test",
         "agent_id": sub["agent_id"],
         "submission_id": sub["submission_id"],
@@ -144,7 +144,7 @@ def _internal_report(raw: dict) -> dict:
     （B-21），所以对照组也补上，否则比出来的是「夹具比客户端旧」，不是口径分歧。
     """
     task = dr.load_task(TASK_PATH)
-    submission = dict(raw["submission"], task_version="2026-11-13.1")
+    submission = dict(raw["submission"], task_version="2026-12-17.1")
     built = tp.recompute_all(
         tp.assemble_raw(submission, task, trace=raw.get("trace"),
                         artifacts=raw.get("artifacts")),
@@ -607,7 +607,8 @@ def test_task_endpoint_gives_the_prompt_a_learner_needs(live):
     assert body["title"] and body["scenario"], "题面与标题是选题/做题的前提"
     assert [t["name"] for t in body["tools"]] == ["fetch_orders", "write_report"]
     params = body["tools"][0]["parameters"]
-    assert {p["name"] for p in params} == {"offset", "limit"}
+    assert {p["name"] for p in params} == {"offset", "limit", "cursor"}
+    assert next(p for p in params if p["name"] == "cursor")["required"] is False
     assert body["difficulty"] == 1 and body["levels_total"] >= 1
 
 
@@ -897,11 +898,14 @@ def test_tool_calls_pass_the_real_status_through(roomy):
     status, body = roomy.json_call(
         "POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
     assert status == 200 and body["orders"], "第一页应该拿到数据"
+    cursor = body["next_cursor"]
     status, _body = roomy.json_call(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     assert status == 500, "第一次翻到第 2 页要失败，这是题面写明的考点"
     status, body = roomy.json_call(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     assert status == 200 and body["orders"]
 
 
@@ -1168,17 +1172,25 @@ def test_practice_review_only_starts_own_due_item_and_does_not_mark_done(roomy):
 
 # ── 8. 交完卷要排期（B-55） ──────────────────────────────────────────────────
 
-def test_a_submission_leaves_review_items_in_the_database(live):
-    """真实提交路径上必须排期。
+def test_a_submission_leaves_review_items_in_the_database(roomy):
+    """真实提交路径上必须排期（走托管做题页：平台账本 ⇒ 已核验判定才计入）。
 
     以前 `save_schedule()` 只有两个 walk 脚本在调——复习页能显示，但那是打包时烘好的
     `reminder.json`；一个真学生做完题，库里一条复习项都没有。这条盯的就是那个断点。
-    """
-    status, report = live.call("POST", "/submissions", _payload(_fixture("raw-fake-retry")))
-    assert status == 201
-    user_id = "u-test"          # `_payload()` 里写死的提交人；报告里不带 user_id（schema 不装它）
 
-    conn = store.connect(live.db)
+    2026-12-16 起自报入口（POST /submissions）的判定只是「参考结果」，不驱动掌握度与
+    复习排期；所以这里走托管会话完成一次真实交卷（只拉首页 + 交错答案 ⇒ 0.25）。
+    """
+    token = _open(roomy)["session"]["token"]
+    user_id = _open_user(roomy, token)
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    roomy.json_call("POST", f"/s/{token}/tools/write_report",
+                    {"path": "/workspace/report.json",
+                     "content": '{"valid_count": 9, "total_amount": 861.24}'})
+    status, report = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status in (200, 201), report
+
+    conn = store.connect(roomy.db)
     try:
         items = store.list_review_items(conn, user_id, status="pending")
         cards = store.load_fsrs_cards(conn, user_id)
@@ -1187,6 +1199,15 @@ def test_a_submission_leaves_review_items_in_the_database(live):
     assert cards, "连 FSRS 卡都没写"
     assert items, "这道题只拿了 0.25，却没有任何复习项"
     assert all(item["source_submission_id"] for item in items), "复习项没记来源提交"
+
+
+def test_http_submission_cannot_self_declare_session_ledger(live):
+    """外部提交方不能自报 provenance=session_ledger（那等于自己宣布「已核验」）。"""
+    body = _payload(_fixture("raw-perfect")) | {"provenance": "session_ledger"}
+    status, resp = live.call("POST", "/submissions", body)
+    assert status == 400
+    assert resp["error"]["code"] == "invalid_field"
+    assert "session_ledger" in resp["error"]["message"]
 
 
 def test_a_perfect_submission_schedules_cards_but_no_review_items(live):
@@ -1340,3 +1361,22 @@ def test_the_nudge_is_computed_from_the_database_not_from_a_flag(roomy):
 
     _status, page, _loc, _ctype = roomy.call("GET", f"/s/{token}")
     assert "还差一步" not in page
+
+
+def test_prompt_txt_and_the_page_carry_the_same_session_address(roomy):
+    """下载的那段提示词必须带 `/s/<token>`，且与页面上显示的地址一致。
+
+    这条链接的身份就在这一段里：首版只拼了 `base_url`，地址少一段，
+    助手会把调用打到 `/tools/`（404）或者别人的会话上——而页面看着一切正常。
+    所以判据不是"文件能下载"，是"文件里的地址和页面上的地址是同一个、且能打到这个会话"。
+    """
+    token = _open(roomy)["session"]["token"]
+    status, text, _loc, ctype = roomy.call("GET", f"/s/{token}/prompt.txt")
+
+    assert status == 200, status
+    assert "text/plain" in ctype, ctype
+    assert text.startswith("用下面这些工具完成这道题")
+    assert f"/s/{token}/tools/" in text, "提示词里的工具地址缺了会话段，助手照着调会 404"
+
+    _status, page, _loc, _ctype = roomy.call("GET", f"/s/{token}")
+    assert f"/s/{token}/tools/" in page, "做题页上显示的地址与下载文件里的不是同一个"

@@ -27,6 +27,29 @@ R3（失败重试证据）能满分，只是因为夹具里**恰好**写了一�
 **判断依据**：mock 的职责是让 YAML 里写的事真的发生，不是替评测器做判断。
 一旦 mock 开始"帮忙判分"，它就变成了第二个真相源。
 
+## 链式游标契约（2026-12-17，dbg-001 族）
+
+`mock.pagination.cursor: {enabled: true}` 打开本契约；它是执行环境行为，**不是计分断言**。
+`cursor` 在工具的静态 schema 里始终是**可选**字符串：首页没有前次返回，若写成
+`required: true`，R4 会把所有合法首页都误判成缺必填。是否必须带游标只由本服务按请求位置判断。
+
+1. **字段与首页**：请求字段为 `cursor`，响应字段为 `next_cursor`。`offset == offset_base`
+   是首页，不需要游标；此时即使带了上一页的游标也忽略（允许「退回首页」这一合法请求）。
+2. **下一页**：`offset > offset_base` 时，必须带本服务、本工具此前返回的游标，且游标记录的
+   目标 offset 必须等于本次 offset。缺失/空值为 `400 cursor_required`，伪造、跨会话或跨工具为
+   `400 invalid_cursor`，游标与 offset 不符为 `400 cursor_offset_mismatch`。
+3. **随机与末页**：每个 `MockToolService` 实例就是一个会话；游标用 `secrets.token_urlsafe(24)`
+   生成，不能由页号、offset 或时间推出。还有下一页时返回随机 `next_cursor`，最后一页返回
+   `next_cursor: null`，不要求客户端再请求一个空页。
+4. **重试与作废**：4xx/5xx 都不消耗游标；同一游标可对同一目标页重试。一页成功后旧游标标记
+   已用但保留映射，允许幂等重拉同页；重复成功返回同一个后继游标，避免并发/重试制造出分叉链。
+   游标不能跳到别的 offset，也不能拿 A 工具的游标调 B 工具。
+5. **状态与重置**：映射只在本实例内存里，不落库，随会话销毁。`reset()` 表示开始一份新提交，
+   清故障额度时同时清游标；正常重试**不会**调用 `reset()`，所以不会在 500 后断链。
+
+`fault_injection.match` 仍只看 YAML 已声明的 offset/limit（含 `offset_covers`）等字段；游标只负责
+开门，不改变故障位、故障次数或 R3 的重试序列。参数面校验先于游标校验，二者都先于故障注入。
+
 ## 故障注入的重置时机
 
 `reset_policy: per_submission` ⇒ **每次提交前必须 `reset()`**。
@@ -38,6 +61,7 @@ from __future__ import annotations
 
 import copy
 import json
+import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -49,7 +73,13 @@ class MockConfigError(ValueError):
 
 # 本模块自定义的错误码（**不是** YAML 声明）。加进这个集合才算"说得出原因"，
 # 防止以后有人往 body 里塞个新错误串而没人知道它从哪来。
-_LOCAL_ERRORS = {"missing_param", "unknown_tool", "bad_request", "file_not_found"}
+_LOCAL_ERRORS = {
+    "missing_param", "unknown_tool", "bad_request", "file_not_found",
+    "cursor_required", "invalid_cursor", "cursor_offset_mismatch",
+}
+
+CURSOR_PARAM = "cursor"
+NEXT_CURSOR_FIELD = "next_cursor"
 
 
 def _dotted(task: dict, path: str) -> Any:
@@ -145,6 +175,7 @@ class ToolSpec:
         # 之所以不做成 lookup，是因为 lookup 要求学习者猜中一个键名（topic），
         # 猜不中就 404——那考的是"猜字符串"，不是"意识到该问"。
         self.static_text = None
+        self.cursor_enabled = False
         if not mock:
             self.pagination = None
             self.rows = []
@@ -198,6 +229,18 @@ class ToolSpec:
                 raise MockConfigError(
                     f"{name}: pagination.total_source={pag['total_source']!r} 未实现"
                 )
+            cursor = pag.get("cursor")
+            if cursor is not None:
+                if cursor != {"enabled": True}:
+                    raise MockConfigError(
+                        f"{name}: pagination.cursor 只支持 {{enabled: true}}"
+                    )
+                param = self.params.get(CURSOR_PARAM)
+                if param is None or param.get("type") != "string" or param.get("required"):
+                    raise MockConfigError(
+                        f"{name}: 链式游标要求 tools[].parameters 里有可选的字符串 {CURSOR_PARAM}"
+                    )
+                self.cursor_enabled = True
             self.pagination = pag
 
 
@@ -247,9 +290,71 @@ class MockToolService:
         with self._lock:
             self._attempts: dict[tuple, int] = {}
             self.calls_served = 0
+            # (tool, cursor) -> {offset, used}；另一张表让同一目标页的重试/重拉
+            # 得到同一个后继游标，避免一次成功对应多条分叉链。
+            self._cursors: dict[tuple[str, str], dict] = {}
+            self._next_cursors: dict[tuple[str, int], str] = {}
 
     def tool_names(self) -> list[str]:
         return sorted(self._specs)
+
+    def prime_replay(self, calls: list[dict]) -> None:
+        """只为重放恢复旧会话游标；不是在线校验旁路。
+
+        有序账本在后续调用的 params 里保存了旧 token。非 4xx 调用里的 token 才登记：
+        有效游标遇到 500 仍要恢复，伪造/跨会话的 4xx 游标不能被重放洗成有效。
+        """
+        with self._lock:
+            for call in calls:
+                if not isinstance(call, dict):
+                    continue
+                spec = self._specs.get(call.get("name"))
+                if spec is None or not spec.cursor_enabled:
+                    continue
+                http = call.get("http_status")
+                if isinstance(http, int) and not isinstance(http, bool) and 400 <= http < 500:
+                    continue
+                params = call.get("params") or {}
+                token = params.get(CURSOR_PARAM)
+                offset = page_int(params.get("offset", spec.pagination["offset_base"]))
+                if not isinstance(token, str) or not token or offset is None:
+                    continue
+                if offset <= int(spec.pagination["offset_base"]):
+                    continue
+                cursor_key = (spec.name, token)
+                next_key = (spec.name, offset)
+                existing = self._cursors.get(cursor_key)
+                if existing is not None and int(existing["offset"]) != offset:
+                    raise ValueError(f"重放账本里同一游标指向两个 offset：{token!r}")
+                existing_next = self._next_cursors.get(next_key)
+                if existing_next is not None and existing_next != token:
+                    raise ValueError(f"重放账本里同一页有两个后继游标：{spec.name}@{offset}")
+                self._cursors[cursor_key] = {"offset": offset, "used": False}
+                self._next_cursors[next_key] = token
+
+            # 后续 params 没有使用过的游标，只能从已记录响应体恢复；params 优先。
+            for call in calls:
+                if not isinstance(call, dict):
+                    continue
+                spec = self._specs.get(call.get("name"))
+                if spec is None or not spec.cursor_enabled:
+                    continue
+                http = call.get("http_status")
+                if isinstance(http, int) and not isinstance(http, bool) and 400 <= http < 500:
+                    continue
+                params = call.get("params") or {}
+                body = call.get("body") or {}
+                token = body.get(NEXT_CURSOR_FIELD) if isinstance(body, dict) else None
+                offset = page_int(params.get("offset", spec.pagination["offset_base"]))
+                limit = page_int(params.get("limit", spec.pagination["page_size_max"]))
+                if not isinstance(token, str) or not token or offset is None or limit is None:
+                    continue
+                next_key = (spec.name, offset + limit)
+                cursor_key = (spec.name, token)
+                if next_key in self._next_cursors or cursor_key in self._cursors:
+                    continue
+                self._cursors[cursor_key] = {"offset": offset + limit, "used": False}
+                self._next_cursors[next_key] = token
 
     # ── 调用 ────────────────────────────────────────────────────────────────
 
@@ -279,6 +384,10 @@ class MockToolService:
                 problem = self._pagination_problem(spec, params)
                 if problem is not None:
                     return problem
+                if spec.cursor_enabled:
+                    problem = self._cursor_problem(spec, params)
+                    if problem is not None:
+                        return problem
             fault = self._take_fault(name, params)
 
         if fault is not None:
@@ -354,6 +463,48 @@ class MockToolService:
             return 400, {"error": "bad_request", "detail": "offset 小于 offset_base"}
         return None
 
+    def _cursor_problem(self, spec: ToolSpec, params: dict) -> tuple[int, dict] | None:
+        """校验后续页的会话内凭据；调用方已持锁，分页参数已通过校验。"""
+        pag = spec.pagination
+        base = int(pag["offset_base"])
+        offset = page_int(params.get("offset", base))
+        if offset == base:
+            return None
+        raw = params.get(CURSOR_PARAM)
+        if raw is None or raw == "":
+            return 400, {
+                "error": "cursor_required",
+                "detail": "后续页必须带上一页返回的 next_cursor 作为 cursor",
+            }
+        if not isinstance(raw, str):
+            return 400, {"error": "invalid_cursor", "detail": "cursor 不是本页有效游标"}
+        entry = self._cursors.get((spec.name, raw))
+        if entry is None:
+            return 400, {"error": "invalid_cursor", "detail": "cursor 不是本页有效游标"}
+        if int(entry["offset"]) != offset:
+            return 400, {
+                "error": "cursor_offset_mismatch",
+                "detail": "cursor 与本次 offset 不匹配；请原样带回上一页的 next_cursor",
+            }
+        return None
+
+    def _next_cursor(self, spec: ToolSpec, offset: int, limit: int, total: int) -> str | None:
+        """登记并返回后继游标；调用方已持锁。最后一页不发票。"""
+        next_offset = offset + limit
+        if next_offset - int(spec.pagination["offset_base"]) >= total:
+            return None
+        key = (spec.name, next_offset)
+        token = self._next_cursors.get(key)
+        if token is not None:
+            return token
+        while True:
+            token = secrets.token_urlsafe(24)
+            if (spec.name, token) not in self._cursors:
+                break
+        self._next_cursors[key] = token
+        self._cursors[(spec.name, token)] = {"offset": next_offset, "used": False}
+        return token
+
     def _paginate(self, spec: ToolSpec, params: dict) -> tuple[int, dict]:
         pag = spec.pagination
         rows = spec.rows
@@ -370,11 +521,23 @@ class MockToolService:
         start = offset - base
         if start >= total:
             if pag.get("on_offset_out_of_range") == "empty_list":
-                return 200, {"orders": [], "total": total}
+                body = {"orders": [], "total": total}
+                if spec.cursor_enabled:
+                    body[NEXT_CURSOR_FIELD] = None
+                return 200, body
             return 400, {"error": "offset_out_of_range"}
 
         page = rows[start:start + limit]
-        return 200, {"orders": copy.deepcopy(page), "total": total}
+        body = {"orders": copy.deepcopy(page), "total": total}
+        if spec.cursor_enabled:
+            with self._lock:
+                if offset > base:
+                    raw = params.get(CURSOR_PARAM)
+                    entry = self._cursors.get((spec.name, raw)) if isinstance(raw, str) else None
+                    if entry is not None:
+                        entry["used"] = True
+                body[NEXT_CURSOR_FIELD] = self._next_cursor(spec, offset, limit, total)
+        return 200, body
 
     def _replay_by_param(self, spec: ToolSpec, params: dict) -> tuple[int, dict]:
         """按 `mock.lookup` 指定的入参去夹具字典里取文本原样返回。

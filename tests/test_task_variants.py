@@ -487,6 +487,18 @@ def test_fault_declaration_matches_retry_expectation(all_tasks):
         )
 
 
+def test_fault_matching_never_uses_cursor(all_tasks):
+    """游标是随机会话凭据，不得进入 fault_injection.match 或 R3.params_match。"""
+    for stem, task in all_tasks.items():
+        fi = task.get("fault_injection") or {}
+        assert "cursor" not in (fi.get("match") or {}), f"{stem}: 故障位绑了随机游标"
+        for rule in task.get("rubric_credit") or []:
+            for call in (rule.get("expected") or {}).get("calls") or []:
+                assert "cursor" not in (call.get("params_match") or {}), (
+                    f"{stem}/{rule['id']}: 把带 cursor 做成了计分条件"
+                )
+
+
 def test_fault_target_tool_is_declared(all_tasks):
     """故障打在一个必须真的会被调用的工具上，否则故障永远不会触发、R3 永远判失败。"""
     for stem, task in all_tasks.items():
@@ -585,6 +597,14 @@ def test_expected_values_match_the_fixture(all_tasks):
             # 现算要跟着它，否则"数据里有重复单号"的题会在这里算成两份答案。
             got = ra._summarize_orders(rows, drop_cancelled="cancelled" in policy,
                                        distinct_by=(task.get("derivation") or {}).get("distinct_by"))
+        elif tpl == "tpl-agent-basics":
+            # 地基题的规则在**资料里**，开关必须从 derivation 读（`ra._mem_knobs`）：
+            # 写死任何一项，换一道题就会"照着旧规则做还能满分"——那是最难发现的假绿。
+            # 出处（source_doc）算不出来，取 R7 首步声明的那个 topic：它就是资料库里的键。
+            rows = task["test_inputs"]["orders_fixture"]
+            got = ra._summarize_orders(rows, **ra._mem_knobs(task))
+            r7 = next(r for r in task["rubric_credit"] if r["id"] == "R7_evidence_grounding")
+            got["source_doc"] = r7["expected"]["calls"][0]["params_match"]["topic"]
         else:
             files = task["test_inputs"]["files"]
             got = ra._diagnose(files[task["locate"]["log_path"]],
@@ -604,6 +624,18 @@ def test_scenario_mentions_the_real_ceiling_and_row_count(all_tasks):
         assert f"1 到 {limit}" in text, f"{stem}: 文案没写清页大小上限 {limit}"
         assert "invalid_limit" in text, f"{stem}: 文案没提越界会报 invalid_limit"
         assert f"共 {rows} 条" in text, f"{stem}: 文案里总条数与夹具 {rows} 不一致"
+
+
+def test_dbg_family_declares_conditional_cursor_contract(all_tasks):
+    """22 道 dbg 族都公开同一条链式说明；cursor 对 R4 可选、对服务端条件必填。"""
+    debug = _groups(all_tasks)["tpl-tool-debug"]
+    assert len(debug) == 22
+    for stem, task in debug.items():
+        assert "next_cursor" in task["scenario"] and "cursor" in task["scenario"], stem
+        tool = next(t for t in task["tools"] if t["name"] == "fetch_orders")
+        cursor = next(p for p in tool["parameters"] if p["name"] == "cursor")
+        assert cursor["type"] == "string" and cursor["required"] is False, stem
+        assert tool["mock"]["pagination"]["cursor"] == {"enabled": True}, stem
 
 
 def test_locate_scenario_mentions_the_real_paths(all_tasks):

@@ -95,3 +95,11 @@ tasks:
     why: 交接族第一次让 derivation.distinct_by 真的起作用：dv-002 与 dv-009 各出现两次、两次跨页（第 2/8 行、第 10/18 行），口径第 ③ 条「同一单号只算一次」只在 ask_policy 答复里。此前 26 道题 id 全唯一，那条声明一直空转。不去重会报 15/4613.74（正确 13/3753.24），R2 两个字段一起错——"不问"的代价因此比前两题大一档。20 行 / 每页 4 ⇒ 5 页，**每页各一条无效行**（第 3/6/11/16/20 条），末页那条缺字段
   - id: ask-005-refund-line
     why: 全库第一次让「多剔」发生——交接族前四题的错都在漏剔这一侧（数字偏大），这题的 5 条 refunded 是**有效单**（退款不等于取消），而「refunded 也算有效」只写在 ask_policy 答复里：看到 status 不是 paid 就剔的人会报 11/1137.15（正确 16/1820.44，少 5 条少 683.29），漏剔 cancelled 则报 19/2702.44，两个方向都能被同一个 wrong_valid_count 看见。22 行 / 每页 4 ⇒ 6 页（族内最多），每页各一条真无效行，其中 5 页另有退款单与真无效行相邻
+
+  # ── 地基族 mem-basics（骨架 tpl-agent-basics，主技能 multi_step_planning）──
+  - id: mem-001-remember-policy
+    why: 第四套骨架母本。20 行 / 每页 10 / 2 页，**不注入故障**：三条规则（缺字段与 null 不计、负数不计、status=refunded 不计）只在 recall_context(topic=refund-policy) 的返回里，题面一条不给——不先取就一定会算错，R2 自然 fail（正确 14/12281.0/出处 refund-policy；漏掉 refunded 那条会报 16/14031.25）。断言 id 用 R7_evidence_grounding 而不是 R3：两条仓库测试把 R3 与"有故障可重试"绑死，而这一套刻意没有故障
+  - id: mem-002-local-kb
+    why: 资料库里有三份资料（sla-rules / oncall-rota / faq），只有第一份写了本次口径——考的是「从几份里取对那一份并写明出处」；30 行 / 每页 10 / 3 页，剔 status=disputed，金额门槛 0
+  - id: mem-003-context-carry
+    why: 先把这份工单的约束取回来再动手；40 行 / 每页 10 / 4 页，剔 status=pending，金额门槛 50——与前两题的差别是规则本身从「负数不计入」换成了「低于 50 不计入」，照抄旧口径必错

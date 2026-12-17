@@ -160,6 +160,7 @@ def replay(task: dict, calls: list[dict]) -> list[tuple[int, dict]]:
     """
     svc = mt.MockToolService(task)
     svc.reset()
+    svc.prime_replay(calls)
     return [svc.call(c["name"], c["params"]) for c in calls]
 
 

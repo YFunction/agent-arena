@@ -68,7 +68,8 @@ PLAN = [
 
 
 def _report(name: str, submission_id: str, at: str) -> dict:
-    report = copy.deepcopy(run_fixture(name))
+    # 演示数据当作平台账本提交（已核验判定），否则参考结果不计入掌握度
+    report = copy.deepcopy(run_fixture(name, provenance="session_ledger"))
     report["submission"]["submission_id"] = submission_id
     report["submission"]["evaluated_at"] = at
     return report

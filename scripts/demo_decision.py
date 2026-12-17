@@ -79,9 +79,15 @@ def raw(name: str) -> dict:
 
 
 def build(raw_obj: dict, task: dict | None = None) -> dict:
-    """走真实的 build_report 路径；deepcopy 避免演示之间互相污染。"""
+    """走真实的 build_report 路径；deepcopy 避免演示之间互相污染。
+
+    演示把夹具提交当作平台账本提交（已核验判定）——否则只是「参考结果」，
+    不进掌握度，演示 3/12 会看到「证据数 0」而误判功能没落地。
+    """
+    raw_copy = copy.deepcopy(raw_obj)
+    raw_copy.setdefault("submission", {}).setdefault("provenance", "session_ledger")
     return dr.build_report(copy.deepcopy(task if task is not None else TASK),
-                           copy.deepcopy(raw_obj), VOCAB)
+                           raw_copy, VOCAB)
 
 
 def _strip_note(text: str) -> str:

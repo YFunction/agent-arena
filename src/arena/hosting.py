@@ -62,6 +62,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+import yaml
+
 from . import store, ui
 from .diagnosis_report import ReportError, load_task
 from .lab import DEFAULT_CATALOG, LabError, artifact_record, resolve_task_file
@@ -451,7 +453,8 @@ class SessionRegistry:
                 status=409,
             )
         task = self.task(session["task_id"])
-        payload = build_submission(calls, artifacts, task, user_id=session["user_id"])
+        payload = build_submission(calls, artifacts, task, user_id=session["user_id"],
+                                   provenance="session_ledger")
         report = submit_fn(payload)
         submission_id = str(report["submission"]["submission_id"])
         conn = self._conn_factory()
@@ -611,9 +614,11 @@ def board(conn) -> list[dict]:
             continue
         try:
             ratio = float(store.effective_ratio(conn, row["submission_id"]))
+            passed = store.effective_passed(conn, row["submission_id"])
         except store.StoreError:
-            ratio = None
-        latest[key] = {"ratio": ratio, "submission_id": str(row["submission_id"])}
+            ratio, passed = None, False
+        latest[key] = {"ratio": ratio, "passed": passed,
+                       "submission_id": str(row["submission_id"])}
 
     told = {str(row["submission_id"]) for row in conn.execute(
         "SELECT submission_id FROM recalls").fetchall()}
@@ -642,7 +647,7 @@ def board(conn) -> list[dict]:
             "name": str(user["display_name"] or ""),
             "links": links.get(user_id, 0),
             "done": len(mine),
-            "passed": sum(1 for value in ratios if value >= 1.0),
+            "passed": sum(1 for item in mine.values() if item["passed"]),
             "avg": (sum(ratios) / len(ratios)) if ratios else None,
             "pending_reviews": pending.get(user_id, 0),
             "silent_perfect": len(silent),
@@ -1351,7 +1356,9 @@ _LANDING_CSS = """
                  display: inline-flex; align-items: center; justify-content: center; }
 .block > *:last-child { margin-bottom: 0; }
 .block > .hint { margin: 0 0 10px; }
-.block pre { margin: 0; max-height: 260px; overflow: auto; }
+/* 第 2 块的那段是**要复制**的：截在半行上会让人以为内容就到这里。
+   360px 能放下目前最长的一道题（15 行），再长的题也还能滚动看全。 */
+.block pre { margin: 0; max-height: 360px; overflow: auto; }
 .block table { margin: 2px 0 0; }
 .block .cta { margin-top: 0; }
 .block .muted { margin-top: 8px; }
@@ -1361,6 +1368,40 @@ _LANDING_CSS = """
 .meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 9px;
         font-size: 12px; color: var(--muted); }
 .meta code { font-size: 12px; }
+/* 第 2 块的动作说明：这一块的目标是"看完知道去复制"，不是"读完知道原理"。
+   所以导语比正文大一档、比标题小一档，两个入口并排放。 */
+.block .lead { margin: 0 0 10px; font-size: 15px; line-height: 1.7; }
+/* 页首一句"这不是写代码"：比任何使用说明都先到达，解释成本最低。 */
+.page-lead { margin: 8px 0 16px; font-size: 16px; line-height: 1.7;
+             color: var(--ink); }
+.block .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 0; }
+.block .actions .cta { margin: 0; }
+/* 次入口：粘贴版是替代路线，不该跟"下载"一样重。只改边框与底色，不改尺寸——
+   两个按钮一样大，才不会把"走哪条路"变成视觉上的主次之争。 */
+.block .actions .cta.ghost { background: transparent; color: var(--ink-soft);
+                             box-shadow: inset 0 0 0 1px var(--line); }
+
+/* 手机（≤640）：这一页是"在手机上照着做"的页面，桌面排版直接搬过来会出两个问题——
+   表格被三个工具名撑到 623px（整页可横向滚动，右边内容看不见），
+   以及 15px 的导语在 390 宽下挤成窄条。 */
+@media (max-width: 640px) {
+  .block { padding: 14px 14px; }
+  .block h2 { font-size: 16px; }
+  .block .lead, .page-lead { font-size: 15px; line-height: 1.65; }
+  /* 工具名是 `write_report(path,content)` 这种长串，不折行就顶穿表格。
+     表格三列在手机上压到 13px，并把换行权限放开（break-word 对下划线串无效）。 */
+  .block table { font-size: 13px; table-layout: fixed; }
+  .block th, .block td { padding: 6px 4px; overflow-wrap: anywhere; }
+  /* 那段提示词里有一串很长的地址（带会话 token）：`pre-wrap` 只在空格处折，
+     长 URL 会把整页撑出 42px（实测 623→432 之后剩下的就是它）。 */
+  .block pre, .block code, .meta code { overflow-wrap: anywhere; word-break: break-word; }
+  .block th:nth-child(1), .block td:nth-child(1) { width: 34%; }
+  .block th:nth-child(2), .block td:nth-child(2) { width: 34%; }
+  .meta { gap: 2px 8px; }
+  /* 两个入口在窄屏各占一行：并排时"下载"那串字会被压成两行、按钮高矮不一。 */
+  .block .actions { flex-direction: column; align-items: stretch; }
+  .block .actions .cta { text-align: center; }
+}
 """
 
 
@@ -1582,7 +1623,88 @@ FAMILY_LABELS = {
     "retry-drill": "失败重试",
     "param-surface": "参数专项",
     "handover-drill": "交接补全",
+    # 第四套骨架的族（2026-12-13）。名字照题面里那句话取："规则只在工具里，先取再用"。
+    "mem-basics": "先取上下文",
 }
+
+FAMILY_DOC = Path(__file__).resolve().parents[2] / "docs" / "task-families.yaml"
+_family_about_cache: dict[str, str] | None = None
+_chapters_cache: list[dict] | None = None
+_family_doc_cache: dict | None = None
+
+
+def _plain(value) -> str:
+    """登记表里的说明文字 → 页面上的纯文本：去掉 `**` 强调，空白归一成单个空格。"""
+    return " ".join(str(value or "").replace("**", "").split())
+
+
+def _family_doc() -> dict:
+    """登记表读一次，三个读者共用（家族说明 / 章节表）。
+
+    读不到就返回空字典：页面少一段说明，不至于整页打不开。这一条对本文件里
+    所有"从 YAML 取展示文案"的函数都成立——展示材料缺失不是故障。
+    """
+    global _family_doc_cache
+    if _family_doc_cache is None:
+        try:
+            raw = yaml.safe_load(FAMILY_DOC.read_text(encoding="utf-8")) or {}
+            _family_doc_cache = raw if isinstance(raw, dict) else {}
+        except (OSError, yaml.YAMLError):
+            _family_doc_cache = {}
+    return _family_doc_cache
+
+
+def chapters() -> list[dict]:
+    """章节表：学员按什么顺序练。**顺序就是页面顺序**，不看 YAML 里谁先写。
+
+    章节是给学员看的组织方式，不是判分依据：读不到表就返回空列表，
+    题库页退回按技能板块显示，题一道都不会少。
+    """
+    global _chapters_cache
+    if _chapters_cache is None:
+        out: list[dict] = []
+        for index, item in enumerate(_family_doc().get("chapters") or []):
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            # 章节序号允许是 0（地基章排在所有章之前）。这里**不能用 `or`**：
+            # `item.get("order") or index + 1` 会把 0 当成"没写"，悄悄变成 1，
+            # 于是第 0 章和第 1 章在页面上都显示「01」。判 None，不判真假。
+            raw = item.get("order")
+            try:
+                order = int(raw) if raw is not None else index + 1
+            except (TypeError, ValueError):
+                order = index + 1
+            out.append({
+                "id": str(item["id"]),
+                "order": order,
+                "kicker": _plain(item.get("kicker")),
+                "title": _plain(item.get("title")) or str(item["id"]),
+                "goal": _plain(item.get("goal")),
+                "about": _plain(item.get("about")),
+                "families": [str(f) for f in (item.get("families") or [])],
+            })
+        out.sort(key=lambda chapter: chapter["order"])
+        _chapters_cache = out
+    return _chapters_cache
+
+
+def family_about() -> dict[str, str]:
+    """家族的「考什么、难度靠什么撑」，**只从登记表读**。
+
+    不在代码里抄一份：`about` 是加题时和家族一起写的，抄进 Python 就会在
+    改 YAML 之后静默过期，而页面照旧显示旧说法——那正是 FAMILY_LABELS 上面
+    注释里说的「宁可报错，也不给它显示成一串英文」要防的同一类问题。
+    读不到登记表就返回空字典：页面少一段说明，不至于整页打不开。
+    """
+    global _family_about_cache
+    if _family_about_cache is None:
+        _family_about_cache = {
+            # 登记表里用 `**…**` 强调；页面是纯文本，留着星号就成了乱码。
+            str(item["id"]): _plain(item.get("about"))
+            for item in (_family_doc().get("families") or [])
+            if isinstance(item, dict) and item.get("id")
+        }
+    return _family_about_cache
 
 # 板块色只在 `ui.TOKENS` 里定义；这里只做"哪个技能用哪一组"的映射。
 # 没映射到的技能不给彩色（退回主色），于是新技能不会静默借用一个别人的颜色。
@@ -1591,6 +1713,71 @@ _SKILL_CAT = {
     "multi_step_planning": "cat-2",
     "failure_retry": "cat-3",
 }
+
+
+def _chapter_rows(sections: list[dict]) -> list[dict]:
+    """把已经分好板块的题重新按章节收拢，**顺序以登记表为准**。
+
+    为什么不直接按章节重算一遍状态：状态（有没有没交卷的会话、上次过没过）和
+    分数都算在 `problems_of` 里，重算就是第二份口径，迟早和板块里那一份不一样。
+    这里只搬引用，一道题在两条视图里永远是同一份事实。
+
+    章节里没有的家族不丢：兜在最后一节"还没排进章节"里。加题的人忘了往
+    `chapters` 里登记，学员会看见一道没有章节归属的题——那是能修的提示；
+    静默消失则只有靠数题数才发现。
+    """
+    by_id = {t["task_id"]: t for sec in sections for t in sec["tasks"]}
+    skill_of = {t["task_id"]: sec["skill"] for sec in sections for t in sec["tasks"]}
+    rank_of: dict[str, int] = {}                     # 家族在章节表里的先后
+    for chapter in chapters():
+        for family in chapter["families"]:
+            rank_of.setdefault(family, len(rank_of))
+
+    def row(chapter: dict, tasks: list[dict]) -> dict:
+        families = [f for f in chapter["families"] if any(t["family"] == f for t in tasks)]
+        # 章内先按家族（章节表里写的先后），再按由浅到深，最后按题号。
+        # 同难度里**不按标题排**：中文标题按字形排出来是随机的，学员会觉得顺序在跳；
+        # 题号（dbg-001 → dbg-002）才是写题的人安排的先后。
+        tasks.sort(key=lambda t: (chapter["families"].index(t["family"]),
+                                  t["difficulty"] or 9, t["task_id"]))
+        skills: list[str] = []
+        for task in tasks:
+            name = skill_of.get(task["task_id"])
+            if name and name not in skills:
+                skills.append(name)
+        notes = family_about()
+        return {
+            "id": chapter["id"],
+            "order": chapter["order"],
+            "kicker": chapter["kicker"],
+            "title": chapter["title"],
+            "goal": chapter["goal"],
+            "about": chapter["about"],
+            "families": families,
+            "family_labels": {f: FAMILY_LABELS.get(f, "") for f in families},
+            "family_notes": {f: notes[f] for f in families if f in notes},
+            "skills": skills,
+            "tasks": tasks,
+            "total": len(tasks),
+            "passed": sum(1 for t in tasks if t["passed"]),
+        }
+
+    placed: set[str] = set()
+    out: list[dict] = []
+    for chapter in chapters():
+        mine = [t for tid, t in by_id.items()
+                if t["family"] in chapter["families"] and tid not in placed]
+        if not mine:
+            continue                                 # 这章当前没有题，不给一个空章
+        placed.update(t["task_id"] for t in mine)
+        out.append(row(chapter, mine))
+
+    left = [t for tid, t in by_id.items() if tid not in placed]
+    if left:
+        out.append(row({"id": "rest", "order": 999, "kicker": "未分章",
+                        "title": "还没排进章节", "goal": "", "about": "",
+                        "families": sorted({t["family"] for t in left})}, left))
+    return out
 
 
 def problems_of(conn, user_id: str, *, catalog) -> dict:
@@ -1622,9 +1809,11 @@ def problems_of(conn, user_id: str, *, catalog) -> dict:
             continue
         try:
             ratio = float(store.effective_ratio(conn, row["submission_id"]))
+            verified_pass = store.effective_passed(conn, row["submission_id"])
         except store.StoreError:                   # 提交被删了：照样列题，只是没分数
-            ratio = None
-        latest[task_id] = {"ratio": ratio, "at": str(row["created_at"])}
+            ratio, verified_pass = None, False
+        latest[task_id] = {"ratio": ratio, "at": str(row["created_at"]),
+                           "passed": verified_pass}
 
     open_tokens: dict[str, str] = {}
     rows = conn.execute(
@@ -1645,8 +1834,7 @@ def problems_of(conn, user_id: str, *, catalog) -> dict:
             family = str(meta.get("family_id") or "")
             difficulty = meta.get("difficulty")
             seen = latest.get(task_id)
-            passed = bool(seen is not None and seen["ratio"] is not None
-                          and seen["ratio"] >= 1.0)
+            passed = bool(seen is not None and seen["passed"])
             # **"手上还有没交卷的那条"优先于"上次过没过"**：那条链接才是他点"接着做"
             # 会落到的地方。反之会出现"标着已通过、按钮写再做一遍、点下去却回到原页"
             # ——看着像按钮坏了，其实是状态没把两条事实叠在一起。
@@ -1674,14 +1862,19 @@ def problems_of(conn, user_id: str, *, catalog) -> dict:
         # 顺着 id 排会把"第 1 档、第 2 档、第 3 档"打散成 a1/b1/c1/a2…，刷题的人
         # 找不到"同一条线从浅到深"。
         order: dict[str, int] = {}
-        for task in sorted(tasks, key=lambda t: (t["difficulty"] or 9, t["title"])):
+        for task in sorted(tasks, key=lambda t: (t["difficulty"] or 9, t["task_id"])):
             order.setdefault(task["family"], len(order))
-        tasks.sort(key=lambda t: (order[t["family"]], t["difficulty"] or 9, t["title"]))
+        tasks.sort(key=lambda t: (order[t["family"]], t["difficulty"] or 9, t["task_id"]))
         sections.append({
             "skill_id": skill_id,
             "skill": skill_name,
             "cat": _SKILL_CAT.get(skill_id, ""),
             "tasks": tasks,
+            # 只带本板块实际出现的家族，别把 5 条说明在每个板块各塞一遍。
+            "family_notes": {
+                family: note for family, note in family_about().items()
+                if any(task["family"] == family for task in tasks)
+            },
             "passed": sum(1 for t in tasks if t["passed"]),
         })
 
@@ -1689,6 +1882,7 @@ def problems_of(conn, user_id: str, *, catalog) -> dict:
     review_pending = store.list_review_items(conn, user_id, status="pending")
     dues = sorted(str(item["due"]) for item in review_pending if item.get("due"))
     return {
+        "chapters": _chapter_rows(sections),
         "sections": sections,
         "stats": {
             "total": len(all_tasks),
@@ -2030,7 +2224,9 @@ def render_manual_page(session: dict, public_task: dict, *, root: str,
 {nav_html(root, "today")}
 <main>
 <h1>粘贴版做题</h1>
-<p class="sub">你的 AI 不能自己发请求（比如网页版聊天）时，用这一页替它跑：它说一步，你贴一步。</p>
+<p class="sub">你的 AI 够不着做题页那个地址（网页版聊天、跑在云上的助手）时，用这一页替它跑：
+可以一条条贴，也可以把整段清单一次贴完——失败就停，剩下的交给 AI 决定。
+分页时，把上一次返回里的 next_cursor 原样贴回给 AI；后续页的 cursor 必须用它，不能照抄固定示例。</p>
 {body}
 {result}
 <p class="foot"><a href="{html.escape(root)}">回到做题页</a>　·　
@@ -2073,8 +2269,8 @@ function Show-Usage {
   Write-Host "  Ask your AI to write plan.json (a JSON array of steps), then run this file again."
   Write-Host ""
   Write-Host "  Example:"
-  Write-Host '  [{"tool":"fetch_orders","params":{"offset":0,"limit":10}},'
-  Write-Host '   {"tool":"fetch_orders","params":{"offset":10,"limit":10},"retry_on":[500],"attempts":2}]'
+  Write-Host '  [{"tool":"fetch_orders","params":{"offset":0,"limit":10}}]'
+  Write-Host "  For the next page, use next_cursor from the last response as cursor."
   Write-Host ""
   Write-Host "  Each step: tool, params, optional retry_on (status codes), attempts (1-5)."
   Write-Host "  Only the AI should write plan.json. Do not edit it by hand."
@@ -2226,8 +2422,8 @@ def render_guide_page(*, root: str) -> str:
 <div class="card">
 <p><b>1　看题面</b>　在"做题"页。要查的数都在"有哪些工具"里，调用由服务器记账，
 你不用自己保存过程。</p>
-<p><b>2　让助手动手</b>　把题面里"交给你的助手"那一段整段复制给你的 AI，
-再按下面那节选一种做法让它真的把活干完。</p>
+<p><b>2　让助手动手</b>　做题页第 2 块就是给 AI 的那段话，点「下载这一段（.txt）」更好复制
+（整份存成文件，全选即可）。再按下面那节选一种做法让它真的把活干完。</p>
 <p><b>3　交卷</b>　点"交卷"就判。同一份答卷只判一次，再点看到的还是同一份报告。</p>
 <p><b>4　看报告</b>　自上而下：逐项看（哪条过、哪条没过、期望与实际差多少）、
 这次暴露的薄弱点（有的话，"这几项不算能力问题"会单列一段）、你实际发出去的过程、
@@ -2238,7 +2434,9 @@ def render_guide_page(*, root: str) -> str:
 
 <h2>让助手真的动手：三种做法</h2>
 <div class="card">
-<p>差别只在"你的 AI 能不能自己上网"一件事，选你手上有的那种就行。</p>
+<p>差别只有一件事：它能不能把请求发到做题页给你的那个地址。两个条件都得成立——
+它会发请求，它还得够得着这台机器。装在你电脑上的助手够得着（Cursor、Claude Code、
+通义灵码、WorkBuddy 这类）；网页版和跑在云上的助手够不着，会发请求也进不来。</p>
 <p><b>它自己能发请求</b>（Cursor、Claude Code 这类）　把地址前缀与工具清单交给它，
 让它直接调。每次调用都由服务器记账，你不用管过程。</p>
 <p><b>只有网页版聊天</b>（豆包、DeepSeek 的网页）　用"粘贴版做题"：它说调哪个工具、
@@ -2397,6 +2595,27 @@ def render_review_page(user_id: str, data: dict, *, root: str) -> str:
 """
 
 
+def relay_text(public_task: dict, root: str) -> str:
+    """贴给助手的那一整段话。**页面与 /prompt.txt 共用这一份**。
+
+    为什么抽出来：用户很多时候是从下载的 .txt 里复制的（全选比在网页上拖选容易），
+    两处各拼一次的话，页面上说的和文件里给的会悄悄漂成两个版本——而它们喂给的是
+    同一个 Agent，漂了等于"照着页面做"和"照着文件做"结果不同。
+
+    `root` 是给助手用的**绝对**地址（含协议与主机），不带站内路径前缀。
+    """
+    tools = public_task.get("tools") or []
+    scenario = " ".join(str(public_task.get("scenario") or "").split())
+    return (
+        f"用下面这些工具完成这道题。地址前缀是 {root}/tools/，"
+        f"每次调用用 POST，参数是 JSON，工具名接在前缀后面。\n\n"
+        f"题面：{scenario}\n\n"
+        f"工具：{', '.join(str(t.get('name')) for t in tools)}\n\n"
+        "要求：按工具说明传参（超范围服务端会报错，不要试探上限）；"
+        "每一步先看返回再决定下一步；最后必须把产物写进题面指定的路径。"
+    )
+
+
 def render_landing(session: dict, public_task: dict, base_url: str, *,
                    review: dict | None = None, report_url: str | None = None,
                    since_last: dict | None = None, just_marked: bool = False,
@@ -2436,7 +2655,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
     title = html.escape(str(public_task.get("title") or session["task_id"]))
     # 题面先保持原样：`relay` 整段会在模板里被 `html.escape` 一次。
     # 在这里先转一次会变成 `&amp;lt;`——学习者看到的是一串实体，而不是题面。
-    scenario = " ".join(str(public_task.get("scenario") or "").split())
+    # （`relay` 的拼装已挪进 `relay_text`，这一页不再自己压题面。）
 
     tool_rows = []
     for tool in public_task.get("tools") or []:
@@ -2451,14 +2670,10 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
         )
 
     tools = public_task.get("tools") or []
-    # 工具个数、产物路径都不写死：这道页面对全库 27 道题都用，写死"两个接口"在别的题上就是错的。
+    # 工具个数、产物路径都不写死：这道页面对全库 36 道题都用，写死"两个接口"在别的题上就是错的。
     # 该做什么由题面（scenario）说，这里只给地址与工具名。
-    relay = (
-        f"用下面这些工具完成这道题。地址前缀是 {root}/tools/，"
-        f"每次调用用 POST，参数是 JSON，工具名接在前缀后面。\n\n"
-        f"题面：{scenario}\n\n"
-        f"工具：{', '.join(str(t.get('name')) for t in tools)}"
-    )
+    # 文本来自 `relay_text`：跟 `/prompt.txt` 下载到的那份逐字相同（同一个函数）。
+    relay = relay_text(public_task, root)
 
     # 左栏按行分段：题面原文的换行是作者写的结构（1/2/3 步），压成一段就丢了。
     # `relay` 里仍然是压平的那一句——那是给助手读的，不需要版式。
@@ -2479,6 +2694,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             "想再做一遍，找老师要一条新的链接。</div>"
         )
         subtitle = "你的做题链接（已交卷）"
+        page_lead = ""
     else:
         # 三栏：题面 / 工具与提交 / 判分预告（前端订单第 4 步）。
         # **顺序就是读的顺序**：先读题面，再动手，最后知道会被怎么判——所以在窄屏落成
@@ -2503,15 +2719,25 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             f'<div class="body">{paragraph_html}</div>'
             "</section>"
             '<section class="block">'
-            '<h2><span class="num">2</span>交给你的助手</h2>'
+            '<h2><span class="num">2</span>把这段交给你的 AI</h2>'
+            # 这一段是整页最容易卡住人的地方：看到"地址前缀"四个字就不知道下一步了。
+            # 所以先给动作（复制给谁）、再给复制方法（怎么全选）、最后才给技术细节。
+            # 名单不能写"豆包、DeepSeek 都可以"：它们的**网页版**发不出对这台机器的请求
+            # （工具地址是 localhost，云端摸不到）。能直连的是装在本机的助手，
+            # 靠 IDE 插件或 CLI 跑在用户机器上；网页版走下面的粘贴版。
+            '<p class="lead">不用写代码。把下面这一整段复制给你的 AI，它照着调工具就行。'
+            "前提是它跑在你这台电脑上（Cursor、Claude Code、通义灵码、WorkBuddy 这类）；"
+            "网页版聊天（豆包、DeepSeek、Kimi）也能做，但要走下面的「粘贴版」——"
+            "它们访问不到你本机的地址。"
+            "复制方法：在这个框里点一下，按 Ctrl+A，再按 Ctrl+C。</p>"
             f"<pre>{html.escape(relay)}</pre>"
             f'<div class="meta"><span>地址前缀 <code>{html.escape(root)}/tools/</code></span>'
             f"<span>已调用 {session['used']} 次（上限 {session['max_calls']}）</span></div>"
-            # 不是每个学生的 AI 都能自己发请求（网页版聊天就不能）。这条路必须在这一块里
-            # 露出来——放在须知页深处等于没写：他看到"地址前缀"四个字就已经卡住了。
-            f'<p class="hint">你的 AI 不能自己发请求（比如网页版聊天）？'
-            f'<a href="{html.escape(path_root)}/manual">用粘贴版做题</a>——它说一步，你贴一步，'
-            "服务端照样记账。</p>"
+            f'<p class="actions">'
+            f'<a class="cta" href="{html.escape(root)}/prompt.txt">下载这一段（.txt，更好复制）</a>'
+            f'<a class="cta ghost" href="{html.escape(path_root)}/manual">'
+            "我的 AI 只能网页聊天 → 走粘贴版</a></p>"
+            '<p class="hint">AI 调完工具不会替你交卷：回到本页最下面的第 4 步点「交卷」。</p>'
             "</section>"
             '<section class="block">'
             '<h2><span class="num">3</span>这道题有哪些工具</h2>'
@@ -2532,6 +2758,11 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
             "</div>"
         )
         subtitle = "做题地址（这条链接就是你，别转发）"
+        # 一句话先卸掉最大的误解：很多人以为要在这里交代码。
+        page_lead = (
+            '<p class="page-lead">这不是写代码的题：你把自己的 AI 接到下面的工具上，'
+            "让它把活干完，然后回来交卷。</p>"
+        )
 
     # 「做完了」点完回本页：整块可能因为最后一条被关掉而消失，若不吭声，
     # 学习者的第一反应是"我的复习项丢了"。所以回一句，并说清它不产生成绩。
@@ -2551,6 +2782,7 @@ def render_landing(session: dict, public_task: dict, base_url: str, *,
 <main>
 <h1>{title}</h1>
 <div class="muted">{subtitle}{app_link}</div>
+{page_lead}
 {head}
 {_retell_block(retell_pending, report_url)}
 {marked}

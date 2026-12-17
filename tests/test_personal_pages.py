@@ -88,8 +88,14 @@ def _submit(env, user_id: str, *, pages: int, content: dict, retry: bool = True)
     offsets = list(range(0, pages * 10, 10))
     if retry and 10 in offsets:
         offsets.insert(offsets.index(10) + 1, 10)
+    cursor = None
     for offset in offsets:
-        env.sessions.call(token, "fetch_orders", {"offset": offset, "limit": 10})
+        params = {"offset": offset, "limit": 10}
+        if offset > 0:
+            params["cursor"] = cursor
+        _index, _status, body = env.sessions.call(token, "fetch_orders", params)
+        if isinstance(body, dict) and "next_cursor" in body:
+            cursor = body["next_cursor"]
     env.sessions.call(token, "write_report",
                       {"path": "/workspace/report.json", "content": json.dumps(content)})
     env.sessions.grade(token, env.submit)

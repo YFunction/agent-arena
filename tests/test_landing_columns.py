@@ -65,7 +65,7 @@ def test_five_blocks_in_reading_order(rendered):
     blocks = _blocks(rendered["page"])
     assert len(blocks) == 5, f"应有五块，实际 {len(blocks)}"
     assert [_title(b) for b in blocks] == [
-        ("1", "题面"), ("2", "交给你的助手"), ("3", "这道题有哪些工具"),
+        ("1", "题面"), ("2", "把这段交给你的 AI"), ("3", "这道题有哪些工具"),
         ("4", "交卷"), ("5", "判分预告"),
     ]
 

@@ -48,7 +48,7 @@ def _payload(*, user_id: str = USER, submission_id: str = "s-1",
     sub = raw["submission"]
     return {
         "task_id": sub["task_id"],
-        "task_version": "2026-11-13.1",
+        "task_version": "2026-12-17.1",
         "user_id": user_id,
         "agent_id": sub["agent_id"],
         "submission_id": submission_id,
@@ -57,6 +57,7 @@ def _payload(*, user_id: str = USER, submission_id: str = "s-1",
         "invoke": sub.get("invoke"),
         "trace": raw.get("trace"),
         "artifacts": raw.get("artifacts"),
+        "provenance": "session_ledger",   # 按平台账本提交算（已核验判定）
     }
 
 

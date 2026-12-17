@@ -253,9 +253,15 @@ def _seed_demo(submission_api, sessions, ctx, base: str, task_id: str, user: str
     try:
         demo = sessions.create(task_id, user_id=user)
         token = demo["token"]
-        for name, params in DEMO_CALLS:
+        next_cursor = None
+        for name, original in DEMO_CALLS:
+            params = dict(original)
+            if name == "fetch_orders" and params.get("offset", 0) > 0:
+                params["cursor"] = next_cursor
             try:
-                sessions.call(token, name, params)
+                _index, status, body = sessions.call(token, name, params)
+                if name == "fetch_orders" and status == 200:
+                    next_cursor = body.get("next_cursor")
             except Exception:  # noqa: BLE001 - 500 是这道题的考点，别把它当错误
                 pass
         sessions.grade(
