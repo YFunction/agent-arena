@@ -1090,6 +1090,54 @@ def test_transfer_uses_an_unseen_peer_and_pins_it_after_start(roomy):
     assert result["score_ratio"] < 1.0
 
 
+def _history_report(ratio=0.75, *, voided=False, enters=True, counts=True):
+    return {
+        "submission_id": f"sub-{ratio}-{voided}-{enters}-{counts}",
+        "task_id": "dbg-001-order-report",
+        "created_at": "2026-12-18T08:00:00Z",
+        "report": {
+            "score": {"ratio": ratio, "voided": voided},
+            "verification": {
+                "level": "verified" if enters else "reference",
+                "enters_mastery": enters,
+            },
+            "report_attribution": {"counts_toward_mastery": counts},
+        },
+    }
+
+
+def test_history_cells_keep_only_credible_results_and_cap_newest():
+    kept = _history_report(0.75)
+    reports = [
+        kept,
+        _history_report(1.0, voided=True),
+        _history_report(1.0, enters=False),
+        _history_report(1.0, counts=False),
+    ]
+    cells = api._history_cells(reports, lambda task_id: f"标题-{task_id}")
+    assert [cell["submission_id"] for cell in cells] == [kept["submission_id"]]
+    assert cells[0]["title"] == "标题-dbg-001-order-report"
+    capped = api._history_cells([_history_report(i / 10) for i in range(5)], lambda _: "题", limit=3)
+    assert [cell["score_ratio"] for cell in capped] == [0.2, 0.3, 0.4]
+
+
+def test_dashboard_history_lists_recent_credible_submissions(roomy):
+    opened = _open(roomy)
+    token = opened["session"]["token"]
+    status, dash = roomy.json_call("GET", f"/s/{token}/dashboard")
+    assert status == 200 and dash["history"] == []
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, submitted = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status == 201
+    status, dash = roomy.json_call("GET", f"/s/{token}/dashboard")
+    assert status == 200 and len(dash["history"]) == 1
+    cell = dash["history"][0]
+    assert cell["submission_id"] == submitted["submission_id"]
+    assert cell["task_id"] == "dbg-001-order-report"
+    assert cell["title"] == "订单数据核对报告（调试向）"
+    assert 0.0 <= cell["score_ratio"] <= 1.0
+
+
 def test_dashboard_uses_only_the_token_owners_real_records(roomy):
     learner_a = _open(roomy)["session"]
     learner_b = _open(roomy)["session"]

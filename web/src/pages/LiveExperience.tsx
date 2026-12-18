@@ -12,6 +12,7 @@ import {
   revealHintStep,
   startPractice,
   startTransfer,
+  type LiveDashboard,
   type LiveSessionData,
   type SessionConfig,
   type StartedSession,
@@ -23,6 +24,44 @@ type LiveEvidence = NonNullable<LiveSessionData['evidence']>;
 
 function percent(ratio: number): string {
   return `${Math.round(ratio * 100)}%`;
+}
+
+// 战绩热力图：近 12 周，按天聚合；同一天多次交卷取最近一次，颜色按分数档分。
+function buildHeatWeeks(history: NonNullable<LiveDashboard['history']>, weeks = 12) {
+  const dayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const byDay = new Map<string, { ratio: number; title: string; count: number }>();
+  for (const item of history) {
+    const when = new Date(item.created_at);
+    if (Number.isNaN(when.getTime())) continue;
+    const key = dayKey(when);
+    const previous = byDay.get(key);
+    byDay.set(key, { ratio: item.score_ratio, title: item.title, count: (previous?.count ?? 0) + 1 });
+  }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const mondayOffset = (today.getDay() + 6) % 7;
+  const start = new Date(today);
+  start.setDate(start.getDate() - mondayOffset - (weeks - 1) * 7);
+  const columns: Array<Array<{ key: string; level: number; future: boolean; label: string }>> = [];
+  for (let w = 0; w < weeks; w += 1) {
+    const column = [];
+    for (let r = 0; r < 7; r += 1) {
+      const day = new Date(start);
+      day.setDate(start.getDate() + w * 7 + r);
+      const key = dayKey(day);
+      const hit = byDay.get(key);
+      const future = day.getTime() > today.getTime();
+      const level = hit
+        ? (hit.ratio >= 0.999 ? 4 : hit.ratio >= 0.75 ? 3 : hit.ratio >= 0.5 ? 2 : hit.ratio > 0 ? 1 : 0)
+        : -1;
+      const label = hit
+        ? `${day.getMonth() + 1}月${day.getDate()}日 · ${hit.title} · ${percent(hit.ratio)}${hit.count > 1 ? `（当日 ${hit.count} 次）` : ''}`
+        : '';
+      column.push({ key, level, future, label });
+    }
+    columns.push(column);
+  }
+  return columns;
 }
 
 const callStatusLabel: Record<string, string> = {
@@ -143,6 +182,9 @@ export const LiveExperience: React.FC<{
     ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
   ];
 
+  const history = data.dashboard.history ?? [];
+  const heatWeeks = history.length ? buildHeatWeeks(history) : [];
+
   // 同一道题开过几次就有几条会话。按题号去重，保留最新一条并记住次数：
   // 次数本身是信息（来回做过几轮），重复的题号不是。
   const recentByTask = (() => {
@@ -237,6 +279,21 @@ export const LiveExperience: React.FC<{
       </div>
     </section>
     <TaskDeck cards={homeCards} />
+    {history.length > 0 && <section className="home-record" aria-label="近 12 周战绩">
+      <div className="home-record__head">
+        <h2>战绩</h2>
+        <span>近 12 周 · {history.length} 次交卷</span>
+      </div>
+      <div className="home-heatmap" role="img" aria-label={`近 12 周共 ${history.length} 次有效交卷，颜色越亮分数越高`}>
+        {heatWeeks.map((week, weekIndex) => <div className="home-heatmap__week" key={weekIndex}>
+          {week.map((day) => <span
+            key={day.key}
+            className={`heat-cell${day.future ? ' is-future' : ''}${day.level >= 0 ? ` heat-cell--l${day.level}` : ''}`}
+            title={day.label || undefined}
+          />)}
+        </div>)}
+      </div>
+    </section>}
     {data.dashboard.skill_states.length > 0 && <div ref={skillsRef} className={`live-disclosure${skillsOpen ? ' is-open' : ''}`}>
       <button type="button" className="live-disclosure__summary" aria-expanded={skillsOpen} aria-controls="home-skill-list" onClick={() => setSkillsOpen((open) => !open)}>
         <span>掌握情况</span>

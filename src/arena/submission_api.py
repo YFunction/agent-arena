@@ -809,6 +809,42 @@ def _schedule_after_submission(conn, report: dict, prep) -> None:
 
 # ── HTTP 层 ──────────────────────────────────────────────────────────────────
 
+HISTORY_LIMIT = 60
+
+
+def _history_cells(reports: list[dict], title_of, *, limit: int = HISTORY_LIMIT) -> list[dict]:
+    """首页战绩的格子：一格 = 一条**可信的**有效交卷（按时间升序，只留最近 limit 条）。
+
+    三种结果不进战绩：作废（不算数）、参考结果（verification 不入掌握度）、
+    不计掌握度的提交（缺过程等）。它们的分数不是能力证据，画进热力图会误导。
+    """
+    out: list[dict] = []
+    for item in reports:
+        report = item.get("report") or {}
+        score = report.get("score") or {}
+        if score.get("voided"):
+            continue
+        verification = report.get("verification")
+        if isinstance(verification, dict) and verification.get("enters_mastery") is False:
+            continue
+        attribution = report.get("report_attribution")
+        if isinstance(attribution, dict) and attribution.get("counts_toward_mastery") is False:
+            continue
+        try:
+            ratio = float(score.get("ratio", 0.0))
+        except (TypeError, ValueError):
+            ratio = 0.0
+        task_id = str(item.get("task_id") or "")
+        out.append({
+            "submission_id": item.get("submission_id"),
+            "task_id": task_id,
+            "title": title_of(task_id),
+            "created_at": item.get("created_at"),
+            "score_ratio": max(0.0, min(1.0, ratio)),
+        })
+    return out[-limit:] if limit > 0 else out
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "ArenaSubmission/0.1"
     protocol_version = "HTTP/1.1"
@@ -1517,6 +1553,7 @@ npm run build</pre>
                           (session["user_id"],),
                       )]
             review = hosting.review_of(conn, session["user_id"])
+            reports = store.user_reports(conn, session["user_id"])
         finally:
             conn.close()
         # 首页卡片的标题：未交卷时显示「当前这道题是哪道」，不再只写泛化的“继续当前题目”。
@@ -1528,9 +1565,18 @@ npm run build</pre>
         if task is not None:
             current_task = {"task_id": task["task_id"],
                             "title": task.get("title") or task["task_id"]}
+
+        def _title_of(task_id: str) -> str:
+            try:
+                task = self.ctx["registry"].get(task_id)
+            except SubmissionError:
+                return "题目已下架"
+            return task.get("title") or "未命名题目"
+
         return {"learner": {"user_id": session["user_id"]},
                 "latest_submission": latest_obj,
                 "current_task": current_task,
+                "history": _history_cells(reports, _title_of),
                 "skill_states": skills, "review": review, "recent_sessions": recent}
 
     def _hint_levels(self, session: dict) -> dict:

@@ -45,6 +45,13 @@ export interface LiveDashboard {
   learner: { user_id: string };
   latest_submission: { submission_id: string; task_id: string; score_ratio: number } | null;
   current_task?: { task_id: string; title: string } | null;
+  history?: Array<{
+    submission_id: string;
+    task_id: string;
+    title: string;
+    created_at: string;
+    score_ratio: number;
+  }>;
   skill_states: Array<{ skill_id: string; name: string; p_raw: number; updated_at: string }>;
   review: LiveReview | null;
   recent_sessions: Array<{ token: string; task_id: string; submitted: boolean }>;
