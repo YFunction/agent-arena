@@ -502,6 +502,27 @@
   color: var(--color-text-secondary);
 }
 
+/* 章节题目折叠（2026-12-18）：默认只展开地基章，其余章先看名头与进度。
+   原生 details/summary，无脚本也能开合。 */
+.catalog-chapter__tasks {
+  margin: 0;
+}
+
+.catalog-chapter__tasks > summary {
+  width: fit-content;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+.catalog-chapter__tasks > summary:hover {
+  color: var(--color-accent);
+}
+
+.catalog-chapter__tasks[open] > summary {
+  margin-bottom: 10px;
+}
+
 .catalog-section__tasks {
   display: grid;
   gap: 10px;

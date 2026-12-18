@@ -92,6 +92,9 @@ export const CatalogPage: React.FC<{
   const [starting, setStarting] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
+  // 章节题目默认只展开地基章（2026-12-18）：其他章先看到名头和进度，
+  // 想练哪章再展开；用户手动开合记在这张表里，筛选变化不重置。
+  const [openChapters, setOpenChapters] = useState<Record<string, boolean>>({});
 
   const loadData = async () => {
     setLoading(true);
@@ -234,6 +237,7 @@ export const CatalogPage: React.FC<{
       {visibleChapters.map((chapter) => {
         const percent = chapter.total ? Math.round((chapter.passed / chapter.total) * 100) : 0;
         const multiFamily = chapter.families.length > 1;
+        const chapterOpen = openChapters[chapter.id] ?? chapter.id === 'foundation';
         return (
           <section key={chapter.id} className="catalog-chapter" aria-labelledby={`catalog-ch-${chapter.id}`}>
             <header className="catalog-chapter__head">
@@ -264,26 +268,42 @@ export const CatalogPage: React.FC<{
               </details>
             )}
 
-            {multiFamily ? groupByFamily(chapter.tasks, chapter.family_labels).map((group) => (
-              <div key={group.key || 'ungrouped'} className="catalog-family">
-                {group.label && (
-                  <h3 className="catalog-family__name">
-                    {group.label}
-                    <span>{group.tasks.length} 道</span>
-                  </h3>
-                )}
-                {chapter.family_notes?.[group.key] && (
-                  <p className="catalog-family__note">{chapter.family_notes[group.key]}</p>
-                )}
-                <div className="catalog-section__tasks">
-                  {group.tasks.map((task) => renderTask(task))}
+            <details
+              className="catalog-chapter__tasks"
+              open={chapterOpen}
+              onToggle={(event) => {
+                const next = event.currentTarget.open;
+                setOpenChapters((prev) => (
+                  (prev[chapter.id] ?? (chapter.id === 'foundation')) === next
+                    ? prev
+                    : { ...prev, [chapter.id]: next }
+                ));
+              }}
+            >
+              <summary>{chapterOpen
+                ? '收起本章题目'
+                : `展开本章题目（${chapter.tasks.length} 道）`}</summary>
+              {multiFamily ? groupByFamily(chapter.tasks, chapter.family_labels).map((group) => (
+                <div key={group.key || 'ungrouped'} className="catalog-family">
+                  {group.label && (
+                    <h3 className="catalog-family__name">
+                      {group.label}
+                      <span>{group.tasks.length} 道</span>
+                    </h3>
+                  )}
+                  {chapter.family_notes?.[group.key] && (
+                    <p className="catalog-family__note">{chapter.family_notes[group.key]}</p>
+                  )}
+                  <div className="catalog-section__tasks">
+                    {group.tasks.map((task) => renderTask(task))}
+                  </div>
                 </div>
-              </div>
-            )) : (
-              <div className="catalog-section__tasks">
-                {chapter.tasks.map((task) => renderTask(task))}
-              </div>
-            )}
+              )) : (
+                <div className="catalog-section__tasks">
+                  {chapter.tasks.map((task) => renderTask(task))}
+                </div>
+              )}
+            </details>
           </section>
         );
       })}
