@@ -9,6 +9,8 @@ import { VerdictStrip } from '../components/VerdictStrip';
 import { RecallPage } from './RecallPage';
 import '../styles/phosphor.css';
 import {
+  loadCatalog,
+  type CatalogData,
   revealHintStep,
   startPractice,
   startTransfer,
@@ -87,6 +89,20 @@ export const LiveExperience: React.FC<{
   ]).filter((group) => group.items.length > 0);
   const reviewCount = review?.today.length ?? 0;
   const sessionUrl = `${session.baseUrl.replace(/\/$/, '')}/s/${encodeURIComponent(session.token)}`;
+  const [catalog, setCatalog] = useState<CatalogData>();
+  useEffect(() => {
+    if (route !== 'home' && route !== 'journey') return;
+    let active = true;
+    setCatalog(undefined);
+    loadCatalog(session).then(result => {
+      if (active) setCatalog(result);
+    }).catch(() => { /* 题库不可用时仍可继续练习。 */ });
+    return () => { active = false; };
+  }, [session, route, data.dashboard]);
+
+  const tasks = (catalog?.chapters ?? catalog?.sections ?? []).flatMap(group => group.tasks);
+  const currentId = data.dashboard.recent_sessions.find(item => item.token === session.token)?.task_id;
+  const currentTask = tasks.find(task => task.task_id === currentId || task.open_token === session.token);
   const reviewCards: TaskDeckCard[] = reviewCount ? review!.today.map((item, index) => ({
     id: index === 0 ? 'today' : `review-${item.review_id}`,
     tone: index === 0 ? 'today' : 'review',
@@ -98,7 +114,7 @@ export const LiveExperience: React.FC<{
     onAction: () => onNavigate('reminder'),
   })) : [{
     id: 'today', tone: 'today', label: '今天', status: report ? (data.practice.next ? '下一题' : '可继续练习') : '进行中',
-    title: report ? (data.practice.next?.title ?? '当前题目暂无下一档') : '继续当前题目',
+    title: report ? (data.practice.next?.title ?? '当前题目暂无下一档') : (currentTask?.title ?? '继续当前题目'),
     action: report ? (data.practice.next ? '前往练习' : '浏览题库') : '继续做题',
     onAction: () => report ? onNavigate(data.practice.next ? 'journey' : 'catalog') : onNavigate('workspace'),
   }];
@@ -186,36 +202,51 @@ export const LiveExperience: React.FC<{
     return () => window.cancelAnimationFrame(frame);
   }, [expandedAssertion, route, data.evidence]);
 
+  const history = recentByTask.filter(item => report || reviewCount || item.task_id !== currentId);
+
   if (route === 'home') return <div className="live-stack live-dashboard">
-    {/* 三个数都来自已有接口，不新造统计口径：首页原来只有一张"继续做题"卡，
-        交过卷和没交过卷长得一样，看不出自己练到哪了。 */}
-    <section className="home-glance">
-      <div className="home-glance__cell">
-        <span>最近一次</span>
-        <strong>{data.dashboard.latest_submission ? percent(data.dashboard.latest_submission.score_ratio) : '还没交过卷'}</strong>
-      </div>
-      <div className="home-glance__cell">
-        <span>待复习</span>
-        <strong>{reviewCount ? `${reviewCount} 项` : '没有'}</strong>
-      </div>
-      <div className="home-glance__cell">
-        <span>练过的题</span>
-        <strong>{recentByTask.length} 道</strong>
-      </div>
-    </section>
-    <div className="home-split">
-      <TaskDeck cards={homeCards} />
-      {recentByTask.length > 0 && <section className="home-recent">
-        <h2>最近开过的题</h2>
+    <div className="study-focus">
+      {homeCards.length === 1 ? <section className="focus-task">
+        <div className="focus-copy">
+          <span>{homeCards[0].label} · {homeCards[0].status}</span>
+          <h1>{homeCards[0].title}</h1>
+          <p>{homeCards[0].subtitle ?? (currentTask?.difficulty != null ? `难度 ${currentTask.difficulty} · 尚未交卷` : null)}</p>
+          <Button onClick={homeCards[0].onAction}>{homeCards[0].action}　→</Button>
+        </div>
+        <svg viewBox="0 0 240 210" aria-hidden="true">
+          <defs>
+            <linearGradient id="slate" x2="1" y2="1"><stop stopColor="#587dbc"/><stop offset="1" stopColor="#162a4a"/></linearGradient>
+            <linearGradient id="amber" x2="1" y2="1"><stop stopColor="#ffebaa"/><stop offset="1" stopColor="#ff9e24"/></linearGradient>
+          </defs>
+          {[54,27,0].map(y => <g key={y} transform={`translate(0 ${y})`}>
+            <path d="M30 76l90-48 90 48v10l-90 48-90-48Z" fill={y ? '#213753':'#af661e'}/>
+            <path d="M30 76l90-48 90 48-90 48Z" fill={y ? 'url(#slate)':'url(#amber)'} stroke={y ? '#779bd0':'#ffe9a6'}/>
+          </g>)}
+          <path d="M89 75l21-12m-21 12 21 12m13-1 26-15-26-14" stroke="#543516" strokeWidth="6" strokeLinejoin="round" strokeLinecap="round" fill="none"/>
+        </svg>
+      </section> : <TaskDeck cards={homeCards} />}
+    </div>
+    <div className="study-summary">
+      {catalog && <span>已通过 <b>{catalog.stats.passed} / {catalog.stats.total}</b> 题</span>}
+      <button onClick={() => onNavigate('reminder')}>待复习 <b>{reviewCount}</b> 项</button>
+      {data.dashboard.latest_submission && <button onClick={() => onNavigate('report')}>上次成绩 <b>{percent(data.dashboard.latest_submission.score_ratio)}</b></button>}
+    </div>
+    {catalog?.chapters?.length ? <section className="chapter-status">
+        <header><h2>章节进度</h2><button onClick={() => onNavigate('catalog')}>进入题库 →</button></header>
+        {catalog.chapters.map(ch => <div key={ch.id}>
+          <span>{ch.title}</span><small>{ch.passed} / {ch.total}</small>
+          <progress aria-label={ch.title} value={ch.passed} max={ch.total || 1} />
+        </div>)}
+      </section> : null}
+    {history.length > 0 && <section className="home-recent">
+        <h2>最近练习</h2>
         {/* 同一道题开过几次就有几条会话，原样列出来是几条一样的题号。
             按题号去重、只留最新一条，并写明开过几次——次数本身是信息。 */}
-        <ul>{recentByTask.slice(0, 5).map((item) => <li key={item.task_id}>
-          <code title={item.task_id}>{item.task_id}</code>
+        <ul>{history.slice(0, 5).map((item) => <li key={item.task_id}>
+          <b title={item.task_id}>{tasks.find(task => task.task_id === item.task_id)?.title ?? item.task_id}</b>
           <span>{item.count > 1 ? `开过 ${item.count} 次 · ` : ''}{item.submitted ? '已交卷' : '未交卷'}</span>
         </li>)}</ul>
       </section>}
-    </div>
-    {data.dashboard.skill_states.length === 0 && <p className="home-empty">掌握情况会在你交第一卷之后出现。</p>}
     {data.dashboard.skill_states.length > 0 && <div ref={skillsRef} className={`live-disclosure${skillsOpen ? ' is-open' : ''}`}>
       <button type="button" className="live-disclosure__summary" aria-expanded={skillsOpen} aria-controls="home-skill-list" onClick={() => setSkillsOpen((open) => !open)}>
         <span>掌握情况</span>
@@ -275,7 +306,7 @@ export const LiveExperience: React.FC<{
     {report ? data.practice.next ? <PracticeCard label="下一题" title={data.practice.next.title}>
       <Button disabled={busy} onClick={() => run(() => startPractice(session, { kind: 'next' }))}>开始练习 <span aria-hidden="true">→</span></Button>
     </PracticeCard> : <Card className="live-empty"><h2>当前题目暂无下一档</h2><Button onClick={() => onNavigate('catalog')}>浏览题库 <span aria-hidden="true">→</span></Button></Card>
-      : <PracticeCard title="继续当前题目"><Button onClick={() => onNavigate('workspace')}>继续做题 <span aria-hidden="true">→</span></Button></PracticeCard>}
+      : <PracticeCard title={currentTask?.title ?? "继续当前题目"}><Button onClick={() => onNavigate('workspace')}>继续做题 <span aria-hidden="true">→</span></Button></PracticeCard>}
     {reviewCount > 0 && <button className="live-quiet-row" type="button" onClick={() => onNavigate('reminder')}><span>今日复习</span><strong>{reviewCount} 项</strong><ArrowIcon /></button>}
     <button className="live-quiet-row" type="button" onClick={() => onNavigate('catalog')}><span>浏览全部题目</span><ArrowIcon /></button>
     {(data.transfer?.candidate || report || data.hints?.levels.some((item) => item.available)) && <details className="live-disclosure live-more">

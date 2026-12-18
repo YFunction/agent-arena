@@ -12,17 +12,22 @@ import html
 from . import ui
 
 _CSS = """
-.login-body { min-height: 100svh; display: flex; align-items: center; justify-content: center;
+.login-body {
+  --card: #141b28; --ink: #f3f6fc; --ink-soft: #c3cedf; --muted: #9eafc6;
+  --line-input: #405370; --brand: #ffbf52; --brand-soft: #75572a; --on-brand: #101724;
+  background: radial-gradient(ellipse at top, #1d304c, #0c1019 65%); color: var(--ink);
+  min-height: 100svh; display: flex; align-items: center; justify-content: center;
               padding: 24px 16px 40px; }
 .login-shell { width: min(420px, 100%); max-width: none; margin: 0; }
-.login-card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
+.login-card::before { content: "Agent Arena"; display: block; color: var(--brand); font-weight: 700; margin-bottom: 20px; }
+.login-card { border: 1px solid #2a374b; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
               padding: 28px 26px; }
-.login-card h1 { margin-bottom: 6px; }
+.login-card h1 { color: var(--ink); margin-bottom: 6px; }
 .login-lead { margin: 0 0 6px; color: var(--ink-soft); font-size: 14px; }
 .login-form { display: flex; flex-direction: column; margin-top: 14px; }
 .login-form label { margin-top: 12px; font-size: 14px; color: var(--ink-soft); }
 .login-form input { margin-top: 5px; padding: 10px 12px; font: inherit; color: var(--ink);
-                    background: var(--card); border: 1px solid var(--line-input);
+                    background: #101724; border: 1px solid var(--line-input);
                     border-radius: var(--radius-sm); }
 .login-form input:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
 .login-btn { margin-top: 20px; padding: 10px 14px; font: inherit; font-weight: 600;

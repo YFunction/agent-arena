@@ -13,9 +13,10 @@ interface NavProps {
 
 const BOTTOM_TABS: Array<{ id: ScreenRoute; label: string }> = [
   { id: 'home', label: '首页' },
-  { id: 'report', label: '报告' },
+  { id: 'catalog', label: '题库' },
   { id: 'journey', label: '练习' },
   { id: 'reminder', label: '复习' },
+  { id: 'report', label: '报告' },
 ];
 const SAMPLE_TABS: Array<{ id: ScreenRoute; label: string }> = [
   { id: 'home', label: '首页' },
@@ -87,7 +88,7 @@ export const Nav: React.FC<NavProps> = ({
 }) => {
   const tabs = mode === 'sample' ? SAMPLE_TABS : BOTTOM_TABS;
   const activeTab =
-    current === 'home' || current === 'report' || current === 'journey' || current === 'reminder'
+    current === 'home' || current === 'catalog' || current === 'report' || current === 'journey' || current === 'reminder'
       ? current
       : current === 'evidence' || current === 'feynman'
       ? 'report'
@@ -96,7 +97,7 @@ export const Nav: React.FC<NavProps> = ({
   const modeLabel = { sample: '离线样例', loading: '连接中', live: '真实会话', error: '连接失败' }[mode];
   const isHome = current === 'home';
   const pageTitle: Record<ScreenRoute, string> = {
-    home: '你的进度', report: '报告', journey: '练习', reminder: '复习',
+    home: '学习首页', report: '报告', journey: '练习', reminder: '复习',
     training: '下一题', transfer: '换题试试', hints: '提示',
     evidence: '练习过程', feynman: '复盘思路',
     workspace: '工作台', catalog: '题库',
@@ -131,7 +132,7 @@ export const Nav: React.FC<NavProps> = ({
       </header>
 
       <nav className="apple-bottom-nav-wrap" aria-label="底部主导航">
-        <div className="apple-bottom-nav" style={{ '--active-tab': activeTabIndex } as React.CSSProperties}>
+        <div className="apple-bottom-nav" style={{ '--active-tab': activeTabIndex, '--tabs': tabs.length } as React.CSSProperties}>
           {activeTabIndex >= 0 && <span className="apple-bottom-nav__selection" aria-hidden="true" />}
           {tabs.map((tab) => (
             <button
@@ -149,6 +150,7 @@ export const Nav: React.FC<NavProps> = ({
 
         {/* 桌面侧栏：只有 ≥1001px 才显示；窄屏仍走上面那排底部 tab */}
         <div className="apple-sidebar">
+          <strong className="arena-wordmark">Agent Arena</strong>
           <div className="apple-sidebar__group">
             {SIDEBAR_MAIN.map((item) => (
               <button
