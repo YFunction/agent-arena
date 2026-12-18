@@ -294,11 +294,24 @@ def purge_expired_logins(conn: sqlite3.Connection, *, now: str | None = None) ->
 
 
 def existing_home_token(conn: sqlite3.Connection, user_id: str) -> str | None:
-    """这个人最早的一条会话就是他的工作台入口；还没有就返回 None 由调用方补建。"""
+    """这个人的工作台入口：最近一次交卷所在的那条会话；没交过卷则取最近开的会话。
+
+    2026-12-18 由「最早一条」改成这样：最早那条永远停在第一道题，后来用别的会话
+    又交了十几份卷，重新登录回到首页，「最近一次」是新的 100%，「上次」却还停在
+    第一道的 25%。交卷排序与首页 `latest_submission` 同口径；一条交卷都没有时才退到
+    最近一条会话（继续手上那条）。还没有会话返回 None，由调用方用默认题补开。
+    """
     row = conn.execute(
-        "SELECT token FROM sessions WHERE user_id = ? ORDER BY created_at, rowid LIMIT 1",
+        "SELECT s.token FROM sessions s JOIN submissions u ON u.submission_id = s.submission_id "
+        "WHERE s.user_id = ? "
+        "ORDER BY u.created_at DESC, u.submission_id DESC, s.rowid DESC LIMIT 1",
         (user_id,),
     ).fetchone()
+    if row is None:
+        row = conn.execute(
+            "SELECT token FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
     return str(row["token"]) if row is not None else None
 
 

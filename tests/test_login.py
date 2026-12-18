@@ -210,6 +210,34 @@ def test_login_sets_httponly_cookie_and_lands_on_own_workbench(login_server):
     assert row is not None and str(row["user_id"]) == str(account["user_id"])
 
 
+def test_login_lands_on_the_session_of_the_latest_submission(login_server):
+    """登录入口跟「最近一次交卷」走：不能停在最早那条会话上，否则首页「上次」会显示旧报告。"""
+    login_server.seed("s1", "secret123")
+    first = _login(login_server, "s1", "secret123")
+    token1 = first.location.split("/")[2]
+    cookie = _cookie_from(first)
+
+    def submit_on(token: str, content: str) -> None:
+        login_server.call("POST", f"/s/{token}/tools/fetch_orders",
+                          body={"offset": 0, "limit": 10}, headers={"Cookie": cookie})
+        login_server.call("POST", f"/s/{token}/tools/write_report",
+                          body={"path": "/workspace/report.json", "content": content},
+                          headers={"Cookie": cookie})
+        done = login_server.call("POST", f"/s/{token}/submit", headers={"Cookie": cookie})
+        assert done.status in (200, 201), done.text[:200]
+
+    submit_on(token1, '{"valid_count": 9, "total_amount": 861.24}')
+    started = login_server.call("POST", f"/s/{token1}/start/dbg-002-invoice-report",
+                                headers={"Cookie": cookie}, body={})
+    assert started.status == 303, (started.status, started.text[:200])
+    token2 = started.location.split("/")[2]
+    assert token2 != token1
+    submit_on(token2, '{"valid_count": 20, "total_amount": 12804}')
+
+    again = _login(login_server, "s1", "secret123")
+    assert again.location == f"/s/{token2}/app"
+
+
 def test_two_accounts_never_share_progress(login_server):
     login_server.seed("alice", "secret123", "甲")
     login_server.seed("bob", "secret456", "乙")

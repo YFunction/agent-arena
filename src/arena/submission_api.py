@@ -1086,7 +1086,7 @@ npm run build</pre>
             conn.close()
 
     def _home_token_for(self, user_id: str) -> str | None:
-        """把登录用户换成他的工作台链接：有会话就取最早一条，没有就用默认题补开一条。"""
+        """把登录用户换成他的工作台链接：最近一次交卷所在的会话（没交过卷取最近一条），都没有就用默认题补开一条。"""
         conn = self.ctx["conn_factory"]()
         try:
             token = auth.existing_home_token(conn, user_id)
