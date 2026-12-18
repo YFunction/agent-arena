@@ -146,9 +146,13 @@ def _diff_facts(a: Mapping[str, Any], field: str) -> dict[str, Any]:
     for d in _diffs(a):
         if d.get("field") == field:
             want, got = d.get("expected"), d.get("actual")
-            facts: dict[str, Any] = {"expected": _fmt(want), "actual": _fmt(got)}
-            if isinstance(want, (int, float)) and isinstance(got, (int, float)):
+            facts: dict[str, Any] = {
+                "expected": _fmt(want), "actual": _fmt(got), "has_delta": False,
+            }
+            if (isinstance(want, (int, float)) and isinstance(got, (int, float))
+                    and not isinstance(want, bool) and not isinstance(got, bool)):
                 facts["delta"] = _fmt(round(abs(float(want) - float(got)), 2))
+                facts["has_delta"] = True
             return facts
     raise NoteError(f"证据里没有 {field} 的差异明细，拼不出「{field} 算错」这一句")
 

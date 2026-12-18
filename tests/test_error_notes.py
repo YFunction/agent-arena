@@ -252,7 +252,37 @@ def test_missing_template_is_rejected(tmp_path):
 
 _INTERNAL = ("R1_", "R2_", "R3_", "R4_", "R5_", "R6_", "valid_count", "total_amount",
              "root_cause", "offending_line", "matched_steps", "case:", "offset=",
-             "{", "}", "None", "True", "False")
+             "test_inputs", "{", "}", "None", "True", "False")
+
+
+def test_non_numeric_report_value_still_gets_a_human_note(cases):
+    """报告里填成字符串或 null 时也必须有人话，不能退回带内部术语的 description。"""
+    fields = {
+        "wrong_valid_count": "valid_count",
+        "wrong_total_amount": "total_amount",
+        "wrong_net_amount": "net_amount",
+        "wrong_flagged_count": "flagged_count",
+    }
+    for pattern_id, field in fields.items():
+        assertion = json.loads(json.dumps(cases[pattern_id]))
+        for diff in assertion["evidence"]["extra"]["diffs"]:
+            if diff.get("field") == field:
+                diff["actual"] = "20" if field.endswith("count") else "很多"
+        notes = en.notes_for(assertion)
+        matching = [n for n in notes if n["pattern_id"] == pattern_id]
+        assert matching, pattern_id
+        assert not matching[0].get("degraded"), (pattern_id, matching[0])
+        text = matching[0]["text"]
+        assert "不是数字" in text and "test_inputs" not in text, (pattern_id, text)
+        for token in _INTERNAL:
+            assert token not in text, (pattern_id, token, text)
+
+
+def test_pattern_descriptions_have_no_internal_paths():
+    """降级兜底文案是最后一道门：词表 description 里也不能出现内部路径。"""
+    for pattern_id, desc in en.load_pattern_descriptions().items():
+        assert "test_inputs" not in desc, (pattern_id, desc)
+        assert "{" not in desc, (pattern_id, desc)
 
 
 @pytest.mark.parametrize("pattern_id", sorted(en._FACTS))

@@ -619,6 +619,14 @@ def test_unknown_task_is_a_404_with_the_code(live):
     assert body["error"]["code"] == "unknown_task"
 
 
+def test_tasks_endpoints_require_login_or_admin(live):
+    """全库题面接口不能匿名列出；带登录 cookie 或管理口令才给。"""
+    for path in ("/tasks", "/tasks/dbg-001-order-report"):
+        status, body = live.anonymous("GET", path)
+        assert status == 401, (path, status, body)
+        assert body["error"]["code"] == "login_required"
+
+
 def _get_html(live, path: str, *, anonymous: bool = False) -> tuple[int, str, str]:
     """取一页 HTML。默认带管理口令（维护者视角）；`anonymous=True` 就是学生/陌生人的裸请求。"""
     headers = {} if anonymous else dict(live.admin or {})

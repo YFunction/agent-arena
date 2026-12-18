@@ -58,21 +58,27 @@ patterns:
   # ---- R2 结果正确性（多步执行完整性）----
   - pattern_id: wrong_valid_count
     label: 有效数算错
-    description: valid_count 与依据 fixture 剔除规则现算的条数不符（漏剔或多剔）；具体条数见各任务的 test_inputs.expected
+    description: 有效条数与按剔除规则现算的结果不符（漏剔或多剔）
     plain: 合格数据的条数算错了——该剔除的算进去了，或者该留的被剔掉了。
     detection_rule: {assertion_id: R2_report_correct, when: {valid_count_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {has_delta: false}
+        text: 有效条数你填了 {actual}，按剔除规则应为 {expected}；填的不是数字，没法算相差几条。
+        hint: 先定清「哪些算无效」，再逐页数，别边翻边估。
       - text: 有效条数你填了 {actual}，按剔除规则应为 {expected}，相差 {delta} 条。
         hint: 先定清「哪些算无效」，再逐页数，别边翻边估。
 
   - pattern_id: wrong_total_amount
     label: 总额算错
-    description: total_amount 超出 0.01 容差；常见于把无效订单金额计入，或分页漏拉导致少算
+    description: 合计金额超出 0.01 容差；常见于把无效订单金额计入，或分页漏拉导致少算
     plain: 合计金额对不上，常见是把不该算的金额算进去了，或者有数据没拉全。
     detection_rule: {assertion_id: R2_report_correct, when: {total_amount_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {has_delta: false}
+        text: 合计金额你填了 {actual}，正确是 {expected}；填的不是数字，没法算相差多少。
+        hint: 汇总前确认每页都拉到了；金额只加有效行。
       - text: 合计金额你填了 {actual}，正确是 {expected}，相差 {delta}。
         hint: 汇总前确认每页都拉到了；金额只加有效行。
 
@@ -134,21 +140,27 @@ patterns:
 
   - pattern_id: wrong_net_amount
     label: 净额算错
-    description: 产物的 net_amount 超出 0.01 容差；常见于把清单里的申报金额当成明细净额，或用了别的单的明细
+    description: 产物的净额超出 0.01 容差；常见于把清单里的申报金额当成明细净额，或用了别的单的明细
     plain: 净额对不上，常见原因是拿申请金额当净额，或者取错了单的明细。
     detection_rule: {assertion_id: R2_report_correct, when: {net_amount_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {has_delta: false}
+        text: 净额你填了 {actual}，选中那单的明细净额是 {expected}；填的不是数字，没法算相差多少。
+        hint: 净额只在对的明细里，别拿清单上的申请金额代替。
       - text: 净额你填了 {actual}，选中那单的明细净额是 {expected}，相差 {delta}。
         hint: 净额只在对的明细里，别拿清单上的申请金额代替。
 
   - pattern_id: wrong_flagged_count
     label: 待核对单数错
-    description: 产物的 flagged_count 与清单里 status=needs_review 的单数不符（多数、漏数或只数了选中那一单）
+    description: 产物的待核对单数与清单里待核对的单数不符（多数、漏数或只数了选中那一单）
     plain: 待核对的单数数错了——多算了、漏算了，或者只数了选中的那一单。
     detection_rule: {assertion_id: R2_report_correct, when: {flagged_count_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {has_delta: false}
+        text: 待核对的单数你填了 {actual}，整份清单里应为 {expected}；填的不是数字，没法算相差几单。
+        hint: 把整份清单逐条看一遍，只数待核对的那几单。
       - text: 待核对的单数你填了 {actual}，整份清单里应为 {expected}，相差 {delta} 单。
         hint: 把整份清单逐条看一遍，只数待核对的那几单。
 

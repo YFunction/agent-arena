@@ -34,6 +34,7 @@
 | GET | `/s/{token}/dashboard` | 本人真实提交、掌握度快照与复习队列（JSON） |
 | GET·POST | `/s/{token}/hints[/reveal]` | 作者提示可用状态与逐级领取 |
 | GET | `/admin/tasks/quality?task_id=...` | 当前版本任务质量聚合（要 `X-Admin-Token`） |
+| GET | `/tasks` · `/tasks/{id}` | 题库公开题面（要登录 cookie 或 `X-Admin-Token`；匿名 401） |
 | POST | `/s/{token}/tools/{name}` | 代调一次工具，状态码原样回放 |
 | GET·POST | `/s/{token}/submit` | 交卷；浏览器 GET 走 303 到 `/s/{token}/report` |
 | GET | `/s/{token}/report` | **报告的正规入口**（token 就是凭证） |
@@ -1139,6 +1140,13 @@ npm run build</pre>
                 return False
             raise SubmissionError("not_your_session", "这不是你的会话", status=403)
         return True
+
+    def _require_login_or_admin(self) -> None:
+        """题库公开题面接口只给已登录的人或带管理口令的维护者；匿名不再能列全库。"""
+        if self._admin_ok():
+            return
+        if self._cookie_user_id() is None:
+            raise SubmissionError("login_required", "先登录再访问：/login", status=401)
 
     def _entry_route(self) -> None:
         """`/` 与裸 `/app`：登录过送到这个人的工作台，没登录送到登录页。"""
@@ -2322,12 +2330,14 @@ npm run build</pre>
                 self._send(200, self._task_quality(task_id))
                 return
             if path == "/tasks":
+                self._require_login_or_admin()
                 self._send(200, {"tasks": [
                     public_task(task, self.ctx["registry"].items())
                     for _tid, task in self.ctx["registry"].items()
                 ]})
                 return
             if path.startswith("/tasks/"):
+                self._require_login_or_admin()
                 task_id = path[len("/tasks/"):].strip("/")
                 if not task_id:
                     raise SubmissionError("bad_request", "缺 task_id", status=400)
