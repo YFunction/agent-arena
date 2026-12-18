@@ -15,14 +15,6 @@ export interface TaskDeckCard {
 type Motion = { x: number; y: number; scale: number; rotate: number };
 type Pose = Motion & { z: number };
 
-const ART: Record<TaskDeckCard['tone'], string> = {
-  today: '/deck/current.webp',
-  past: '/deck/last.webp',
-  review: '/deck/review.webp',
-  next: '/deck/next.webp',
-  transfer: '/deck/next.webp',
-};
-
 const motionKeys = ['x', 'y', 'scale', 'rotate'] as const;
 
 function pose(index: number, active: number, count: number, dragX: number, mobile: boolean): Pose {
@@ -279,7 +271,6 @@ export const TaskDeck: React.FC<{ cards: TaskDeckCard[] }> = ({ cards }) => {
               aria-hidden={!isFront || undefined}
             >
               <span className="task-deck__badge">{card.label}{status && ` · ${status}`}</span>
-              <div className="task-deck__image"><img src={ART[card.tone]} alt="" draggable={false} /></div>
               <div className="task-deck__copy">
                 <div><h2>{card.title}</h2>{card.subtitle && <p>{card.subtitle}</p>}</div>
                 <button className="task-deck__action" type="button" tabIndex={isFront ? undefined : -1} onClick={card.onAction}>

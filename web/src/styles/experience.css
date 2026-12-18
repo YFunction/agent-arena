@@ -186,38 +186,16 @@ button.live-review-item:active {
 
 /* ── 首页概览 ────────────────────────────────────────────────────────
    三个数各自独立成格，不拼成一串文字：一串读起来像脚注，看不出对比。 */
-.home-split {
-  display: grid;
-  gap: 20px;
-  align-items: start;
-}
-
-/* 概览和题号表都可能比栏窄，给它们的子项兜住最小宽度：
-   否则长题号会把整列撑出容器，在手机上直接溢出到屏幕外。 */
-.home-split > *,
-.home-recent,
-.home-recent li {
-  min-width: 0;
-}
-
-/* 桌面端把概览挪到右侧：卡组本身就是定宽卡片，左右两侧空着才显得"太空"。
-   窄屏仍按单列排（卡组在上，概览在下）。 */
-@media (min-width: 1001px) {
-  .live-stack.live-dashboard {
-    max-width: 960px;
-  }
-
-  /* 卡组固定在左边 360px（卡宽 332），剩下的宽度给右栏：
-     反过来（1fr + 320）会让卡片在宽栏中间飘着，左右各空 150px。 */
-  .home-split {
-    grid-template-columns: 360px minmax(0, 1fr);
-  }
-}
-
 .home-glance {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+}
+
+@media (min-width: 1001px) {
+  .live-stack.live-dashboard {
+    max-width: 960px;
+  }
 }
 
 
@@ -242,60 +220,6 @@ button.live-review-item:active {
   color: var(--color-text-primary);
 }
 
-.home-recent {
-  padding: 4px 2px 0;
-}
-
-.home-recent h2 {
-  margin: 0 0 6px;
-  font-size: var(--text-micro);
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  color: var(--color-text-secondary);
-}
-
-.home-recent ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* 题号与状态两头对齐：中间留空，扫一眼就知道哪几条还没交。
-   题号整串是 `mem-001-remember-policy`，在 320px 侧栏里必折行——
-   折行后状态会跟着错位，所以题号单行截断（完整值在 title 里）、状态不折。 */
-.home-recent li {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 0;
-  font-size: var(--text-small);
-  color: var(--color-text-secondary);
-}
-
-.home-recent code {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.home-recent li > span {
-  flex: none;
-  white-space: nowrap;
-}
-
-.home-recent li + li {
-  border-top: 1px solid var(--color-border-hairline);
-}
-
-.home-empty {
-  margin: 0;
-  padding-inline: 16px;
-  font-size: var(--text-micro);
-  color: var(--color-text-secondary);
-}
-
 /* 首页原来只有一张卡，"主区 padding 归零"是为了让卡组满幅。
    现在上下都有内容了：手机上左右留回 16px，底部留出固定导航的高度——
    不留的话最后一行永远压在导航条底下，用户以为页面到底了。 */
@@ -306,14 +230,6 @@ button.live-review-item:active {
 
   .app-shell:has(.live-dashboard) .app-main {
     padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
-  }
-
-  /* 题号在手机上放不下一行（mem-001-remember-policy + 状态），
-     竖排成两行：题号一行、状态一行，比截断成一串省略号好认。 */
-  .home-recent li {
-    flex-direction: column;
-    gap: 2px;
-    align-items: flex-start;
   }
 }
 
@@ -354,10 +270,6 @@ button.live-review-item:active {
   border-color: var(--color-bg-elevated);
   background: var(--color-bg-elevated);
   box-shadow: var(--shadow-card);
-}
-
-.task-deck__image {
-  border: 1px solid var(--color-border-media);
 }
 
 .task-deck__action {

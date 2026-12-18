@@ -203,19 +203,7 @@ export const LiveExperience: React.FC<{
         <strong>{recentByTask.length} 道</strong>
       </div>
     </section>
-    <div className="home-split">
-      <TaskDeck cards={homeCards} />
-      {recentByTask.length > 0 && <section className="home-recent">
-        <h2>最近开过的题</h2>
-        {/* 同一道题开过几次就有几条会话，原样列出来是几条一样的题号。
-            按题号去重、只留最新一条，并写明开过几次——次数本身是信息。 */}
-        <ul>{recentByTask.slice(0, 5).map((item) => <li key={item.task_id}>
-          <code title={item.task_id}>{item.task_id}</code>
-          <span>{item.count > 1 ? `开过 ${item.count} 次 · ` : ''}{item.submitted ? '已交卷' : '未交卷'}</span>
-        </li>)}</ul>
-      </section>}
-    </div>
-    {data.dashboard.skill_states.length === 0 && <p className="home-empty">掌握情况会在你交第一卷之后出现。</p>}
+    <TaskDeck cards={homeCards} />
     {data.dashboard.skill_states.length > 0 && <div ref={skillsRef} className={`live-disclosure${skillsOpen ? ' is-open' : ''}`}>
       <button type="button" className="live-disclosure__summary" aria-expanded={skillsOpen} aria-controls="home-skill-list" onClick={() => setSkillsOpen((open) => !open)}>
         <span>掌握情况</span>
