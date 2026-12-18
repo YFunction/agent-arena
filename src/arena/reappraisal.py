@@ -137,6 +137,19 @@ def rebuild_report(
     "历史证据 + 新判据"，任何来自当前工作目录的东西都不该混进来。
     """
     task = _check_task(task)
+    try:
+        from . import session_variation as sv
+    except ImportError:  # 作为独立脚本运行
+        import session_variation as sv  # type: ignore[no-redef]
+    if sv.has_variation(task):
+        # 随机题（session_variation）：期望随会话种子现算，而库里不存种子（只存 trace/产物）。
+        # 拿静态任务重评会把「按随机数据做对的」判成错——那是把平台缺陷算成学习者问题，
+        # 所以这里明确拒评。指纹已按静态口径算：判据骨架没变时不会进 stale；
+        # 真改了骨架，这批提交会进 stale，需要人工带着种子处理（不自动静默降级）。
+        raise ReappraisalError(
+            f"随机题不自动重评：{task.get('task_id')!r} 的期望由每会话种子决定，"
+            "库里没有种子；请保留原判或人工按会话处理"
+        )
     row = store.load_submission(conn, submission_id)      # 不存在就抛
 
     if row["task_id"] != task["task_id"]:

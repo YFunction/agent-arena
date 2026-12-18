@@ -76,6 +76,7 @@ class MockConfigError(ValueError):
 _LOCAL_ERRORS = {
     "missing_param", "unknown_tool", "bad_request", "file_not_found",
     "cursor_required", "invalid_cursor", "cursor_offset_mismatch",
+    "unknown_case",
 }
 
 CURSOR_PARAM = "cursor"
@@ -175,6 +176,13 @@ class ToolSpec:
         # 之所以不做成 lookup，是因为 lookup 要求学习者猜中一个键名（topic），
         # 猜不中就 404——那考的是"猜字符串"，不是"意识到该问"。
         self.static_text = None
+        # 内容链代表题（2026-12-18）的两种回放形态：
+        #   listing —— 一次返回整份夹具（不分页、不注入故障），用作「先看清单」；
+        #   detail  —— 按某个必填入参查夹具字典，返回该键的整条记录；查不到 404。
+        # 两者与 lookup 的分界：lookup 返回「键 → 文本」里的那一段文本（读资料），
+        # detail 返回结构化的那一条记录（取明细），调用方要拿它的字段继续算。
+        self.listing = None
+        self.detail = None
         self.cursor_enabled = False
         if not mock:
             self.pagination = None
@@ -186,9 +194,10 @@ class ToolSpec:
             text = mock.get("text")
             if not isinstance(text, str) or not text.strip():
                 raise MockConfigError(f"{name}: mock.source=static 需要非空的 mock.text")
-            if mock.get("lookup") is not None or mock.get("pagination") is not None:
+            if any(mock.get(k) is not None for k in ("lookup", "pagination", "listing", "detail")):
                 raise MockConfigError(
-                    f"{name}: mock.source=static 与 lookup/pagination 互斥（一次只回放一种）"
+                    f"{name}: mock.source=static 与 lookup/pagination/listing/detail 互斥"
+                    "（一次只回放一种）"
                 )
             self.static_text = text
             self.pagination = None
@@ -210,10 +219,55 @@ class ToolSpec:
                 raise MockConfigError(f"{name}: mock.lookup={lookup!r} 不是本工具声明的参数")
             self.lookup = lookup
 
+        listing = mock.get("listing")
+        if listing is not None:
+            if not isinstance(listing, dict):
+                raise MockConfigError(f"{name}: mock.listing 必须是对象")
+            rows_key = listing.get("rows_key")
+            if not isinstance(rows_key, str) or not rows_key:
+                raise MockConfigError(f"{name}: mock.listing.rows_key 必须是非空字符串")
+            total = listing.get("total", False)
+            if not isinstance(total, bool):
+                raise MockConfigError(f"{name}: mock.listing.total 必须是布尔值")
+            optional_filter = listing.get("optional_filter")
+            if optional_filter is not None:
+                if not isinstance(optional_filter, dict):
+                    raise MockConfigError(f"{name}: mock.listing.optional_filter 必须是对象")
+                fparam = optional_filter.get("param")
+                ffield = optional_filter.get("field")
+                if not isinstance(fparam, str) or fparam not in self.params:
+                    raise MockConfigError(
+                        f"{name}: mock.listing.optional_filter.param={fparam!r} 不是本工具声明的参数"
+                    )
+                if not isinstance(ffield, str) or not ffield:
+                    raise MockConfigError(f"{name}: mock.listing.optional_filter.field 必须是非空字符串")
+                optional_filter = {"param": fparam, "field": ffield}
+            else:
+                optional_filter = None
+            self.listing = {"rows_key": rows_key, "total": total,
+                            "optional_filter": optional_filter}
+
+        detail = mock.get("detail")
+        if detail is not None:
+            if not isinstance(detail, dict):
+                raise MockConfigError(f"{name}: mock.detail 必须是对象")
+            key_param = detail.get("key_param")
+            if not isinstance(key_param, str) or key_param not in self.params:
+                raise MockConfigError(
+                    f"{name}: mock.detail.key_param={key_param!r} 不是本工具声明的参数"
+                )
+            not_found = detail.get("not_found_error", "unknown_case")
+            if not isinstance(not_found, str) or not not_found:
+                raise MockConfigError(f"{name}: mock.detail.not_found_error 必须是非空字符串")
+            self.detail = {"key_param": key_param, "not_found_error": not_found}
+
         pag = mock.get("pagination")
-        if self.lookup is not None and pag is not None:
-            # 两种回放形态互斥：一个工具不可能既按 offset 切片又按 path 查表。
-            raise MockConfigError(f"{name}: mock 不能同时声明 lookup 与 pagination")
+        forms = [x for x in (self.lookup, self.listing, self.detail, pag) if x is not None]
+        if len(forms) > 1:
+            # 回放形态互斥：一个工具不可能既按 offset 切片、又按入参查表、又整份列出。
+            raise MockConfigError(
+                f"{name}: mock 不能同时声明多种回放形态（lookup / listing / detail / pagination 只能取一）"
+            )
         if pag is None:
             self.pagination = None
         else:
@@ -247,7 +301,13 @@ class ToolSpec:
 class MockToolService:
     """按 YAML 声明的行为响应工具调用。线程安全（HTTP 服务是多线程的）。"""
 
-    def __init__(self, task: dict):
+    def __init__(self, task: dict, *, seed: str | None = None):
+        # 每会话随机数据（session_variation）：只有显式给了 seed 且任务声明了生成器才套变体；
+        # 未声明的 36 题与 seed=None 的离线驱动逐字走原任务。
+        from .session_variation import build_variant, has_variation
+
+        if seed is not None and has_variation(task):
+            task = build_variant(task, seed)
         self._task = task
         self._lock = threading.Lock()
         self._specs: dict[str, ToolSpec] = {}
@@ -265,6 +325,16 @@ class MockToolService:
                 if spec.lookup is not None and not isinstance(spec.rows, dict):
                     raise MockConfigError(
                         f"{spec.name}: mock.lookup 要求夹具是「键 → 文本」的字典，"
+                        f"实际是 {type(spec.rows).__name__}"
+                    )
+                if spec.detail is not None and not isinstance(spec.rows, dict):
+                    raise MockConfigError(
+                        f"{spec.name}: mock.detail 要求夹具是「键 → 明细」的字典，"
+                        f"实际是 {type(spec.rows).__name__}"
+                    )
+                if spec.listing is not None and not isinstance(spec.rows, list):
+                    raise MockConfigError(
+                        f"{spec.name}: mock.listing 要求夹具是数组，"
                         f"实际是 {type(spec.rows).__name__}"
                     )
 
@@ -403,6 +473,29 @@ class MockToolService:
 
         if spec.lookup is not None:
             return self._replay_by_param(spec, params)
+
+        if spec.listing is not None:
+            # 整份夹具一次返回：不分页，也就不需要游标/故障注入。
+            rows = spec.rows
+            flt = spec.listing.get("optional_filter")
+            if flt and params.get(flt["param"]) not in (None, ""):
+                want = params.get(flt["param"])
+                rows = [r for r in rows if isinstance(r, dict) and r.get(flt["field"]) == want]
+            body: dict[str, Any] = {spec.listing["rows_key"]: copy.deepcopy(rows)}
+            if spec.listing.get("total"):
+                body["total"] = len(rows)
+            return 200, body
+
+        if spec.detail is not None:
+            # 按必填入参查一条明细；查不到 404 unknown_case（与「参数不合法被拒」区分）。
+            key = params.get(spec.detail["key_param"])
+            entry = spec.rows.get(key) if isinstance(key, str) else None
+            if entry is None:
+                return 404, {
+                    "error": spec.detail["not_found_error"],
+                    "detail": f"{spec.detail['key_param']}={key!r} 不存在",
+                }
+            return 200, copy.deepcopy(entry)
 
         if spec.pagination is not None:
             return self._paginate(spec, params)

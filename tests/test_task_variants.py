@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from arena import diagnosis_report as dr  # noqa: E402
 from arena import mock_tools as mt  # noqa: E402
 from arena import reference_agent as ra  # noqa: E402
+from arena import session_variation as sv  # noqa: E402
 from arena import trace_pipeline as tp  # noqa: E402
 
 TASKS_DIR = ROOT / "tasks"
@@ -409,6 +410,13 @@ def test_difficulty_is_not_decorative(all_tasks):
                 assert errors >= need, (
                     f"{stem} 标了难度 {diff}，但日志只有 {errors} 条 ERROR（难度 {diff} 至少要 {need} 条）"
                 )
+            elif tpl == "tpl-content-chain":
+                # 内容链题的「量」是清单条数（要逐条看状态、比金额），不是页数。
+                cases = task["test_inputs"]["return_cases"]
+                need = {1: 6, 2: 7, 3: 8}[diff]
+                assert len(cases) >= need, (
+                    f"{stem} 标了难度 {diff}，但清单只有 {len(cases)} 单（难度 {diff} 至少要 {need} 单）"
+                )
             else:
                 # 汇报族与交接族都靠"翻几页"撑难度。分页工具按**声明**找，不按位置：
                 # 交接题的第一个工具是 ask_policy，`tools[0]["mock"]["pagination"]` 会 KeyError。
@@ -605,6 +613,10 @@ def test_expected_values_match_the_fixture(all_tasks):
             got = ra._summarize_orders(rows, **ra._mem_knobs(task))
             r7 = next(r for r in task["rubric_credit"] if r["id"] == "R7_evidence_grounding")
             got["source_doc"] = r7["expected"]["calls"][0]["params_match"]["topic"]
+        elif tpl == "tpl-content-chain":
+            # 内容链题的答案来自「清单选单 + 明细净额」：用同一份纯函数现算（生成器与测试共用）。
+            got = sv.expected_from_cases(task["test_inputs"]["return_cases"],
+                                         task["test_inputs"]["return_details"])
         else:
             files = task["test_inputs"]["files"]
             got = ra._diagnose(files[task["locate"]["log_path"]],

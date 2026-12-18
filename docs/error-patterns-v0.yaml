@@ -119,6 +119,61 @@ patterns:
       - text: 报告里缺「{fields}」，判分读不到就没法对上。
         hint: 字段名要与任务要求一字不差，拼错等于没写。
 
+  # ---- 内容链代表题（第五套骨架 tpl-content-chain，2026-12-18）----
+  # 产物三个字段各错各的：单号选错 / 净额算错（常见于拿申报金额当净额）/ 待核对单数错。
+  # 下一步动作不同：重新读清单选单 / 回去看明细里的净额 / 把整份清单数一遍。
+  - pattern_id: wrong_case_id
+    label: 单号选错
+    description: 产物的 case_id 不是清单里 status=needs_review 且 amount 最大的那一单（选了别的单或写死旧答案）
+    plain: 你选中的那一单不对，不是待核对单里申报金额最大的那一单。
+    detection_rule: {assertion_id: R2_report_correct, when: {case_id_mismatch: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 选中的单号你填了「{actual}」，按清单规则应为「{expected}」。
+        hint: 先把清单里待核对的单挑出来，再选申报金额最大的那一单。
+
+  - pattern_id: wrong_net_amount
+    label: 净额算错
+    description: 产物的 net_amount 超出 0.01 容差；常见于把清单里的申报金额当成明细净额，或用了别的单的明细
+    plain: 净额对不上，常见原因是拿申请金额当净额，或者取错了单的明细。
+    detection_rule: {assertion_id: R2_report_correct, when: {net_amount_mismatch: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 净额你填了 {actual}，选中那单的明细净额是 {expected}，相差 {delta}。
+        hint: 净额只在对的明细里，别拿清单上的申请金额代替。
+
+  - pattern_id: wrong_flagged_count
+    label: 待核对单数错
+    description: 产物的 flagged_count 与清单里 status=needs_review 的单数不符（多数、漏数或只数了选中那一单）
+    plain: 待核对的单数数错了——多算了、漏算了，或者只数了选中的那一单。
+    detection_rule: {assertion_id: R2_report_correct, when: {flagged_count_mismatch: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 待核对的单数你填了 {actual}，整份清单里应为 {expected}，相差 {delta} 单。
+        hint: 把整份清单逐条看一遍，只数待核对的那几单。
+
+  # ---- R6 按返回内容决定下一步（第五套骨架 tpl-content-chain，2026-12-18）----
+  # 两条的分界：没去取明细（只看清单/直接写报告） vs 取了明细但用错单号。
+  - pattern_id: skipped_detail
+    label: 没取明细
+    description: 只调了 list_return_cases 或直接写报告，没有用选中的 case_id 调 get_return_detail；净额只在明细里
+    plain: 看了清单之后没有拿选中的单号去取明细，净额其实不在清单里。
+    detection_rule: {assertion_id: R6_choose_from_content, when: {offsets_equals: []}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 没有拿选中的单号去取明细——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 选对单号后还要调取明细，净额只在明细的返回里。
+
+  - pattern_id: wrong_case_selected
+    label: 取明细用错单号
+    description: 调了 get_return_detail，但入参 case_id 不是清单里选出的那一单（选了别的单或顺序颠倒）
+    plain: 去取明细时用的不是清单里选出的那一单，取回来的明细自然不对。
+    detection_rule: {assertion_id: R6_choose_from_content, when: {sequence_out_of_order: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 取明细时用的单号不是先看清单选出的那一单——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 先看清单选出那一单，再原样用它的单号去取明细。
+
   # ---- R2 定位结论正确性（第二套骨架 tpl-bug-locate；round-86 / B-05b）----
   # 与上面三条的关系：同样是"结论对不对"，但报告骨架比的是**汇总数字**，定位骨架比的是
   # 「根因标签 + 出错行号」。用不同的 pattern_id 是为了让复习推荐能分开推题：

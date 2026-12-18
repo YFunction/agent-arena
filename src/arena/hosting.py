@@ -64,6 +64,7 @@ from pathlib import Path
 
 import yaml
 
+from . import session_variation as sv
 from . import store, ui
 from .diagnosis_report import ReportError, load_task
 from .lab import DEFAULT_CATALOG, LabError, artifact_record, resolve_task_file
@@ -71,6 +72,10 @@ from .mock_tools import MockConfigError, MockToolService
 
 # 32 字节 ≈ 43 个 URL 安全字符 ≈ 256 bit 熵。128 bit 就够用，这里不在乎多几十 bit。
 TOKEN_BYTES = 32
+
+# 每会话随机种子（session_variation）：16 字节交给 secrets.token_hex → 32 位十六进制。
+# 不是凭证（不发给学习者），只要求不可预测、每会话不同。
+SEED_BYTES = 16
 
 # 一道题正常 4–8 次调用。留 120 是"手滑重试几十次也够"，同时给"死循环刷接口"一个上限。
 DEFAULT_MAX_CALLS = 120
@@ -222,6 +227,12 @@ class SessionRegistry:
                     "VALUES (?, ?, ?, ?, ?)",
                     (token, task_id, origin["user_id"], self._max_calls, stamp),
                 )
+                seed = self._new_seed(task_id)
+                if seed is not None:
+                    conn.execute(
+                        "INSERT INTO session_seeds (token, seed, created_at) VALUES (?, ?, ?)",
+                        (token, seed, stamp),
+                    )
                 conn.execute(
                     "INSERT INTO practice_links "
                     "(origin_token, source_key, child_token, source_submission_id, review_id, created_at) "
@@ -281,7 +292,7 @@ class SessionRegistry:
             raise HostError(
                 "too_many", f"一次最多开 {MAX_MINT} 个会话；要更多请分批", status=400,
             )
-        self.task(task_id)                              # 题不存在就一个都不建
+        task_obj = self.task(task_id)                   # 题不存在就一个都不建
         fixed_user = _check_user_id(user_id) if user_id is not None else None
         stamp = now or _now()
         sessions: list[dict] = []
@@ -296,13 +307,51 @@ class SessionRegistry:
                         "VALUES (?, ?, ?, ?, ?)",
                         (token, task_id, owner, self._max_calls, stamp),
                     )
+                    if sv.has_variation(task_obj):
+                        # 每会话随机种子：与 sessions 同一笔事务落下，绝不放进 URL/token。
+                        conn.execute(
+                            "INSERT INTO session_seeds (token, seed, created_at) VALUES (?, ?, ?)",
+                            (token, secrets.token_hex(SEED_BYTES), stamp),
+                        )
                     sessions.append({"token": token, "task_id": task_id, "user_id": owner,
                                      "max_calls": self._max_calls, "created_at": stamp,
                                      "used": 0, "submission_id": None,
-                                     "task_version": str(self.task(task_id).get("task_version") or "")})
+                                     "task_version": str(task_obj.get("task_version") or "")})
         finally:
             conn.close()
         return sessions
+
+    def _new_seed(self, task_id: str) -> str | None:
+        """只给声明了 `session_variation` 的任务发种子；其它任务返回 None（行为逐字不变）。"""
+        return secrets.token_hex(SEED_BYTES) if sv.has_variation(self.task(task_id)) else None
+
+    def _seed_for(self, token: str, task_id: str) -> str | None:
+        """取这个会话的种子；声明了 variation 但还没有（旧会话/手工插入）就现场补一个。
+
+        补种子与建会话同一条不变量：同一个会话的任何一次读都拿到同一个种子。
+        `INSERT OR IGNORE` + 重读，保证并发下只有先写进去的那把种子生效。
+        """
+        if not sv.has_variation(self.task(task_id)):
+            return None
+        conn = self._conn_factory()
+        try:
+            row = conn.execute(
+                "SELECT seed FROM session_seeds WHERE token = ?", (token,)
+            ).fetchone()
+            if row:
+                return str(row["seed"])
+            with conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO session_seeds (token, seed, created_at) "
+                    "VALUES (?, ?, ?)",
+                    (token, secrets.token_hex(SEED_BYTES), _now()),
+                )
+            row = conn.execute(
+                "SELECT seed FROM session_seeds WHERE token = ?", (token,)
+            ).fetchone()
+            return str(row["seed"]) if row else None
+        finally:
+            conn.close()
 
     def _warm(self, token: str, task_id: str) -> None:
         """建实例并登记锁。只在 `create`（有人马上就要做）时调。
@@ -311,8 +360,9 @@ class SessionRegistry:
         `threading.Lock` 不可重入——在里面调就是死锁（真踩过：整个测试文件挂住 7 分钟）。
         """
         task = self.task(task_id)
+        seed = self._seed_for(token, task_id)
         with self._lock:
-            self._services.setdefault(token, MockToolService(task))
+            self._services.setdefault(token, MockToolService(task, seed=seed))
             self._locks.setdefault(token, threading.Lock())
 
     def get(self, token: str) -> dict:
@@ -376,8 +426,12 @@ class SessionRegistry:
             service = self._services.get(token)
         if service is not None:
             return service
+        if not sv.has_variation(self.task(task_id)):
+            seed = None
+        else:
+            seed = self._seed_for(token, task_id)
         try:
-            service = MockToolService(self.task(task_id))
+            service = MockToolService(self.task(task_id), seed=seed)
         except MockConfigError as exc:
             raise HostError("task_broken", f"这道题的工具配置有问题：{exc}", status=500) from exc
         with self._lock:
@@ -453,8 +507,16 @@ class SessionRegistry:
                 status=409,
             )
         task = self.task(session["task_id"])
+        extra: dict = {}
+        if sv.has_variation(task):
+            # 受信任的会话上下文：只有这里（平台自己读库里的种子）能写进提交体；
+            # HTTP 自报入口会拒绝带 session_context 的请求（见 submission_api）。
+            seed = self._seed_for(token, session["task_id"])
+            if seed is None:
+                raise HostError("seed_missing", "这个会话的随机种子缺失，无法判分", status=500)
+            extra["session_context"] = {"seed": seed}
         payload = build_submission(calls, artifacts, task, user_id=session["user_id"],
-                                   provenance="session_ledger")
+                                   provenance="session_ledger", **extra)
         report = submit_fn(payload)
         submission_id = str(report["submission"]["submission_id"])
         conn = self._conn_factory()

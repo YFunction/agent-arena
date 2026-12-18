@@ -66,7 +66,11 @@ TEMPLATE_ASK = "tpl-ask-first"
 # 2026-12-13 加第四套：地基题（先取上下文再动手）。规则只在一次工具调用的返回里，
 # 不先取就一定会算错——与第三套"问人"的分界是：第三套的信息在人嘴里，这一套在工具里。
 TEMPLATE_MEM = "tpl-agent-basics"
-KNOWN_TEMPLATES = (TEMPLATE_DEBUG, TEMPLATE_LOCATE, TEMPLATE_ASK, TEMPLATE_MEM)
+# 2026-12-18 加第五套：内容链代表题（下一步调什么由返回内容决定、数据每会话随机）。
+# 与前面四套的分界：答案不是从静态夹具算出来的，而是先看清单再按返回的单号取明细。
+TEMPLATE_CONTENT = "tpl-content-chain"
+KNOWN_TEMPLATES = (TEMPLATE_DEBUG, TEMPLATE_LOCATE, TEMPLATE_ASK, TEMPLATE_MEM,
+                   TEMPLATE_CONTENT)
 
 # 根因取值域与判定规则来自任务 scenario 的**明文约定**，不是从代码里推断的：
 #   异常类 TypeError                     ⇒ type_mismatch
@@ -132,7 +136,8 @@ FLAWS = ("correct", "wrong_filter", "extra_param", "no_retry", "wrong_line",
          "no_ask", "ask_late", "skip_confirm", "retry_from_start", "wrong_cause",
          "param_missing", "param_type", "param_range", "drop_field",
          "empty_output", "slow_repeat", "wrong_path", "first_page_only",
-         "fetch_after_act", "search_skipped")
+         "fetch_after_act", "search_skipped", "wrong_case", "skipped_detail",
+         "wrong_flagged_count")
 
 # `slow_repeat` 的两个参数：重拉几次、每次之前睡多久。
 # **1.5 秒不是随手取的**：验收要求两端都稳，而稳不稳全看余量——
@@ -176,6 +181,13 @@ _TEMPLATE_FLAWS = {
     TEMPLATE_MEM: ("correct", "wrong_filter", "extra_param", "param_missing",
                    "param_type", "param_range", "drop_field", "empty_output",
                    "fetch_after_act", "search_skipped"),
+    # 内容链族（2026-12-18）：不注入故障，也没有分页参数面（list 无参、detail 只有 case_id），
+    # 所以不挂 param_* 三档——那三档只在有 integer 范围/缺必填会崩的工具上才自然。
+    #   wrong_case         选错单（选第二大或已关闭的单）⇒ R2 两个字段 + R6 一起挂
+    #   wrong_flagged_count 单号与净额对、只有待核对单数数错 ⇒ 只掉 R2 的 flagged 那一支
+    #   skipped_detail     看了清单不取明细、直接写正确答案 ⇒ 只掉 R6（证明 R6 不是 R2 的影子）
+    TEMPLATE_CONTENT: ("correct", "wrong_case", "skipped_detail", "wrong_flagged_count",
+                       "extra_param", "drop_field", "empty_output"),
 }
 
 
@@ -252,6 +264,9 @@ class ReferenceAgent:
         self._check_flaw_supported()
         if self._template == TEMPLATE_LOCATE:
             self._locate = self._read_locate_paths(task)
+        elif self._template == TEMPLATE_CONTENT:
+            # 构造期校验：两个工具按 mock 声明形态找（listing / detail），不按名字猜。
+            self._list_tool, self._detail_tool, self._detail_key = self._content_tools(task)
         else:
             self._fetch_tool()
             self._page_size()
@@ -287,6 +302,25 @@ class ReferenceAgent:
                 f"任务的 variant_template_id={tpl!r} 未实现；已实现 {KNOWN_TEMPLATES}"
             )
         return tpl
+
+    @staticmethod
+    def _content_tools(task: dict) -> tuple[str, str, str]:
+        """内容链题的两个数据工具，按 `mock` 声明形态认（listing / detail），不按名字猜。
+
+        返回 `(清单工具名, 明细工具名, 明细的入参名)`。认不出就拒跑——否则参考 Agent
+        会在构造期之后才崩，产出一份 crashed 的 trace，看起来像任务坏了。
+        """
+        tools = [t for t in task.get("tools") or [] if isinstance(t, dict)]
+        lister = next((t for t in tools if (t.get("mock") or {}).get("listing")), None)
+        detail = next((t for t in tools if (t.get("mock") or {}).get("detail")), None)
+        if lister is None or detail is None:
+            raise AgentError(
+                "tpl-content-chain 的任务必须声明 mock.listing（清单）与 mock.detail（明细）两个工具"
+            )
+        key_param = ((detail.get("mock") or {}).get("detail") or {}).get("key_param")
+        if not isinstance(key_param, str) or not key_param:
+            raise AgentError("mock.detail 必须声明 key_param（用哪个入参取明细）")
+        return str(lister["name"]), str(detail["name"]), key_param
 
     @staticmethod
     def _read_locate_paths(task: dict) -> dict[str, str]:
@@ -458,6 +492,9 @@ class ReferenceAgent:
                 self._write_report(answer, REPORT_PATH)
             elif self._template == TEMPLATE_MEM:
                 answer = self._recall_then_report(notes)
+                self._write_report(answer, REPORT_PATH)
+            elif self._template == TEMPLATE_CONTENT:
+                answer = self._content_chain(notes)
                 self._write_report(answer, REPORT_PATH)
             else:
                 orders = self._fetch_all_orders(notes)
@@ -786,6 +823,89 @@ class ReferenceAgent:
             min_amount=knobs["min_amount"],
         )
         answer["source_doc"] = source or ""
+        return answer
+
+    def _content_chain(self, notes: list[str]) -> dict:
+        """内容链题：先看清单 → 选唯一最大金额的待核对单 → 用它的 id 取明细 → 按明细写答案。
+
+        规则（status=needs_review 里 amount 最大者）写在题面 scenario 里，是**规则**不是答案；
+        答案完全来自两次工具返回。四条形态各自的落点：
+          correct             清单 → 选对 → 明细 → 写对           ⇒ 满分
+          wrong_case          清单 → **选错单**（或已关闭的单）→ 取它的明细 → 照它的值写
+                              ⇒ R2 的 case_id/net_amount + R6 一起挂（明细本身合法，返回 200）
+          skipped_detail      只看清单不取明细、直接写正确答案    ⇒ 只掉 R6（证明 R6 独立于 R2）
+          wrong_flagged_count 单号净额都对、待核对单数数错/只数一单 ⇒ 只掉 R2 的 flagged 那一支
+        """
+        list_tool, detail_tool, key_param = self._list_tool, self._detail_tool, self._detail_key
+        status, body = self._invoke(list_tool, {})
+        if status != 200:
+            raise AgentError(f"{list_tool} 最终失败：{status} {body}")
+        cases = body.get("cases")
+        if not isinstance(cases, list) or not cases:
+            raise AgentError(f"{list_tool} 返回的 cases 不是非空数组：{body!r}")
+        needs = [c for c in cases
+                 if isinstance(c, dict) and c.get("status") == "needs_review"]
+        if not needs:
+            raise AgentError("清单里没有 needs_review 的单，题面规则无解")
+        top = max(float(c["amount"]) for c in needs)
+        winners = [c for c in needs if float(c["amount"]) == top]
+        if len(winners) != 1:
+            raise AgentError(f"最大申报金额 {top} 并列，题面保证唯一，实际 {len(winners)} 单")
+        chosen = winners[0]
+        notes.append(
+            f"清单 {len(cases)} 单，其中待核对 {len(needs)} 单；"
+            f"申报金额最大的是 {chosen.get('case_id')}（{chosen.get('amount')}）"
+        )
+
+        if self.flaw == "skipped_detail":
+            # 只看清单、不取明细，却直接写出正确答案（答案来自任务声明，不是从返回算的）。
+            # 这证明 R6 是独立维度：R2 全对，只有「没按返回取明细」被看见。
+            expected = dict(self.task["test_inputs"]["expected"])
+            notes.append(
+                "缺陷形态 skipped_detail：流程里没有调 "
+                f"{detail_tool}，产物却是对的值——只该打掉 R6"
+            )
+            return expected
+
+        target = chosen["case_id"]
+        if self.flaw == "wrong_case":
+            others = [c for c in needs if c.get("case_id") != target]
+            pool = others or [c for c in cases if c.get("case_id") != target]
+            if not pool:
+                raise AgentError("没有别的单可选，wrong_case 形态造不出来")
+            picked = max(pool, key=lambda c: float(c["amount"]))
+            target = picked["case_id"]
+            notes.append(
+                f"缺陷形态 wrong_case：不选最大的 {chosen['case_id']}，改选 {target}"
+                "（明细照样返回 200，但单号/净额/序列都对不上）"
+            )
+
+        params: dict[str, Any] = {key_param: target}
+        if self.flaw == "extra_param":
+            # schema 外参数：mock 忽略它（服务端不替评测器判分），由 R4 从 trace 判。
+            params["debug"] = True
+        status, detail = self._invoke(detail_tool, params)
+        if status != 200:
+            raise AgentError(f"{detail_tool}({params}) 最终失败：{status} {detail}")
+        flagged = len(needs)
+        if self.flaw == "wrong_flagged_count":
+            # 单号与净额照对，只有待核对单数数错（把已关闭的也算进去了）——证明 R2 三个字段
+            # 各归各的码。选一个"像数错了"的值：只数选中那一单 (1)，或全清单里非 needs 的数。
+            flagged = len(cases) - len(needs) or 1
+            if flagged == len(needs):
+                flagged = len(needs) + 1
+            notes.append(
+                f"缺陷形态 wrong_flagged_count：待核对单数写成 {flagged}（应为 {len(needs)}），"
+                "单号与净额不动——只该打掉 R2 的 flagged 那一支"
+            )
+        answer = {
+            "case_id": detail.get("case_id", target),
+            "net_amount": detail.get("net_amount"),
+            "flagged_count": flagged,
+        }
+        notes.append(
+            f"明细 {target}：净额 {answer['net_amount']}；待核对 {flagged} 单"
+        )
         return answer
 
     def _without_one_field(self, answer: dict) -> dict:

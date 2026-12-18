@@ -57,7 +57,8 @@ def test_init_db_is_idempotent_and_creates_twenty_tables(tmp_path):
     → 15 张（v10，费曼复述原文）；2026-12-03 加 `user_skill_deadlines`
     → 16 张（v11，A 线，每人每技能的截止；B-09b ①）；2026-12-02 加
     `practice_links` → 17 张（v12），加 `session_hints` → 18 张（v13）；
-    2026-12-17 登录页加 `user_accounts` / `login_sessions` → 20 张（v14）。
+    2026-12-17 登录页加 `user_accounts` / `login_sessions` → 20 张（v14）；
+    2026-12-18 内容链代表题加 `session_seeds`（每会话随机种子）→ 21 张（v15）。
     锁的**不是数字本身**，而是「`init_db()` 会顺带把版本抬到 `SCHEMA_VERSION`」——
     表建了而版本没抬，才是真故障（半迁移）。
     """
@@ -70,9 +71,9 @@ def test_init_db_is_idempotent_and_creates_twenty_tables(tmp_path):
             "arbitration_queue", "reappraisals", "unrecoverable_marks",
             "appeals", "sessions", "session_calls", "recalls", "practice_links",
             "session_hints", "user_skill_deadlines",
-            "user_accounts", "login_sessions"} <= names
-    assert len({n for n in names if not n.startswith("sqlite_")}) == 20
-    assert store.schema_version(conn) == store.SCHEMA_VERSION == 14
+            "user_accounts", "login_sessions", "session_seeds"} <= names
+    assert len({n for n in names if not n.startswith("sqlite_")}) == 21
+    assert store.schema_version(conn) == store.SCHEMA_VERSION == 15
     cols = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
     assert "artifacts" in cols
     assert "scoring_version" in cols, "v9：判分规则版本要能按列查"
@@ -93,8 +94,9 @@ def test_v10_database_upgrades_through_v13_without_changing_existing_rows(tmp_pa
     assert result["added_tables"] == ["practice_links"]
     assert store.schema_version(conn) == 12
     result = store.migrate(conn)
-    assert result["added_tables"] == ["session_hints", "user_accounts", "login_sessions"]
-    assert store.schema_version(conn) == 14
+    assert result["added_tables"] == ["session_hints", "user_accounts", "login_sessions",
+                                      "session_seeds"]
+    assert store.schema_version(conn) == 15
     conn.close()
 
 
@@ -104,6 +106,7 @@ def test_migration_step_tables_lock_version_semantics():
     assert store.MIGRATION_STEPS[12][1] == ("practice_links",)
     assert store.MIGRATION_STEPS[13][1] == ("session_hints",)
     assert store.MIGRATION_STEPS[14][1] == ("user_accounts", "login_sessions")
+    assert store.MIGRATION_STEPS[15][1] == ("session_seeds",)
 
 
 def test_legacy_b_layout_without_deadlines_is_reconciled_by_table_name(tmp_path):
@@ -129,7 +132,7 @@ def test_legacy_b_layout_without_deadlines_is_reconciled_by_table_name(tmp_path)
     )}
     assert {"user_skill_deadlines", "practice_links", "session_hints"} <= names
     assert action["added_tables"][0] == "user_skill_deadlines"
-    assert store.schema_version(conn) == 14
+    assert store.schema_version(conn) == 15
     conn.close()
 
 
@@ -150,8 +153,8 @@ def test_legacy_b_v12_layout_with_hints_still_gets_deadlines(tmp_path):
     )}
     assert {"user_skill_deadlines", "practice_links", "session_hints"} <= names
     assert action["added_tables"] == ["user_skill_deadlines", "session_hints",
-                                      "user_accounts", "login_sessions"]
-    assert store.schema_version(conn) == 14
+                                      "user_accounts", "login_sessions", "session_seeds"]
+    assert store.schema_version(conn) == 15
     conn.close()
 
 
@@ -406,7 +409,7 @@ def test_v7_database_upgrades_to_latest_and_keeps_old_rows(tmp_path):
     assert action["from"] == 7 and action["to"] == store.SCHEMA_VERSION
     assert {"sessions", "session_calls", "submissions.scoring_version",
             "recalls", "practice_links", "session_hints",
-            "user_skill_deadlines"} <= set(action["added_tables"])
+            "user_skill_deadlines", "session_seeds"} <= set(action["added_tables"])
     assert conn.execute("SELECT display_name FROM users WHERE user_id='u-old'").fetchone()[0] == "老用户"
     conn.close()
 

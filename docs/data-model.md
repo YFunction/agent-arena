@@ -1,6 +1,9 @@
 # 数据模型 v0.1（M-1 第 2 步）
 
-> 状态：**v0.10（2026-12-17 / 登录页：`SCHEMA_VERSION` 13→14。新增第十九、二十张表
+> 状态：**v0.11（2026-12-18 / 内容链代表题：`SCHEMA_VERSION` 14→15。新增第二十一张表
+> `session_seeds`（每会话随机种子，供 `session_variation` 任务生成数据与期望；见 §2 末节）。
+> 只加表，旧表一个字段没动、没删；未声明 `session_variation` 的 36 题不写种子行、行为不变。
+> 上一版：**v0.10（2026-12-17 / 登录页：`SCHEMA_VERSION` 13→14。新增第十九、二十张表
 > `user_accounts`（账号 + scrypt 口令哈希）与 `login_sessions`（服务端可撤销的登录态），
 > 见 §2 末两节。只加表，旧表一个字段没动、没删；token 链接与 `/tools/` 那条线不受影响。
 > 上一版：**v0.9（2026-12-08 / 双轨 schema 编号对账。`SCHEMA_VERSION` 13：v11 = `user_skill_deadlines`
@@ -145,6 +148,8 @@
 > `Submission`、`ReviewItem` 或掌握度的判定口径。旧库由 `store.migrate()` 从 v10 增量升级。
 > 同日 v13 新增 `session_hints`：每个会话每级提示只领取一次，保存当时看到的文字快照。
 > 2026-12-17（v14）新增 `user_accounts` / `login_sessions`：登录页的账号与服务端登录态。
+> 2026-12-18（v15）新增 `session_seeds`：每会话随机种子（内容链代表题 chn-001；仅声明
+> `session_variation` 的任务写行）。
 
 ### PracticeLink（练习来源，v12）
 
@@ -711,6 +716,22 @@
 退出登录删一行、改密码删该用户全部行——服务端可撤销，不是"签名 cookie 知道密钥就能伪造"。
 登录成功后服务端把用户换成他的工作台链接（最早一条 session；没有就用默认题补开一条），
 303 到 `/s/<token>/app`。
+
+### SessionSeed（每会话随机种子，v15）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| token | TEXT PK FK→Session | 哪个会话；一条会话最多一个种子 |
+| seed | TEXT | 32 位十六进制随机串（`secrets.token_hex(16)`）；只存服务端，不进 URL/token/题面 |
+| created_at | DATETIME | 建会话时写入（与 `sessions` 同一笔事务） |
+
+**为什么单独一张表**：现有迁移对账按表名认缺表（`ALTER TABLE sessions ADD COLUMN` 不在
+对账范围内），单独建表才能被 v15 迁移补齐。**谁写谁读**：`hosting` 建会话时写；
+`MockToolService(task, seed=...)` 与 `hosting.grade` 读同一把种子生成/判分。
+**边界**：仅声明了 `session_variation` 的任务（当前 `chn-001-return-review`）才有行；
+`prepare` 只接受 `provenance=session_ledger` 且带 `session_context.seed` 的提交——自报入口
+（HTTP `POST /submissions`）拒绝 `session_context`，无种子打随机题返回 422
+`session_ledger_required`；重评与重放/日志校验对随机题明确拒绝（库里不存可供重放的种子副本）。
 
 ## 3. 关系一览
 

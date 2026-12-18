@@ -168,6 +168,7 @@ try:  # 作为包被 import
     from . import login_page
     from . import report_html
     from . import scheduler as sch
+    from . import session_variation as sv
     from . import store
     from . import training
     from . import transfer
@@ -185,6 +186,7 @@ except ImportError:  # 作为独立脚本运行
     import hints  # type: ignore[no-redef]
     import report_html  # type: ignore[no-redef]
     import scheduler as sch  # type: ignore[no-redef]
+    import session_variation as sv  # type: ignore[no-redef]
     import judge_pipeline as jp  # type: ignore[no-redef]
     import llm_judge as lj  # type: ignore[no-redef]
     import login_page  # type: ignore[no-redef]
@@ -476,6 +478,8 @@ class Prepared:
     artifacts: dict | None
     process_note: str | None
     endpoint_url: str | None
+    # 仅声明了 `session_variation` 的任务会带上：平台托管会话的种子（已用于生成 prep.task）。
+    session_context: dict | None = None
 
 
 def _str_field(payload: dict, key: str, *, required: bool = True,
@@ -558,6 +562,44 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
     evaluated_at = _str_field(payload, "evaluated_at", required=False, max_len=64)
     git_hash = _str_field(payload, "task_git_hash", required=False, max_len=64) or repo_head()
 
+    # 每会话随机数据（session_variation）：只有平台托管会话（provenance=session_ledger）
+    # 能带 session_context.seed；拿到后把 task 换成该会话的变体，期望随之现算。
+    # 自报入口不带种子打随机题 → 422（不拿静态占位数据静默判分）。
+    session_context = payload.get("session_context")
+    used_context: dict | None = None
+    if session_context is not None:
+        if not isinstance(session_context, dict):
+            raise SubmissionError(
+                "invalid_field", "session_context 必须是对象",
+                details={"field": "session_context", "got": type(session_context).__name__},
+            )
+        if provenance != "session_ledger":
+            raise SubmissionError(
+                "invalid_field",
+                "session_context 只能随平台账本提交（provenance=session_ledger）",
+                details={"field": "session_context"},
+            )
+        if not sv.has_variation(task):
+            raise SubmissionError(
+                "invalid_field", "这道题没有声明 session_variation，不接受 session_context",
+                details={"field": "session_context"},
+            )
+        seed = session_context.get("seed")
+        if not isinstance(seed, str) or not seed.strip() or len(seed) > 128:
+            raise SubmissionError(
+                "invalid_field", "session_context.seed 必须是非空字符串（≤128 字符）",
+                details={"field": "session_context.seed"},
+            )
+        task = sv.build_variant(task, seed.strip())
+        used_context = {"seed": seed.strip()}
+    elif sv.has_variation(task):
+        raise SubmissionError(
+            "session_ledger_required",
+            "这道题的数据与期望每会话随机，请从托管做题页交卷（自报入口不接受该题）",
+            details={"task_id": task_id},
+            status=422,
+        )
+
     submission: dict[str, Any] = {
         "submission_id": submission_id,
         "task_id": task_id,
@@ -584,7 +626,7 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
     return Prepared(
         task=task, submission=submission, user_id=user_id,
         trace=trace, artifacts=artifacts, process_note=process_note,
-        endpoint_url=endpoint_url,
+        endpoint_url=endpoint_url, session_context=used_context,
     )
 
 
@@ -2115,6 +2157,14 @@ npm run build</pre>
                         "invalid_field",
                         "provenance=session_ledger 只能由平台托管做题页写入，提交方不能自报",
                         details={"field": "provenance"},
+                    )
+                if isinstance(payload, dict) and payload.get("session_context") is not None:
+                    # 随机题的种子由服务端从库里读（hosting.grade）；外部自带种子等于
+                    # 自己挑一份对自己有利的数据来判分
+                    raise SubmissionError(
+                        "invalid_field",
+                        "session_context 只能由平台托管做题页写入，提交方不能自带",
+                        details={"field": "session_context"},
                     )
                 report = submit(payload, registry=self.ctx["registry"],
                                 conn_factory=self.ctx["conn_factory"])

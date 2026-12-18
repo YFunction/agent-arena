@@ -30,6 +30,7 @@ DBG = ROOT / "tasks" / "dbg-001-order-report.yaml"
 FIX = ROOT / "tasks" / "fix-001-token-expiry.yaml"
 ASK = ROOT / "tasks" / "ask-001-report-handover.yaml"
 MEM = ROOT / "tasks" / "mem-001-remember-policy.yaml"
+CHN = ROOT / "tasks" / "chn-001-return-review.yaml"
 
 
 # ---------------------------------------------------------------------------
@@ -158,6 +159,29 @@ def cases() -> dict[str, dict]:
                     if a["id"] == "R2_report_correct")
     assert guess_r2["state"] == "fail" and guess_r2["error_patterns"] == ["ungrounded_answer"]
     results.append(guess_r2)
+
+    # 第五套骨架（2026-12-18 内容链）：产物三个字段各错一支 + 顺序两档（没取明细 / 取错单）。
+    chn = dr.load_task(CHN)
+    chn_r2 = next(s for s in chn["rubric_credit"] if s["id"] == "R2_report_correct")
+    chn_r6 = next(s for s in chn["rubric_credit"] if s["id"] == "R6_choose_from_content")
+    chn_exp = dict(chn_r2["expected"])
+    chn_dep = {"R1_file_exists": {"state": "pass"}}
+    for field, value in (
+        ("case_id", "__wrong__"),
+        ("net_amount", chn_exp["net_amount"] + 1),
+        ("flagged_count", chn_exp["flagged_count"] + 1),
+    ):
+        mutated = {**chn_exp, field: value}
+        results.append(ae.evaluate_json_field_equals(
+            chn_r2,
+            {"/workspace/report.json": json.dumps(mutated, ensure_ascii=False)},
+            vocab, chn_dep,
+        ))
+    results.append(ae.evaluate(
+        chn_r6, _trace(_call(1, "list_return_cases", {})), vocab))
+    results.append(ae.evaluate(chn_r6, _trace(
+        _call(1, "list_return_cases", {}),
+        _call(2, "get_return_detail", {"case_id": "rc-wrong"})), vocab))
 
     out: dict[str, dict] = {}
     for result in results:

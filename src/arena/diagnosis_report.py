@@ -526,7 +526,13 @@ def rubric_fingerprint(task: dict) -> str:
     调 `rubric_layers()` 顺带把分层校验也过一遍——指纹只允许在**合法的 rubric** 上算，
     否则"给一个本身不成立的标准起了个名字"。
     """
-    gate, credit = rubric_layers(task)
+    rubric_layers(task)   # 先在原任务上校验；下面只对「会随会话变化的字段」做静态化
+    try:
+        from . import session_variation as sv
+    except ImportError:  # 作为独立脚本运行
+        import session_variation as sv  # type: ignore[no-redef]
+
+    gate, credit = rubric_layers(sv.fingerprint_basis(task))
     payload = json.dumps(
         {"version": FINGERPRINT_VERSION, GATE: gate, CREDIT: credit},
         ensure_ascii=False,
@@ -564,7 +570,13 @@ def rubric_rule_fingerprints(task: dict) -> dict[str, str]:
     不做字段白名单，与整份指纹同一理由：漏算一个字段 ⇒ 规则改了但指纹没变 ⇒ 这批提交
     永远不会被解释；多算 ⇒ 多解释几个人。代价不对称。
     """
-    gate, credit = rubric_layers(task)
+    rubric_layers(task)
+    try:
+        from . import session_variation as sv
+    except ImportError:  # 作为独立脚本运行
+        import session_variation as sv  # type: ignore[no-redef]
+
+    gate, credit = rubric_layers(sv.fingerprint_basis(task))
     out: dict[str, str] = {}
     for layer, rules in ((GATE, gate), (CREDIT, credit)):
         for rule in rules:

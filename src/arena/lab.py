@@ -356,7 +356,8 @@ def read_call_log(path: str | Path) -> tuple[list[dict], dict[str, str]]:
 def build_submission(calls: list[dict], artifacts: dict[str, str], task: dict, *,
                      user_id: str, agent_id: str = "trial-agent",
                      final_status: str = "completed",
-                     provenance: str | None = None) -> dict:
+                     provenance: str | None = None,
+                     session_context: dict | None = None) -> dict:
     """日志 → 可直接 POST 给 `/submissions` 的提交体。
 
     `call_index` 用服务端自己数的号（不是抄 Agent 自报），所以天然连续；
@@ -386,6 +387,10 @@ def build_submission(calls: list[dict], artifacts: dict[str, str], task: dict, *
     # 只有托管做题页传 session_ledger（调用是服务端 session_calls 记的账）。
     if provenance is not None:
         body["provenance"] = provenance
+    # 仅托管判分传入（随机题种子）。HTTP 自报入口拒绝这个字段；它不进 submission 对象
+    # （docs/diagnosis-report.schema.json 的 submission 是 additionalProperties:false）。
+    if session_context is not None:
+        body["session_context"] = dict(session_context)
     return body
 
 

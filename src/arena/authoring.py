@@ -45,6 +45,7 @@ from typing import Iterable, Sequence
 import yaml
 
 from . import derivation as dv
+from . import session_variation as sv
 from .diagnosis_report import ReportError, load_task
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,11 +62,16 @@ ASK_TEMPLATE = "tpl-ask-first"
 # log_path、⑨ 假定 R3 是「失败 → 成功」——三条都是按别的骨架写的，不加分支就会给
 # 地基题报一堆假错，那比没有自检更糟。
 MEM_TEMPLATE = "tpl-agent-basics"
+# 第五套骨架（2026-12-18 内容链代表题）：没有分页/故障/定位路径，自检要独立分支，
+# 否则会按定位骨架报「题面没写 log_path」这类假错。
+CONTENT_TEMPLATE = "tpl-content-chain"
 
 # 难度 → "要处理多少东西"的下限。与 tests/test_task_variants.py::test_difficulty_is_not_decorative
 # 同源：汇报骨架看页数，定位骨架看 ERROR 条数。改这里必须同步改那条测试，否则自检与 pytest 会打架。
 MIN_PAGES = {1: 1, 2: 3, 3: 4}
 MIN_ERRORS = {1: 2, 2: 3, 3: 4}
+# 内容链骨架的「量」是清单条数（要逐条看状态、比金额）。
+MIN_CASES = {1: 6, 2: 7, 3: 8}
 
 # 变体不许重申的骨架块（tests/test_task_variants.py::test_every_variant_declares_its_parent_...）
 SKELETON_BLOCKS = ("rubric_gate:", "scoring:", "trace_requirements:", "submission_requirements:")
@@ -139,6 +145,10 @@ def _scale(task: dict) -> str:
         pages = -(-rows // page) if page else 0
         # 地基族同样不注入故障（只考"先取再动手"），所以这里没有故障位可报。
         return f"{rows} 行 / 页 {page} / {pages} 页 / 无故障（只考先取再动手）"
+    if tpl == CONTENT_TEMPLATE:
+        cases = (task.get("test_inputs") or {}).get("return_cases") or []
+        flagged = sum(1 for c in cases if isinstance(c, dict) and c.get("status") == "needs_review")
+        return f"{len(cases)} 单 / 待核对 {flagged} 单 / 每会话随机 / 无故障"
     if tpl != DEFAULT_TEMPLATE:
         log = (task.get("test_inputs") or {}).get("files", {}).get(
             (task.get("locate") or {}).get("log_path", ""), "")
@@ -181,6 +191,14 @@ def _lookup_docs(task: dict) -> dict:
                 node = node.get(part) if isinstance(node, dict) else None
             return node if isinstance(node, dict) else {}
     return {}
+
+
+def _content_tool_names(task: dict) -> tuple[str, str, str]:
+    """内容链题的工具名（按 mock 声明形态找：listing / detail / write_report）。"""
+    tools = [t for t in (task.get("tools") or []) if isinstance(t, dict)]
+    lister = next((str(t.get("name")) for t in tools if (t.get("mock") or {}).get("listing")), "")
+    detail = next((str(t.get("name")) for t in tools if (t.get("mock") or {}).get("detail")), "")
+    return lister, detail, "write_report"
 
 
 def _page_max(task: dict) -> int | None:
@@ -300,6 +318,11 @@ def check_task(path: str | Path, *, families: Sequence[dict] | None = None,
                 lvl = X if pages < need else OK
                 out.append(Finding(
                     lvl, f"{rows} 行 / 页 {page} = {pages} 页，难度 {diff} 至少要 {need} 页"))
+        elif tpl == CONTENT_TEMPLATE:
+            cases = (task.get("test_inputs") or {}).get("return_cases") or []
+            need = MIN_CASES[diff]
+            lvl = X if len(cases) < need else OK
+            out.append(Finding(lvl, f"清单 {len(cases)} 单，难度 {diff} 至少要 {need} 单"))
         else:
             log_path = (task.get("locate") or {}).get("log_path")
             log_text = (task.get("test_inputs") or {}).get("files", {}).get(log_path, "")
@@ -393,6 +416,22 @@ def check_task(path: str | Path, *, families: Sequence[dict] | None = None,
             out.append(Finding(OK if "source_doc" in scenario else X,
                                "题面要求写明出处" if "source_doc" in scenario
                                else "答案键含 source_doc 但题面没要求写出处——学习者不会凭空写一个字段"))
+    elif tpl == CONTENT_TEMPLATE:
+        # 内容链骨架：题面写清三个工具、产出路径与三个字段，且不泄露每会话随机数据。
+        lister, detail, _ = _content_tool_names(task)
+        for name in (lister, detail, "write_report"):
+            out.append(Finding(OK if name in scenario else X,
+                               f"题面写明了工具 {name}" if name in scenario
+                               else f"题面没写工具 {name}——学习者不知道调什么"))
+        for needle, hint in (
+            ("/workspace/report.json", "题面没写产物路径 /workspace/report.json"),
+            ("needs_review", "题面没写要选 status=needs_review 的单"),
+            ("case_id", "题面没写产物字段 case_id"),
+            ("net_amount", "题面没写产物字段 net_amount"),
+            ("flagged_count", "题面没写产物字段 flagged_count"),
+        ):
+            out.append(Finding(OK if needle in scenario else X,
+                               f"题面含「{needle}」" if needle in scenario else hint))
     else:
         locate = task.get("locate") or {}
         for key in ("log_path", "source_path", "diagnosis_path"):
@@ -466,6 +505,26 @@ def check_task(path: str | Path, *, families: Sequence[dict] | None = None,
                                      "学习者照着资料做会得到另一个数"))
                 else:
                     out.append(Finding(OK, f"期望值与数据一致：{got}"))
+    if tpl == CONTENT_TEMPLATE:
+        # 期望值必须能由「该题的清单 + 明细」现算出来（静态默认数据也要满足同一规则）；
+        # 每会话随机数据的期望由 session_variation 生成并覆盖这里的两处。
+        inputs = task.get("test_inputs") or {}
+        try:
+            got = sv.expected_from_cases(inputs.get("return_cases") or [],
+                                         inputs.get("return_details") or {})
+        except Exception as exc:  # noqa: BLE001 - 生成不成立时要看得见原因
+            out.append(Finding(X, f"内容链期望现算失败：{exc}"))
+        else:
+            if got != expected:
+                out.append(Finding(
+                    X, f"期望值 {expected} 与清单现算 {got} 不一致——把 expected 改成现算值"))
+            else:
+                out.append(Finding(OK, f"期望值与清单一致：{got}"))
+        if not sv.has_variation(task):
+            out.append(Finding(X, "内容链题必须声明 session_variation（数据与期望每会话随机）"))
+        elif inputs.get("expected") != expected:
+            out.append(Finding(X, "test_inputs.expected 与 rubric R2 expected 不一致"))
+
     if r2 is not None and "expected" in r2:
         if r2["expected"] != expected:
             out.append(Finding(

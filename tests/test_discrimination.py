@@ -58,6 +58,8 @@ WRONG_ANSWER_FLAW = {
     "tpl-ask-first": "no_ask",
     # 地基题（2026-12-13）：一次都不去取规则——R7 挂（no_recall），且产物写不出出处，R2 也挂。
     "tpl-agent-basics": "search_skipped",
+    # 内容链题（2026-12-18）：选错单（取明细的是一张合法但不该选的单）⇒ R2 与 R6 一起挂。
+    "tpl-content-chain": "wrong_case",
 }
 
 # 骨架 → 只打掉一条的「单点缺陷」，用来证明维度之间互相独立。
@@ -70,6 +72,8 @@ SINGLE_POINT_FLAW = {
     "tpl-ask-first": "ask_late",
     # 地基题：先拉完数才回头取规则——答案全对，只有 R7 挂（证明顺序是独立维度）。
     "tpl-agent-basics": "fetch_after_act",
+    # 内容链题：只看清单不取明细、却写出正确答案——只掉 R6（证明 R6 独立于 R2）。
+    "tpl-content-chain": "skipped_detail",
 }
 
 # 前提失败三形态：与题目内容无关，靠 assemble_raw 造。

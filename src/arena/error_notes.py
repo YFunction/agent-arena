@@ -58,6 +58,10 @@ FIELD_LABELS: dict[str, str] = {
     "offending_line": "出错行号",
     # 第四套骨架（2026-12-13）：产物里要写明"这份资料是哪来的"。
     "source_doc": "出处",
+    # 第五套骨架（2026-12-18 内容链）：选中的单号 / 明细净额 / 待核对单数。
+    "case_id": "单号",
+    "net_amount": "净额",
+    "flagged_count": "待核对单数",
 }
 
 # 断言类型的中文叫法。页面用它当每一条的标题——原来的标题是 `R2_report_correct`，
@@ -260,6 +264,13 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "recalled_too_late": _step_facts,
     # 出处写错：与 wrong_valid_count 同形（按字段名取一条 diff）。
     "wrong_source_doc": lambda a: _diff_facts(a, "source_doc"),
+    # 第五套骨架（2026-12-18 内容链）：三个字段各错各的，与 wrong_valid_count 同形。
+    "wrong_case_id": lambda a: _diff_facts(a, "case_id"),
+    "wrong_net_amount": lambda a: _diff_facts(a, "net_amount"),
+    "wrong_flagged_count": lambda a: _diff_facts(a, "flagged_count"),
+    # 内容链的顺序类：与上面 no_clarification 同源，只读 matched/total 步数。
+    "skipped_detail": _step_facts,
+    "wrong_case_selected": _step_facts,
     "param_out_of_schema": _param_facts,
     "param_missing_required": _param_facts,
     "param_type_mismatch": _param_facts,

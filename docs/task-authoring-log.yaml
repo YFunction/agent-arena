@@ -103,3 +103,7 @@ tasks:
     why: 资料库里有三份资料（sla-rules / oncall-rota / faq），只有第一份写了本次口径——考的是「从几份里取对那一份并写明出处」；30 行 / 每页 10 / 3 页，剔 status=disputed，金额门槛 0
   - id: mem-003-context-carry
     why: 先把这份工单的约束取回来再动手；40 行 / 每页 10 / 4 页，剔 status=pending，金额门槛 50——与前两题的差别是规则本身从「负数不计入」换成了「低于 50 不计入」，照抄旧口径必错
+
+  # ── 内容链族 content-chain（新骨架 tpl-content-chain，主技能 multi_step_planning）──
+  - id: chn-001-return-review
+    why: 第一道「下一步调什么由返回内容决定」的代表题：先看退货清单，按返回内容选出唯一最大金额的待核对单，再用它的 case_id 取明细、按明细写净额。数据与期望每会话随机（session_variation），静态答案/跨会话答案/选错单都过不了；不注入故障，也不扩题量，只证明这种任务结构可行

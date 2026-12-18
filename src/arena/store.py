@@ -70,7 +70,7 @@ VOCAB_PATH = ROOT / "docs" / "error-patterns-v0.yaml"
 # 以前写着"写完把这段文字发回给我"，却没有任何地方能收：文本只在浏览器里，
 # 关掉就没了。表里存的是**原文**，不存分数：复述不给分（没有第二真相源），
 # 它的用途是给人看，而不是喂掌握度。
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # 迁移步骤表：按版本号逐级升。写成数据而不是一串 if，是为了加 v4 时只加一行，
 # 以及让"从这个版本升到那个版本要跑哪几步"能被测试逐一覆盖。
@@ -431,9 +431,21 @@ CREATE TABLE IF NOT EXISTS login_sessions (
 CREATE INDEX IF NOT EXISTS idx_login_sessions_user ON login_sessions(user_id);
 """
 
+SCHEMA_SQL_V15 = """
+-- 每会话随机种子（2026-12-18，内容链代表题 chn-001）：`session_variation` 任务的
+-- 数据与期望由这个种子决定。种子只在服务端，不跟会话 token 走（token 在地址栏里）。
+-- 单独一张表而不是给 sessions 加列：现有迁移对账按表名认缺表。
+CREATE TABLE IF NOT EXISTS session_seeds (
+    token      TEXT PRIMARY KEY REFERENCES sessions(token),
+    seed       TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
 SCHEMA_SQL = (SCHEMA_SQL_V1 + SCHEMA_SQL_V2 + SCHEMA_SQL_V3 + SCHEMA_SQL_V5
               + SCHEMA_SQL_V6 + SCHEMA_SQL_V7 + SCHEMA_SQL_V8 + SCHEMA_SQL_V10
-              + SCHEMA_SQL_V11 + SCHEMA_SQL_V12 + SCHEMA_SQL_V13 + SCHEMA_SQL_V14)
+              + SCHEMA_SQL_V11 + SCHEMA_SQL_V12 + SCHEMA_SQL_V13 + SCHEMA_SQL_V14
+              + SCHEMA_SQL_V15)
 
 
 def _ensure_artifacts_column(conn: sqlite3.Connection) -> None:
@@ -489,6 +501,7 @@ MIGRATION_STEPS: dict[int, tuple[Any, tuple[str, ...]]] = {
     12: (SCHEMA_SQL_V12, ("practice_links",)),
     13: (SCHEMA_SQL_V13, ("session_hints",)),
     14: (SCHEMA_SQL_V14, ("user_accounts", "login_sessions")),
+    15: (SCHEMA_SQL_V15, ("session_seeds",)),
 }
 
 
