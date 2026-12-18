@@ -136,6 +136,7 @@ HTTP 端点**不跑 judge**：它花钱、依赖网络，而且模型不可用�
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mimetypes
 import secrets
@@ -155,6 +156,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 try:  # 作为包被 import
+    from . import agent_contract
     from . import assertion_evaluator as ae
     from . import auth
     from . import authoring
@@ -176,6 +178,7 @@ try:  # 作为包被 import
     from . import ui
 except ImportError:  # 作为独立脚本运行
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import agent_contract  # type: ignore[no-redef]
     import assertion_evaluator as ae  # type: ignore[no-redef]
     import auth  # type: ignore[no-redef]
     import authoring  # type: ignore[no-redef]
@@ -1964,18 +1967,72 @@ npm run build</pre>
             conn.close()
         self._redirect(f"/s/{token}/report?recall=saved")
 
-    def _session_tool(self, sessions, token: str, name: str) -> None:
-        """代调一次工具，**状态码原样回放**。
-
-        回放 500 不是"服务出错"，是这道题的考点：学习者要看到失败、决定要不要重试。
-        这里若把 500 吞成 200，整道题就白出了。
-        """
+    def _forward_tool_call(self, sessions, token: str, name: str) -> None:
         payload = self._read_json()
         try:
             _index, status, body = sessions.call(token, name, payload)
         except hosting.HostError as exc:
             raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
         self._send(status, body if isinstance(body, dict) else {"body": body})
+
+    def _session_tool(self, sessions, token: str, name: str) -> None:
+        """代调一次工具，**状态码原样回放**。
+
+        回放 500 不是"服务出错"，是这道题的考点：学习者要看到失败、决定要不要重试。
+        这里若把 500 吞成 200，整道题就白出了。
+        """
+        self._forward_tool_call(sessions, token, name)
+
+    # ── Agent 接入协议（2026-12-18）：令牌放 Authorization 头，不拼进 URL ──
+
+    def _agent_session(self, sessions) -> dict:
+        """只认 `Authorization: Bearer <会话令牌>`；不接受查询串里的 token。"""
+        header = str(self.headers.get("Authorization") or "")
+        scheme, _, raw = header.partition(" ")
+        token = raw.strip()
+        if scheme.lower() != "bearer" or not token:
+            raise SubmissionError(
+                "agent_auth_required",
+                "接入 Agent 的接口需要在 Authorization 头里放 Bearer <会话令牌>",
+                status=401,
+            )
+        try:
+            return sessions.get(token)
+        except hosting.HostError as exc:
+            raise SubmissionError("agent_auth_invalid", "会话令牌无效或已失效", status=401) from exc
+
+    def _agent_manifest(self, sessions) -> None:
+        session = self._agent_session(sessions)
+        task = sessions.task(session["task_id"])
+        public = public_task(task, self.ctx["registry"].items())
+        self._send(200, agent_contract.build_manifest(public, task, session))
+
+    def _agent_status(self, sessions) -> None:
+        session = self._agent_session(sessions)
+        calls, artifacts = sessions.calls(session["token"])
+        cells = []
+        for path, content in sorted(artifacts.items()):
+            raw = content.encode("utf-8")
+            cells.append({
+                "path": path,
+                "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            })
+        self._send(200, {
+            "task_id": session["task_id"],
+            "used": session["used"],
+            "max_calls": session["max_calls"],
+            "submitted": bool(session.get("submission_id")),
+            "submission_id": session.get("submission_id"),
+            "errors_recorded": sum(
+                1 for call in calls if not 200 <= int(call["http_status"]) < 300
+            ),
+            "artifacts": cells,
+        })
+
+    def _agent_tool(self, sessions, name: str) -> None:
+        session = self._agent_session(sessions)
+        self._forward_tool_call(sessions, session["token"], name)
 
     def _grade_session(self, sessions, token: str):
         try:
@@ -2202,6 +2259,12 @@ npm run build</pre>
             if path == "/password":
                 self._handle_password_change()
                 return
+            if path.startswith("/agent/tools/"):
+                name = unquote(path[len("/agent/tools/"):])
+                if not name or "/" in name:
+                    raise SubmissionError("not_found", f"没有这个路径：{self.path}", status=404)
+                self._agent_tool(self._sessions(), name)
+                return
             if self._session_post(path):
                 return
             if path == "/submissions":
@@ -2245,6 +2308,12 @@ npm run build</pre>
                     "schema_version": store.SCHEMA_VERSION,
                     "tasks": self.ctx["registry"].ids(),
                 })
+                return
+            if path == "/agent/manifest":
+                self._agent_manifest(self._sessions())
+                return
+            if path == "/agent/status":
+                self._agent_status(self._sessions())
                 return
             if path == "/admin/tasks/quality":
                 task_id = (parse_qs(parts.query).get("task_id") or [""])[0]

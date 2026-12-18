@@ -239,3 +239,4 @@ git rev-list --count HEAD
 | 测试证据档案 | `docs/test-evidence/INDEX.md` |
 | 历轮外评与处置 | `docs/external-review-*.md`（disposition 是结论，question 是输入） |
 | 架构自包含说明 | `docs/architecture-for-review.md` |
+| 外部 Agent 接入协议 | `docs/agent-integration.md`（`/agent/*`、`sdk/`、`examples/agent_template.py`） |

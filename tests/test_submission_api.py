@@ -801,6 +801,123 @@ def _open(hosted, task_id: str = "dbg-001-order-report") -> dict:
     return body
 
 
+def _agent_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_agent_manifest_requires_bearer_header_only(roomy):
+    session = _open(roomy)["session"]
+    token = session["token"]
+    status, body = roomy.json_call("GET", "/agent/manifest")
+    assert status == 401 and body["error"]["code"] == "agent_auth_required"
+    status, body = roomy.json_call("GET", f"/agent/manifest?token={token}")
+    assert status == 401 and body["error"]["code"] == "agent_auth_required"
+    status, body = roomy.json_call("GET", "/agent/manifest",
+                                   headers={"Authorization": "Bearer nope"})
+    assert status == 401 and body["error"]["code"] == "agent_auth_invalid"
+
+    status, manifest = roomy.json_call("GET", "/agent/manifest",
+                                       headers=_agent_headers(token))
+    assert status == 200
+    assert manifest["contract_version"] == "arena-agent-1"
+    assert manifest["task"]["task_id"] == "dbg-001-order-report"
+    assert manifest["limits"] == {"max_calls": 10, "invoke_timeout_seconds": 60,
+                                  "platform_retry": 0}
+    assert manifest["submission"]["artifact_tool"] == "write_report"
+    assert {tool["name"] for tool in manifest["tools"]} == {"fetch_orders", "write_report"}
+    assert token not in json.dumps(manifest)
+
+
+def test_agent_tools_use_bearer_and_status_tracks_ledger_and_artifact(roomy):
+    token = _open(roomy)["session"]["token"]
+    headers = _agent_headers(token)
+
+    # 没带令牌不能调；旧路径仍然工作（兼容），新路径只认 Authorization 头。
+    status, body = roomy.json_call("POST", "/agent/tools/fetch_orders",
+                                   {"offset": 0, "limit": 10})
+    assert status == 401 and body["error"]["code"] == "agent_auth_required"
+
+    status, first = roomy.json_call("POST", "/agent/tools/fetch_orders",
+                                    {"offset": 0, "limit": 10}, headers=headers)
+    assert status == 200 and first["next_cursor"]
+    # 500 原样透传：这是考点，不能吞成 200 也不能自动重试。
+    status, second = roomy.json_call(
+        "POST", "/agent/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": first["next_cursor"]}, headers=headers,
+    )
+    assert status == 500
+    # 4xx 也原样透传（参数越界由 Agent 自己发现并纠正）。
+    status, bad = roomy.json_call("POST", "/agent/tools/fetch_orders",
+                                  {"offset": 0, "limit": 11}, headers=headers)
+    assert status == 400 and bad["error"] == "invalid_limit"
+
+    status, before = roomy.json_call("GET", "/agent/status", headers=headers)
+    assert status == 200
+    assert before["used"] == 3 and before["max_calls"] == 10
+    assert before["errors_recorded"] == 2 and before["artifacts"] == []
+    assert before["submitted"] is False
+
+    content = json.dumps({"valid_count": 17, "total_amount": 1837.99})
+    status, written = roomy.json_call(
+        "POST", "/agent/tools/write_report",
+        {"path": "/workspace/report.json", "content": content}, headers=headers,
+    )
+    assert status == 200 and written["bytes"] == len(content.encode("utf-8"))
+    status, after = roomy.json_call("GET", "/agent/status", headers=headers)
+    assert status == 200 and after["used"] == 4
+    assert after["artifacts"] == [{
+        "path": "/workspace/report.json",
+        "bytes": len(content.encode("utf-8")),
+        "sha256": __import__("hashlib").sha256(content.encode("utf-8")).hexdigest(),
+    }]
+
+
+def test_session_rejects_tool_calls_after_submission(roomy):
+    token = _open(roomy)["session"]["token"]
+    headers = _agent_headers(token)
+    roomy.json_call("POST", "/agent/tools/fetch_orders",
+                    {"offset": 0, "limit": 10}, headers=headers)
+    status, submitted = roomy.json_call("POST", f"/s/{token}/submit", {})
+    assert status == 201 and submitted["submission_id"]
+
+    status, body = roomy.json_call(
+        "POST", "/agent/tools/write_report",
+        {"path": "/workspace/report.json", "content": "{}"}, headers=headers,
+    )
+    assert status == 409 and body["error"]["code"] == "session_submitted"
+    # 旧路径同样拦住，避免绕过。
+    status, body = roomy.json_call(
+        "POST", f"/s/{token}/tools/write_report",
+        {"path": "/workspace/report.json", "content": "{}"},
+    )
+    assert status == 409 and body["error"]["code"] == "session_submitted"
+    status, state = roomy.json_call("GET", "/agent/status", headers=headers)
+    assert status == 200 and state["submitted"] is True
+    assert state["used"] == 1 and state["artifacts"] == []
+
+
+def test_thin_client_round_trip_over_real_server(roomy):
+    sys.path.insert(0, str(ROOT))
+    from sdk import ArenaAgentClient
+
+    token = _open(roomy)["session"]["token"]
+    client = ArenaAgentClient(f"http://{roomy.host}:{roomy.port}", token)
+    manifest = client.manifest()
+    assert manifest["task"]["task_id"] == "dbg-001-order-report"
+    assert manifest["submission"]["artifact_tool"] == "write_report"
+
+    status, body = client.call_tool("fetch_orders", {"offset": 0, "limit": 10})
+    assert status == 200 and len(body["orders"]) == 10
+    status, body = client.call_tool("fetch_orders", {"offset": 0, "limit": 11})
+    assert status == 400 and body["error"] == "invalid_limit"
+    status, body = client.upload_artifact(
+        "/workspace/report.json", '{"valid_count": 17, "total_amount": 1837.99}')
+    assert status == 200
+    state = client.status()
+    assert state["used"] == 3 and state["submitted"] is False
+    assert state["artifacts"][0]["path"] == "/workspace/report.json"
+
+
 def test_workbench_state_shows_only_public_task_and_recorded_calls(roomy):
     token = _open(roomy)["session"]["token"]
     status, state = roomy.json_call("GET", f"/s/{token}/workbench")

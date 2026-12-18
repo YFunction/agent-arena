@@ -394,6 +394,12 @@ class SessionRegistry:
         与 `lab.CallLog` 的关键差别：**记录不需要交给任何人**，所以没有"事后补一行"的可能。
         """
         session = self.get(token)                      # 404 在这里抛，下面就不用再判
+        if session.get("submission_id"):
+            # 交卷后不再接受工具调用：产物与判分已经钉住，继续调只会让页面状态和
+            # 账本看起来还能改。要重做就开新会话（重新拿一条链接）。
+            raise HostError(
+                "session_submitted", "这个会话已经交卷，不能再调用工具。", status=409,
+            )
         if not isinstance(params, dict):
             raise HostError("bad_params", "参数必须是 JSON 对象", status=400)
         if not isinstance(name, str) or not name:
