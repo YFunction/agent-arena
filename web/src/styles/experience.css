@@ -227,14 +227,16 @@ button.live-review-item:active {
   padding: 4px 2px 0;
 }
 
-.home-record__head {
+.home-record__head,
+.home-profile__head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
 }
 
-.home-record__head h2 {
+.home-record__head h2,
+.home-profile__head h2 {
   margin: 0;
   font-size: var(--text-micro);
   font-weight: 500;
@@ -242,10 +244,61 @@ button.live-review-item:active {
   color: var(--color-text-secondary);
 }
 
-.home-record__head span {
+.home-record__head span,
+.home-profile__head span {
   color: var(--color-text-tertiary);
   font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
+}
+
+/* 能力画像：只用现有技能词表的掌握度 P 值，不造新维度；没有快照时整块不渲染。 */
+.home-profile {
+  display: grid;
+  gap: 10px;
+  padding: 4px 2px 0;
+}
+
+.home-profile__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px 18px;
+}
+
+.home-profile__item {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.home-profile__label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--text-small);
+  color: var(--color-text-secondary);
+}
+
+.home-profile__label strong {
+  color: var(--color-text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-profile__bar {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-bg-hover-soft);
+  overflow: hidden;
+}
+
+.home-profile__bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+  transition: width 240ms ease;
 }
 
 .home-heatmap {

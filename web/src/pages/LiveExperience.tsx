@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { PracticeCard, ReportSummary, ReviewQueue } from '../components/ExperiencePanels';
 import { Button, Card, Tag } from '../components/Primitives';
 import { ASSERTION_LABEL, ASSERTION_TONE } from '../components/assertionState';
@@ -95,11 +95,8 @@ export const LiveExperience: React.FC<{
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revealedHints, setRevealedHints] = useState<Record<number, string>>({});
-  const [skillsOpen, setSkillsOpen] = useState(false);
   const [expandedAssertionId, setExpandedAssertionId] = useState<string | null>(null);
   const [expandedCallIndex, setExpandedCallIndex] = useState<number | null>(null);
-  const skillsRef = useRef<HTMLDivElement>(null);
-  const skillsListRef = useRef<HTMLDivElement>(null);
   const review = data.practice.review ?? data.dashboard.review;
   const report = data.report;
   const expandedAssertion = expandedAssertionId
@@ -230,27 +227,6 @@ export const LiveExperience: React.FC<{
 
   const actionFeedback = actionError && <p role="alert" className="live-feedback live-feedback--error">{actionError}</p>;
 
-  // 展开「掌握情况」时，内容会从按钮下方长出来，而 fixed 底栏盖住列表；
-  // 用户得自己往下滑。等展开动画基本结束后，只滚“刚好够”的距离，把整块折进底栏上方。
-  useEffect(() => {
-    if (!skillsOpen) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const timer = window.setTimeout(() => {
-      const section = skillsRef.current;
-      const list = skillsListRef.current;
-      if (!section || !list || !section.classList.contains('is-open')) return;
-      const summary = section.querySelector<HTMLElement>('.live-disclosure__summary');
-      if (!summary) return;
-      const nav = document.querySelector<HTMLElement>('.apple-bottom-nav-wrap');
-      const navTop = nav ? nav.getBoundingClientRect().top : window.innerHeight - 84;
-      const finalBottom = section.getBoundingClientRect().top + summary.offsetHeight + list.scrollHeight + 12;
-      const overflow = finalBottom + 12 - navTop;
-      if (overflow <= 0) return;
-      window.scrollBy({ top: overflow, behavior: reduced ? 'auto' : 'smooth' });
-    }, reduced ? 0 : 260);
-    return () => window.clearTimeout(timer);
-  }, [skillsOpen]);
-
   useEffect(() => {
     if (route !== 'evidence' || !data.evidence?.trace_available) return;
     const firstCallIndex = expandedAssertion?.call_indices[0];
@@ -294,15 +270,21 @@ export const LiveExperience: React.FC<{
         </div>)}
       </div>
     </section>}
-    {data.dashboard.skill_states.length > 0 && <div ref={skillsRef} className={`live-disclosure${skillsOpen ? ' is-open' : ''}`}>
-      <button type="button" className="live-disclosure__summary" aria-expanded={skillsOpen} aria-controls="home-skill-list" onClick={() => setSkillsOpen((open) => !open)}>
-        <span>掌握情况</span>
-        <span className="live-disclosure__meta">{data.dashboard.skill_states.length} 项 <ChevronIcon /></span>
-      </button>
-      <div id="home-skill-list" className="live-disclosure__clip" aria-hidden={!skillsOpen}>
-        <div ref={skillsListRef} className="live-skill-list">{data.dashboard.skill_states.map((skill) => <div key={skill.skill_id}><span>{skill.name}</span><strong>{percent(skill.p_raw)}</strong></div>)}</div>
+    {data.dashboard.skill_states.length > 0 && <section className="home-profile" aria-label="能力画像">
+      <div className="home-profile__head">
+        <h2>能力画像</h2>
+        <span>{data.dashboard.skill_states.length} 项掌握度</span>
       </div>
-    </div>}
+      <div className="home-profile__list">
+        {data.dashboard.skill_states.map((skill) => {
+          const pct = Math.max(0, Math.min(100, Math.round(skill.p_raw * 100)));
+          return <div key={skill.skill_id} className="home-profile__item">
+            <div className="home-profile__label"><span>{skill.name}</span><strong>{pct}%</strong></div>
+            <span className="home-profile__bar" role="img" aria-label={`${skill.name}掌握度 ${pct}%`}><i style={{ width: `${pct}%` }} /></span>
+          </div>;
+        })}
+      </div>
+    </section>}
   </div>;
 
   if (route === 'report') return <div className="live-stack phosphor">
