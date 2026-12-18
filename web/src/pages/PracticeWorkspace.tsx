@@ -58,6 +58,26 @@ function agentBaseOf(session: SessionConfig): string {
   return raw || window.location.origin;
 }
 
+function formatTaskForCopy(task: WorkbenchData['task']): string {
+  const lines: string[] = [`# ${task.title}（${task.task_id}）`, '', task.scenario.trim(), '', '## 工具'];
+  task.tools.forEach((tool, index) => {
+    lines.push('', `${index + 1}. ${tool.name}${tool.description ? ` — ${tool.description}` : ''}`);
+    if (tool.parameters.length > 0) {
+      lines.push('   参数：');
+      for (const param of tool.parameters) {
+        const flags = [param.type, param.required ? '必填' : '可选'];
+        if (param.minimum !== undefined) flags.push(`最小 ${param.minimum}`);
+        if (param.maximum !== undefined) flags.push(`最大 ${param.maximum}`);
+        lines.push(`   - ${param.name}（${flags.join('，')}）${param.description ? `：${param.description}` : ''}`);
+      }
+    }
+  });
+  if (task.judges.length > 0) {
+    lines.push('', '## 判分会看', ...task.judges.map((item) => `- ${item}`));
+  }
+  return lines.join('\n');
+}
+
 export const PracticeWorkspace: React.FC<{
   session: SessionConfig;
   onSubmitted: (result: SubmittedSession) => void;
@@ -225,6 +245,7 @@ status, body = client.call_tool("工具名", {})   # 非 2xx 原样返回
 status, body = client.upload_artifact("/workspace/report.json", content)
 print(client.status())                          # 已用次数、产物 sha256`;
   const skeletonCopy = skeletonDisplay.replace('<会话令牌>', token);
+  const taskText = formatTaskForCopy(data.task);
 
   return (
     <div className="workspace-stack">
@@ -236,7 +257,12 @@ print(client.status())                          # 已用次数、产物 sha256`;
       </header>
 
       <Card>
-        <h2 className="ws-card-title">题目情景</h2>
+        <div className="agent-head">
+          <h2 className="ws-card-title">题目情景</h2>
+          <button type="button" className="agent-copy" onClick={() => handleCopy('task', taskText)}>
+            {copied === 'task' ? '已复制' : '复制题目'}
+          </button>
+        </div>
         <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{data.task.scenario}</p>
       </Card>
 
