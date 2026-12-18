@@ -58,8 +58,28 @@ function agentBaseOf(session: SessionConfig): string {
   return raw || window.location.origin;
 }
 
-function formatTaskForCopy(task: WorkbenchData['task']): string {
-  const lines: string[] = [`# ${task.title}（${task.task_id}）`, '', task.scenario.trim(), '', '## 工具'];
+function formatTaskForCopy(
+  task: WorkbenchData['task'],
+  ctx: { base: string; token: string; used: number; maxCalls: number },
+): string {
+  const lines: string[] = [
+    `# ${task.title}（${task.task_id}）`,
+    '',
+    task.scenario.trim(),
+    '',
+    '## 接入信息',
+    `接口地址：${ctx.base}`,
+    `会话令牌：${ctx.token}`,
+    `鉴权头：Authorization: Bearer ${ctx.token}`,
+    '端点：',
+    `- GET  ${ctx.base}/agent/manifest  （题面、工具 schema、调用上限）`,
+    `- POST ${ctx.base}/agent/tools/<name>  （调工具；非 2xx 原样返回，平台不自动重试）`,
+    `- GET  ${ctx.base}/agent/status  （已用次数、产物 sha256）`,
+    `调用上限：${ctx.maxCalls} 次（已用 ${ctx.used} 次）`,
+    '产物：通过 write_report 写入题面要求的路径；完成后由本人在做题页点「交卷」。',
+    '',
+    '## 工具',
+  ];
   task.tools.forEach((tool, index) => {
     lines.push('', `${index + 1}. ${tool.name}${tool.description ? ` — ${tool.description}` : ''}`);
     if (tool.parameters.length > 0) {
@@ -72,6 +92,19 @@ function formatTaskForCopy(task: WorkbenchData['task']): string {
       }
     }
   });
+  lines.push(
+    '',
+    '## 最小 Agent 骨架（Python）',
+    '```python',
+    'from sdk import ArenaAgentClient',
+    '',
+    `client = ArenaAgentClient("${ctx.base}", token="${ctx.token}")`,
+    'manifest = client.manifest()                    # 题面、工具 schema、调用上限',
+    'status, body = client.call_tool("工具名", {})   # 非 2xx 原样返回',
+    'status, body = client.upload_artifact("/workspace/report.json", content)',
+    'print(client.status())                          # 已用次数、产物 sha256',
+    '```',
+  );
   if (task.judges.length > 0) {
     lines.push('', '## 判分会看', ...task.judges.map((item) => `- ${item}`));
   }
@@ -245,7 +278,7 @@ status, body = client.call_tool("工具名", {})   # 非 2xx 原样返回
 status, body = client.upload_artifact("/workspace/report.json", content)
 print(client.status())                          # 已用次数、产物 sha256`;
   const skeletonCopy = skeletonDisplay.replace('<会话令牌>', token);
-  const taskText = formatTaskForCopy(data.task);
+  const taskText = formatTaskForCopy(data.task, { base: agentBase, token, used, maxCalls });
 
   return (
     <div className="workspace-stack">
@@ -260,7 +293,7 @@ print(client.status())                          # 已用次数、产物 sha256`;
         <div className="agent-head">
           <h2 className="ws-card-title">题目情景</h2>
           <button type="button" className="agent-copy" onClick={() => handleCopy('task', taskText)}>
-            {copied === 'task' ? '已复制' : '复制题目'}
+            {copied === 'task' ? '已复制全部' : '复制全部信息'}
           </button>
         </div>
         <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{data.task.scenario}</p>
