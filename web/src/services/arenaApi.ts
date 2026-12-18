@@ -255,11 +255,10 @@ export async function loadLiveSession(session: SessionConfig): Promise<LiveSessi
   const base = session.baseUrl.replace(/\/$/, '');
   // dashboard / practice 是这一屏的主数据，失败就明确报错。
   // hints / transfer 是加分块：旧版后端或某一题没有提示时不应该把整页打挂。
-  const [dashboard, practice] = await Promise.all([
+  // 四路并行拉：以前先等 dashboard/practice 再拉 hints/transfer，白多一个往返。
+  const [dashboard, practice, hints, transfer] = await Promise.all([
     fetchJson<LiveDashboard>(`${prefix}/dashboard`),
     fetchJson<LivePractice>(`${prefix}/practice`),
-  ]);
-  const [hints, transfer] = await Promise.all([
     fetchJson<LiveHints>(`${prefix}/hints`).catch(() => null),
     fetchJson<LiveTransfer>(`${prefix}/transfer`).catch(() => null),
   ]);
