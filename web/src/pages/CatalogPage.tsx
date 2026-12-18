@@ -179,9 +179,7 @@ export const CatalogPage: React.FC<{
   return (
     <div className="workspace-stack workspace-stack--catalog">
       <header className="catalog-header">
-        <span className="catalog-header__eyebrow">练习题库</span>
-        <h1>按章节练</h1>
-        <p>从把一件事跑通，到出错还能干完，再到动手前先把口径问清。章节顺序就是建议顺序。</p>
+        <h1>题库</h1>
       </header>
 
       {actionError && <div className="catalog-action-error" role="alert">
@@ -226,12 +224,12 @@ export const CatalogPage: React.FC<{
             onClick={() => setStateFilter(filter.id)}
           >{filter.label}</button>)}
         </div>
-        <div className="catalog-results" aria-live="polite">
-          <span>{hasFilters
-            ? `找到 ${visibleCount} 道题`
-            : `共 ${data.stats.total} 道题，分 ${allChapters.length} 章`}</span>
-          {hasFilters && <button type="button" onClick={clearFilters}>清除筛选</button>}
-        </div>
+        {hasFilters && (
+          <div className="catalog-results" aria-live="polite">
+            <span>找到 {visibleCount} 道题</span>
+            <button type="button" onClick={clearFilters}>清除筛选</button>
+          </div>
+        )}
       </div>
 
       {visibleChapters.map((chapter) => {
@@ -243,7 +241,6 @@ export const CatalogPage: React.FC<{
             <header className="catalog-chapter__head">
               <span className="catalog-chapter__no" aria-hidden="true">{chapterNumber(chapter.order)}</span>
               <div className="catalog-chapter__titles">
-                {chapter.kicker && <span className="catalog-chapter__kicker">{chapter.kicker}</span>}
                 <h2 id={`catalog-ch-${chapter.id}`}>{chapter.title}</h2>
               </div>
               <div className="catalog-chapter__progress">
@@ -255,18 +252,6 @@ export const CatalogPage: React.FC<{
                 ><i style={{ width: `${percent}%` }} /></span>
               </div>
             </header>
-
-            {chapter.goal && <p className="catalog-chapter__goal">{chapter.goal}</p>}
-
-            {chapter.about && (
-              <details className="catalog-chapter__more">
-                <summary>这一章在练什么</summary>
-                <p>{chapter.about}</p>
-                {chapter.skills.length > 0 && (
-                  <p className="catalog-chapter__skills">对应能力：{chapter.skills.join(' · ')}</p>
-                )}
-              </details>
-            )}
 
             <details
               className="catalog-chapter__tasks"
@@ -280,9 +265,7 @@ export const CatalogPage: React.FC<{
                 ));
               }}
             >
-              <summary>{chapterOpen
-                ? '收起本章题目'
-                : `展开本章题目（${chapter.tasks.length} 道）`}</summary>
+              <summary>{chapterOpen ? '收起' : `展开题目（${chapter.tasks.length}）`}</summary>
               {multiFamily ? groupByFamily(chapter.tasks, chapter.family_labels).map((group) => (
                 <div key={group.key || 'ungrouped'} className="catalog-family">
                   {group.label && (
@@ -290,9 +273,6 @@ export const CatalogPage: React.FC<{
                       {group.label}
                       <span>{group.tasks.length} 道</span>
                     </h3>
-                  )}
-                  {chapter.family_notes?.[group.key] && (
-                    <p className="catalog-family__note">{chapter.family_notes[group.key]}</p>
                   )}
                   <div className="catalog-section__tasks">
                     {group.tasks.map((task) => renderTask(task))}

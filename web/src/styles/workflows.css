@@ -139,18 +139,8 @@
   gap: 7px;
 }
 
-.catalog-header__eyebrow {
-  color: var(--color-accent);
-  font-size: var(--text-small);
-  font-weight: var(--weight-semibold);
-}
-
 .catalog-header h1 {
   font-size: clamp(28px, 4vw, 36px);
-}
-
-.catalog-header p {
-  max-width: 52ch;
 }
 
 .catalog-action-error {
@@ -379,14 +369,6 @@
   font-weight: 400;
 }
 
-/* 说明文案来自登记表（接口吐），这里只管版式，不写死任何家族名。 */
-.catalog-family__note {
-  margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-small);
-  line-height: 1.65;
-}
-
 /* ── 章节（2026-12-13）───────────────────────────────────────────────────
    章节是题库页的外层：一张"从哪练起"的路线，不是又一层卡片。
    所以它不加背景、不加阴影，只用一条上边框和左侧的章号跟题卡区分开——
@@ -422,12 +404,6 @@
   min-width: 0;
 }
 
-.catalog-chapter__kicker {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-micro);
-  letter-spacing: 0.04em;
-}
-
 .catalog-chapter__titles h2 {
   margin: 0;
   font-size: 21px;
@@ -461,45 +437,6 @@
   border-radius: inherit;
   background: var(--color-accent);
   transition: width 240ms ease;
-}
-
-.catalog-chapter__goal {
-  /* 不缩进到章节名那列：章号的实际宽度随字体变，硬写一个 46px 在别的字号下
-     就对不齐了。左边缘与下面的题卡外沿对齐，反而更整齐。 */
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: 15px;
-  line-height: 1.65;
-  text-wrap: pretty;
-}
-
-/* 章节说明比一句话长得多，默认收起：想先做题的人不必先读一段导语，
-   想知道"这一章为什么这么排"的人点一下就有。 */
-.catalog-chapter__more {
-  margin: 0;
-}
-
-.catalog-chapter__more > summary {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-small);
-  cursor: pointer;
-  width: fit-content;
-}
-
-.catalog-chapter__more > summary:hover {
-  color: var(--color-accent);
-}
-
-.catalog-chapter__more p {
-  margin: 8px 0 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-small);
-  line-height: 1.7;
-  text-wrap: pretty;
-}
-
-.catalog-chapter__more .catalog-chapter__skills {
-  color: var(--color-text-secondary);
 }
 
 /* 章节题目折叠（2026-12-18）：默认只展开地基章，其余章先看名头与进度。
@@ -616,21 +553,12 @@
     justify-items: start;
   }
 
-  .catalog-chapter__goal,
-  .catalog-chapter__more {
-    margin-left: 0;
-  }
-
   .workspace-stack--catalog {
     gap: 17px;
   }
 
   .catalog-header h1 {
     font-size: 27px;
-  }
-
-  .catalog-header p {
-    font-size: var(--text-small);
   }
 
   .catalog-stat {
