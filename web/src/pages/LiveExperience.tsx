@@ -86,6 +86,17 @@ export const LiveExperience: React.FC<{
     { state: 'unscored' as const, label: '证据不足', items: unscored },
   ]).filter((group) => group.items.length > 0);
   const reviewCount = review?.today.length ?? 0;
+  // 首页「下一步」只在下结论可信时才说“短板”：作废/不合格/仅参考/不计掌握度的结果
+  // 都可能是评测本身的问题，不能拿去推能力缺口。技能名只取报告下发的中文标签。
+  const skillGap = (() => {
+    if (!report || report.score.voided || report.score.disqualified) return null;
+    if (report.verification?.enters_mastery === false) return null;
+    if (report.report_attribution?.counts_toward_mastery === false) return null;
+    const gap = report.skill_gaps?.[0];
+    if (!gap) return null;
+    return report.display_labels?.skills?.[gap.skill_id] ?? null;
+  })();
+  const nextTask = data.practice.next;
   const sessionUrl = `${session.baseUrl.replace(/\/$/, '')}/s/${encodeURIComponent(session.token)}`;
   const reviewCards: TaskDeckCard[] = reviewCount ? review!.today.map((item, index) => ({
     id: index === 0 ? 'today' : `review-${item.review_id}`,
@@ -96,17 +107,39 @@ export const LiveExperience: React.FC<{
     subtitle: item.task_title ? `${item.kind_label} · ${item.skill}` : item.kind_label,
     action: '查看复习',
     onAction: () => onNavigate('reminder'),
-  })) : [{
-    id: 'today', tone: 'today', label: '今天', status: report ? (data.practice.next ? '下一题' : '可继续练习') : '进行中',
-    title: report ? (data.practice.next?.title ?? '当前题目暂无下一档') : '继续当前题目',
-    action: report ? (data.practice.next ? '前往练习' : '浏览题库') : '继续做题',
-    onAction: () => report ? onNavigate(data.practice.next ? 'journey' : 'catalog') : onNavigate('workspace'),
-  }];
+  })) : [(() => {
+    if (!report) return {
+      id: 'today', tone: 'today' as const, label: '今天', status: '进行中',
+      title: data.dashboard.current_task?.title ?? '继续当前题目',
+      action: '继续做题',
+      onAction: () => onNavigate('workspace'),
+    };
+    if (nextTask) return {
+      id: 'today', tone: 'today' as const, label: '今天',
+      status: skillGap ? '下一步 · 补短板' : '下一题',
+      title: nextTask.title,
+      subtitle: skillGap ? `短板：${skillGap}` : undefined,
+      action: '前往练习',
+      onAction: () => onNavigate('journey'),
+    };
+    if (skillGap) return {
+      id: 'today', tone: 'today' as const, label: '今天', status: '下一步',
+      title: `去题库补「${skillGap}」`,
+      action: '浏览题库',
+      onAction: () => onNavigate('catalog'),
+    };
+    return {
+      id: 'today', tone: 'today' as const, label: '今天', status: '可继续练习',
+      title: '当前题目暂无下一档',
+      action: '浏览题库',
+      onAction: () => onNavigate('catalog'),
+    };
+  })()];
   const homeCards: TaskDeckCard[] = [
     reviewCards[0],
     ...(report ? [{ id: 'past', tone: 'past' as const, label: '上次', metric: report.score.voided || !hasJudgment ? undefined : percent(report.score.ratio), status: report.score.voided ? '本次不计分' : !hasJudgment ? '无判定结果' : report.report_attribution?.counts_toward_mastery === false ? '不计入掌握度' : undefined, title: report.score.voided ? '结果已作废' : report.score.disqualified ? '结果不合格' : '练习结果', subtitle: report.score.voided ? '本次结果不计入成绩' : resultLine, action: '查看报告', onAction: () => onNavigate('report') }] : []),
     ...reviewCards.slice(1),
-    ...(data.practice.next && reviewCount ? [{ id: 'next', tone: 'next' as const, label: '接下来', title: data.practice.next.title, action: '查看题目', onAction: () => onNavigate('journey') }] : []),
+    ...(nextTask && reviewCount ? [{ id: 'next', tone: 'next' as const, label: '接下来', title: nextTask.title, subtitle: skillGap ? `短板：${skillGap}` : undefined, action: '查看题目', onAction: () => onNavigate('journey') }] : []),
     ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
   ];
 

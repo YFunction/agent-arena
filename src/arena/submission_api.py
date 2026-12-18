@@ -1519,8 +1519,18 @@ npm run build</pre>
             review = hosting.review_of(conn, session["user_id"])
         finally:
             conn.close()
+        # 首页卡片的标题：未交卷时显示「当前这道题是哪道」，不再只写泛化的“继续当前题目”。
+        current_task = None
+        try:
+            task = self.ctx["registry"].get(session["task_id"])
+        except SubmissionError:
+            task = None
+        if task is not None:
+            current_task = {"task_id": task["task_id"],
+                            "title": task.get("title") or task["task_id"]}
         return {"learner": {"user_id": session["user_id"]},
                 "latest_submission": latest_obj,
+                "current_task": current_task,
                 "skill_states": skills, "review": review, "recent_sessions": recent}
 
     def _hint_levels(self, session: dict) -> dict:

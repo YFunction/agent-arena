@@ -1097,6 +1097,8 @@ def test_dashboard_uses_only_the_token_owners_real_records(roomy):
     status, before = roomy.json_call("GET", f"/s/{token_b}/dashboard")
     assert status == 200
     assert before["latest_submission"] is None and before["skill_states"] == []
+    assert before["current_task"]["task_id"] == learner_b["task_id"]
+    assert before["current_task"]["title"] == "订单数据核对报告（调试向）"
     assert {row["token"] for row in before["recent_sessions"]} == {token_b}
     roomy.json_call("POST", f"/s/{token_a}/tools/fetch_orders", {"offset": 0, "limit": 10})
     status, _submitted = roomy.json_call("POST", f"/s/{token_a}/submit")

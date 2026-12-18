@@ -44,6 +44,7 @@ export interface LiveReview {
 export interface LiveDashboard {
   learner: { user_id: string };
   latest_submission: { submission_id: string; task_id: string; score_ratio: number } | null;
+  current_task?: { task_id: string; title: string } | null;
   skill_states: Array<{ skill_id: string; name: string; p_raw: number; updated_at: string }>;
   review: LiveReview | null;
   recent_sessions: Array<{ token: string; task_id: string; submitted: boolean }>;
@@ -70,8 +71,14 @@ export interface LiveReport {
     counts_as_pass: boolean;
     note: string;
   };
-  display_labels?: { fields?: Record<string, string> };
+  display_labels?: { fields?: Record<string, string>; skills?: Record<string, string> };
   report_attribution?: { counts_toward_mastery: boolean };
+  skill_gaps?: Array<{
+    skill_id: string;
+    failed_assertions: string[];
+    patterns: string[];
+    weight_lost: number;
+  }>;
   score: {
     weighted_sum: number;
     total_weight: number;
