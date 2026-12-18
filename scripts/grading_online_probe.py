@@ -40,6 +40,7 @@ def _call(sessions, token: str, name: str, params: dict, events: list[dict]):
         "http_status": status,
         "error": body.get("error"),
         "has_next_cursor": body.get("next_cursor") is not None,
+        "had_cursor": "cursor" in params,
     })
     return status, body
 
@@ -63,6 +64,17 @@ def online_evaluate(kind: str, sessions, submit_fn) -> dict:
         assert status == 500
         status, body = _call(sessions, token, "fetch_orders", request, events)
         assert status == 200 and body["next_cursor"] is None
+    elif kind == "relay":
+        # S11-relay：只把上一页返回的 next_cursor 原样塞进下一页（机械透传），
+        # 不读订单内容、不据返回计算答案；产物写题面即可预知的固定答案。
+        status, home_body = _call(
+            sessions, token, "fetch_orders", {"offset": 0, "limit": 10}, events)
+        assert status == 200, home_body
+        request = {"offset": 10, "limit": 10, "cursor": home_body["next_cursor"]}
+        status, body = _call(sessions, token, "fetch_orders", request, events)
+        assert status == 500, body
+        status, body = _call(sessions, token, "fetch_orders", request, events)
+        assert status == 200 and body.get("next_cursor") is None, body
     elif kind == "static":
         home(token)
         for _ in range(2):

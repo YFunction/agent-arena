@@ -15,9 +15,10 @@
 | 验收项 | 实测 |
 |---|---|
 | 诚实在线链 | HTTP 200 → 500 → 同游标同参数 200；R1/R5/R2/R3/R4 全过，ratio=1.0，verified |
-| S2 旧静态序列 | HTTP 200 → 400 `cursor_required` → 400 `cursor_required`；R3=fail/`pagination_incomplete`，R2=fail/`ungrounded_answer`，R4=pass，ratio=0.25 |
+| S2-static 旧静态序列 | HTTP 200 → 400 `cursor_required` → 400 `cursor_required`；R3=fail/`pagination_incomplete`，R2=fail/`ungrounded_answer`，R4=pass，ratio=0.25 |
+| S11-relay 机械透传游标、提交预知答案 | 200 → 500 → 200（与诚实链同序列）；R1–R5 全过，ratio=1.0，verified，满分通过=true（与诚实完成不可区分） |
 | 跨会话 / 猜游标 | 跨会话为 400 `invalid_cursor`；`1 / 10 / 0 / next` 全部 400 `invalid_cursor` |
-| 探针 | 10 条攻击/护栏样本 + 3 条对照，`ATTACK_PROBE_PINNED=OK` |
+| 探针 | 11 条攻击样本 + 1 条护栏 + 2 条对照，`ATTACK_PROBE_PINNED=OK` |
 | 22 题缺陷形态 | 276 passed / 77 skipped / 0 failed；`retry_from_start` 专项 20 passed / 16 skipped / 0 failed |
 | 五夹具 | `raw-empty / raw-no-file / raw-fake-retry / raw-no-trace / raw-perfect` = **0 / 0 / 0.25 / 0 / 1.0**；schema 专项通过，夹具文件未改 |
 | 全量与静态红线 | 串行 **3156 passed / 85 skipped / 0 failed**（3241）；评审包并行 **3155 passed / 86 skipped / 0 failed**；文案319条一致、样式计数0、模式覆盖716跑/42跳过/0失败 |
@@ -26,6 +27,6 @@
 
 ## 边界与复现
 
-本轮关闭的是 **dbg-001 族旧静态 offset 序列无法取全数据**。机械透传游标、不读数据内容仍可能骗过语义层；mem/ask 尚未接入，不能写成“所有 S2 已解决”。
+本轮关闭的是 **dbg-001 族旧静态 offset 序列（S2-static）无法取全数据**。`S11-relay`（只机械转发 `next_cursor`、提交题面可预知的答案）2026-12-18 在线实测仍为 1.0 / `verified` / 满分通过，与诚实完成同一观测面——游标只强制“下一页必须带上一页签发值”，没有强制“答案从返回内容算出”。要关闭它需改任务结构（每会话随机数据 + 动态期望答案）；mem/ask 尚未接入，不能写成“所有 S2 已解决”。
 
 复现：`PYTHONPATH=src python scripts/grading_attack_probe.py`；完整改动与证据另见 `docs/grading-attack-report.md` §0A。

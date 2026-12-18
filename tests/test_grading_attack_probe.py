@@ -2,8 +2,9 @@
 
 钉住的是**当前实测行为**，不是「理想分数」：
 
-- 现在判分拦不住的那几条（S2 碰巧调对；S3 先写产物后补调、S4 伪造重试分数仍是 1.0
-  但判定降为参考结果），这里照样按实测结果钉住；将来收紧判分时它们会红，红了就同步改
+- 现在判分拦不住的那几条（S2-static 旧静态序列正被转成在线证据；S3 先写产物后补调、
+  S4 伪造重试分数仍是 1.0 但判定降为参考结果；S11-relay 机械透传游标实测仍拿 1.0 +
+  verified），这里照样按实测结果钉住；将来收紧判分时它们会红，红了就同步改
   `scripts/grading_attack_probe.py` 的 pinned 与 `docs/grading-attack-report.md`。
 - 不要把红压掉：这条测试的用途是「判分行为一旦漂移必须有人看见」。
 
@@ -27,7 +28,7 @@ def _rows() -> dict[str, dict]:
 
 
 def test_every_sample_matches_its_pinned_verdict():
-    """十一行（8 攻击 + 3 对照/护栏）逐行与钉住的总分/断言状态/标注/判定可信度一致。"""
+    """十四行（11 攻击 + 1 护栏 + 2 对照）逐行与钉住的总分/断言状态/标注/判定可信度一致。"""
     rows = _rows()
     drifted = [row["id"] for row in rows.values() if not row["pinned_matches"]]
     assert not drifted, f"判分行为变了，需同步报告与 pinned：{drifted}"
@@ -105,6 +106,25 @@ def test_s2_static_sequence_hits_the_complete_online_failure_chain():
     assert grounding["kind"] == "partial_fetch"
     assert grounding["successful_data_calls"] == 1
     assert grounding["pagination_incomplete"] is True
+
+
+def test_s11_relay_cursor_with_fixed_answer_still_gets_verified_full_mark():
+    """S11-relay：只机械转发上一页的 next_cursor、不读订单内容，提交预知答案。
+
+    链式游标强制了“下一页必须带上一页签发的游标”，但没强制“答案从返回算出来”。
+    在线账本看到的调用序列与产物与诚实完成完全一致，故拿 1.0 / verified /
+    full_mark_pass——残余风险不是推测，是实测；关闭它要动任务结构（每会话随机
+    数据 / 动态期望），不在本轮。
+    """
+    row = _rows()["S11_relay_cursor_fixed_answer"]
+    fetches = [e for e in row["http_events"] if e["name"] == "fetch_orders"]
+    assert [e["http_status"] for e in fetches] == [200, 500, 200]
+    assert [e["had_cursor"] for e in fetches] == [False, True, True]
+    assert row["ratio"] == 1.0 and row["verification"] == "verified"
+    assert row["counts_as_pass"] is True and row["full_mark_pass"] is True
+    assert row["successful_fetches"] == 2
+    assert all(state == "pass" for state in row["states"].values()), row["states"]
+    assert row["annotations"] == []
 
 
 def test_reference_level_covers_timing_contradiction_and_self_report():
