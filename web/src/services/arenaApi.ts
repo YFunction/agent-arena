@@ -341,6 +341,43 @@ export interface WorkbenchData {
   calls: Array<{ index: number; name: string; status: number; body: unknown }>;
 }
 
+export interface AgentManifest {
+  contract_version: string;
+  task: { task_id: string; task_version?: string; title?: string };
+  tools: Array<{ name: string; description?: string; parameters: Array<Record<string, unknown>> }>;
+  limits: { max_calls: number; invoke_timeout_seconds?: number | null; platform_retry?: number };
+  submission: { requires_process?: boolean; artifact_tool?: string | null; artifact_note?: string; confirm?: string };
+  protocol: Record<string, string>;
+}
+
+export interface AgentStatus {
+  task_id: string;
+  used: number;
+  max_calls: number;
+  submitted: boolean;
+  submission_id: string | null;
+  errors_recorded: number;
+  artifacts: Array<{ path: string; bytes: number; sha256: string }>;
+}
+
+function agentRoot(session: SessionConfig): string {
+  const base = session.baseUrl.replace(/\/$/, '');
+  if (/^https?:\/\//i.test(base) || base.startsWith('/')) return base;
+  return '';
+}
+
+export async function loadAgentManifest(session: SessionConfig): Promise<AgentManifest> {
+  return fetchJson<AgentManifest>(`${agentRoot(session)}/agent/manifest`, {
+    headers: { Authorization: `Bearer ${session.token.trim()}` },
+  });
+}
+
+export async function loadAgentStatus(session: SessionConfig): Promise<AgentStatus> {
+  return fetchJson<AgentStatus>(`${agentRoot(session)}/agent/status`, {
+    headers: { Authorization: `Bearer ${session.token.trim()}` },
+  });
+}
+
 export interface CatalogTask {
   task_id: string; title: string; family?: string; family_label: string;
   difficulty: number | null; state: 'new' | 'open' | 'tried' | 'passed';

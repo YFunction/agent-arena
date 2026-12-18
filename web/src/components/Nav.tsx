@@ -34,7 +34,7 @@ const SIDEBAR_MAIN: Array<{ id: ScreenRoute; label: string }> = [
   { id: 'report', label: '报告' },
 ];
 const SIDEBAR_MORE: Array<{ id: ScreenRoute; label: string }> = [
-  { id: 'workspace', label: '工作台' },
+  { id: 'workspace', label: '接入 Agent' },
   { id: 'evidence', label: '练习过程' },
   { id: 'feynman', label: '复盘思路' },
 ];
@@ -99,7 +99,7 @@ export const Nav: React.FC<NavProps> = ({
     home: '你的进度', report: '报告', journey: '练习', reminder: '复习',
     training: '下一题', transfer: '换题试试', hints: '提示',
     evidence: '练习过程', feynman: '复盘思路',
-    workspace: '工作台', catalog: '题库',
+    workspace: '接入 Agent', catalog: '题库',
   };
 
   return (

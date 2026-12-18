@@ -1,12 +1,69 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button, Card, Tag } from '../components/Primitives';
-import { loadWorkbench, callTool, submitSession, type WorkbenchData, type SessionConfig, type SubmittedSession } from '../services/arenaApi';
+import {
+  ApiError,
+  loadWorkbench,
+  loadAgentManifest,
+  loadAgentStatus,
+  callTool,
+  submitSession,
+  type WorkbenchData,
+  type SessionConfig,
+  type SubmittedSession,
+  type AgentStatus,
+} from '../services/arenaApi';
+
+interface DiagItem {
+  ok: boolean;
+  label: string;
+  detail: string;
+}
+
+async function copyText(value: string): Promise<boolean> {
+  // 线上是 HTTP（非安全上下文），navigator.clipboard 不可用，必须保留选区兜底。
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // 落到下面的兜底
+    }
+  }
+  const area = document.createElement('textarea');
+  area.value = value;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(area);
+  return ok;
+}
+
+function maskToken(token: string): string {
+  if (token.length <= 10) return '••••••';
+  return `${token.slice(0, 4)}…${token.slice(-4)}`;
+}
+
+function agentBaseOf(session: SessionConfig): string {
+  const raw = (session.baseUrl || '').replace(/\/$/, '');
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (raw.startsWith('/')) return `${window.location.origin}${raw}`;
+  return raw || window.location.origin;
+}
 
 export const PracticeWorkspace: React.FC<{
   session: SessionConfig;
   onSubmitted: (result: SubmittedSession) => void;
 }> = ({ session, onSubmitted }) => {
   const [data, setData] = useState<WorkbenchData | null>(null);
+  const [status, setStatus] = useState<AgentStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
@@ -15,27 +72,101 @@ export const PracticeWorkspace: React.FC<{
   const [callError, setCallError] = useState<string | null>(null);
   const [callResult, setCallResult] = useState<{ status: number; body: unknown } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState(false);
+  const [diag, setDiag] = useState<{ checking: boolean; items: DiagItem[] }>({ checking: false, items: [] });
+  const copyTimer = useRef<number | null>(null);
 
-  const loadData = async () => {
+  const token = session.token.trim();
+  const agentBase = agentBaseOf(session);
+  const sessionUrl = `${session.baseUrl.replace(/\/$/, '')}/s/${encodeURIComponent(token)}`;
+
+  const refresh = async (showLoadError: boolean): Promise<void> => {
     try {
-      const res = await loadWorkbench(session);
-      setData(res);
+      const [workbench, agentStatus] = await Promise.all([
+        loadWorkbench(session),
+        loadAgentStatus(session).catch(() => null),
+      ]);
+      setData(workbench);
+      if (agentStatus) setStatus(agentStatus);
       setError(null);
-      if (!selectedTool && res.task.tools.length > 0) {
-        setSelectedTool(res.task.tools[0].name);
-      }
+      setSelectedTool((current) => current ?? workbench.task.tools[0]?.name ?? null);
     } catch (e) {
       const message = e instanceof Error ? e.message : '加载工作台失败';
-      if (data) setCallError(`记录刷新失败：${message}`);
-      else setError(message);
+      if (showLoadError) setError(message);
+      else setCallError((current) => current ?? `记录刷新失败：${message}`);
     } finally {
-      setLoading(false);
+      if (showLoadError) setLoading(false);
     }
   };
 
+  // 外部 Agent 在另一个终端里调工具：页面每 4 秒静默拉一次账本，调用记录自己长出来。
   useEffect(() => {
-    loadData();
+    void refresh(true);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh(false);
+    }, 4000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
+
+  useEffect(() => () => {
+    if (copyTimer.current) window.clearTimeout(copyTimer.current);
+  }, []);
+
+  const handleCopy = async (key: string, value: string) => {
+    const ok = await copyText(value);
+    if (!ok) return;
+    setCopied(key);
+    if (copyTimer.current) window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopied(null), 1800);
+  };
+
+  const runDiagnose = async () => {
+    if (diag.checking || !data) return;
+    setDiag({ checking: true, items: [] });
+    try {
+      const [manifest, agentStatus] = await Promise.all([
+        loadAgentManifest(session),
+        loadAgentStatus(session),
+      ]);
+      const contractOk = manifest.contract_version === 'arena-agent-1';
+      const taskOk = manifest.task.task_id === data.task.task_id;
+      const tools = Array.isArray(manifest.tools) ? manifest.tools : [];
+      const toolsOk = tools.length > 0 && tools.length === data.task.tools.length;
+      const items: DiagItem[] = [
+        { ok: true, label: '鉴权', detail: 'Bearer 令牌通过' },
+        {
+          ok: contractOk,
+          label: '契约',
+          detail: contractOk ? 'arena-agent-1' : `版本不符：${manifest.contract_version}`,
+        },
+        {
+          ok: taskOk,
+          label: '题目',
+          detail: taskOk
+            ? `${manifest.task.task_id} · 版本 ${manifest.task.task_version ?? '未标注'}`
+            : `契约是 ${manifest.task.task_id}，当前会话是 ${data.task.task_id}`,
+        },
+        {
+          ok: toolsOk,
+          label: '工具 schema',
+          detail: `${tools.length} 个工具 · 调用上限 ${manifest.limits.max_calls} 次`,
+        },
+        {
+          ok: agentStatus.used <= agentStatus.max_calls,
+          label: '账本',
+          detail: `已用 ${agentStatus.used} / ${agentStatus.max_calls} 次 · 错误 ${agentStatus.errors_recorded} 次 · 产物 ${agentStatus.artifacts.length} 个`,
+        },
+      ];
+      setStatus(agentStatus);
+      setDiag({ checking: false, items });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '连接检查失败';
+      const detail = e instanceof ApiError ? `${message}（HTTP ${e.status}）` : message;
+      setDiag({ checking: false, items: [{ ok: false, label: '鉴权', detail }] });
+    }
+  };
 
   const handleCall = async () => {
     if (!selectedTool || calling || submitting || data?.session.submission_id ||
@@ -57,7 +188,7 @@ export const PracticeWorkspace: React.FC<{
     try {
       const res = await callTool(session, selectedTool, parsed);
       setCallResult(res);
-      await loadData();
+      await refresh(false);
     } catch (e) {
       setCallError(e instanceof Error ? e.message : '调用失败');
     } finally {
@@ -78,130 +209,142 @@ export const PracticeWorkspace: React.FC<{
   };
 
   if (loading) return <div className="workspace-stack"><Card><h2>加载中...</h2></Card></div>;
-  if (error) return <div className="workspace-stack"><Card><h2>加载失败</h2><p>{error}</p><Button onClick={loadData}>重试</Button></Card></div>;
+  if (error) return <div className="workspace-stack"><Card><h2>加载失败</h2><p>{error}</p><Button onClick={() => { setLoading(true); void refresh(true); }}>重试</Button></Card></div>;
   if (!data) return null;
 
   const isSubmitted = data.session.submission_id != null;
-  const sessionUrl = `${session.baseUrl.replace(/\/$/, '')}/s/${encodeURIComponent(session.token)}`;
+  const used = status?.used ?? data.session.used;
+  const maxCalls = status?.max_calls ?? data.session.max_calls;
+  const artifacts = status?.artifacts ?? [];
+  const configBlock = `ARENA_BASE_URL=${agentBase}\nARENA_TOKEN=${token}`;
+  const skeletonDisplay = `from sdk import ArenaAgentClient
+
+client = ArenaAgentClient("${agentBase}", token="<会话令牌>")
+manifest = client.manifest()                    # 题面、工具 schema、调用上限
+status, body = client.call_tool("工具名", {})   # 非 2xx 原样返回
+status, body = client.upload_artifact("/workspace/report.json", content)
+print(client.status())                          # 已用次数、产物 sha256`;
+  const skeletonCopy = skeletonDisplay.replace('<会话令牌>', token);
 
   return (
     <div className="workspace-stack">
       <header className="workspace-header">
         <h1>{data.task.title}</h1>
-        <Button variant="secondary" disabled={submitting || calling || isSubmitted} onClick={handleSubmit}>{isSubmitted ? '已交卷' : submitting ? '交卷中...' : '交卷'}</Button>
+        <Button disabled={submitting || calling || isSubmitted} onClick={handleSubmit}>
+          {isSubmitted ? '已交卷' : submitting ? '交卷中...' : '交卷'}
+        </Button>
       </header>
 
       <Card>
-        <h2 style={{ fontSize: 16, marginBottom: 8 }}>题目情景</h2>
+        <h2 className="ws-card-title">题目情景</h2>
         <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{data.task.scenario}</p>
       </Card>
 
       <Card>
-        <h2 style={{ fontSize: 16, marginBottom: 8 }}>让助手真的动手：先看两件事</h2>
-        <p style={{ margin: '0 0 12px', fontSize: 14 }}>
-          选哪条路只看两件事——它会不会自己发请求；它够不够得着这台机器。
-        </p>
-        {/* 两件条件是并列的，不是「装在哪」的粗分：装在本机但不会调任意网址的聊天客户端，
-            和跑在云上、会发请求却进不来 127.0.0.1 的助手，都不是「直连」那一格。 */}
-        <div className="fork-grid">
-          <article className="fork-cell">
-            <p className="fork-when">会发请求 · 够得着</p>
-            <p className="fork-who">装在你电脑上的助手：Cursor、Claude Code、通义灵码、WorkBuddy 这类</p>
-            <a className="fork-do" href={`${sessionUrl}/prompt.txt`} target="_blank" rel="noreferrer">下载给 AI 的那段话</a>
-            <p className="fork-note">把文件交给它，它自己调；调完回来点「交卷」。</p>
-          </article>
-          <article className="fork-cell">
-            <p className="fork-when">会发请求 · 够不着</p>
-            <p className="fork-who">跑在云上的助手：会发请求，但进不来你这台机器</p>
-            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
-            <p className="fork-note">它说调什么，你贴进去；贴一条也行，整段清单一次贴完也行。</p>
-          </article>
-          <article className="fork-cell">
-            <p className="fork-when">不会发请求 · 够得着</p>
-            <p className="fork-who">装在你电脑上的聊天客户端：能聊天，但不会自己调工具</p>
-            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
-            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
-          </article>
-          <article className="fork-cell">
-            <p className="fork-when">不会发请求 · 够不着</p>
-            <p className="fork-who">网页版聊天：豆包、DeepSeek 的网页</p>
-            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">打开粘贴版</a>
-            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
-          </article>
+        <div className="agent-head">
+          <h2 className="ws-card-title">接入你的 Agent</h2>
+          <Button variant="secondary" disabled={diag.checking} onClick={runDiagnose}>
+            {diag.checking ? '检查中...' : '检查连接'}
+          </Button>
         </div>
-        <p className="fork-foot">不管走哪条，调用都由服务器记账；做完了回这一页点「交卷」。</p>
+        <p className="agent-lead">用你自己的 Agent 调下面的接口；每次调用由服务端记账，完成后回到这里点「交卷」。</p>
+
+        <div className="agent-kv">
+          <div className="agent-kv__row">
+            <span className="agent-kv__label">接口地址</span>
+            <code className="agent-kv__value">{agentBase}</code>
+            <span className="agent-kv__actions">
+              <button type="button" className="agent-copy" onClick={() => handleCopy('base', agentBase)}>
+                {copied === 'base' ? '已复制' : '复制'}
+              </button>
+            </span>
+          </div>
+          <div className="agent-kv__row">
+            <span className="agent-kv__label">会话令牌</span>
+            <code className="agent-kv__value">{revealed ? token : maskToken(token)}</code>
+            <span className="agent-kv__actions">
+              <button type="button" className="agent-copy" onClick={() => setRevealed((v) => !v)}>
+                {revealed ? '隐藏' : '显示'}
+              </button>
+              <button type="button" className="agent-copy" onClick={() => handleCopy('token', token)}>
+                {copied === 'token' ? '已复制' : '复制'}
+              </button>
+            </span>
+          </div>
+        </div>
+
+        <ul className="agent-endpoints">
+          <li><code>GET /agent/manifest</code><span>题面、工具 schema、上限</span></li>
+          <li><code>POST /agent/tools/&lt;name&gt;</code><span>调工具，状态码原样返回</span></li>
+          <li><code>GET /agent/status</code><span>已用次数、产物 sha256</span></li>
+        </ul>
+        <p className="agent-auth-note">鉴权头：<code>Authorization: Bearer &lt;会话令牌&gt;</code></p>
+
+        <div className="agent-actions">
+          <Button variant="secondary" onClick={() => handleCopy('config', configBlock)}>
+            {copied === 'config' ? '已复制' : '复制接入配置（环境变量）'}
+          </Button>
+        </div>
+
+        {diag.items.length > 0 && (
+          <ul className="agent-diag" aria-live="polite">
+            {diag.items.map((item) => (
+              <li key={item.label} className={`agent-diag__item ${item.ok ? 'is-ok' : 'is-fail'}`}>
+                <span className="agent-diag__mark" aria-hidden="true">{item.ok ? '✓' : '✕'}</span>
+                <strong>{item.label}</strong>
+                <span>{item.detail}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card>
+        <div className="agent-head">
+          <h2 className="ws-card-title">最小 Agent 骨架（Python）</h2>
+          <button type="button" className="agent-copy" onClick={() => handleCopy('skeleton', skeletonCopy)}>
+            {copied === 'skeleton' ? '已复制' : '复制（含令牌）'}
+          </button>
+        </div>
+        <pre className="agent-code">{skeletonDisplay}</pre>
+        <p className="agent-hint">薄客户端在 <code>sdk/arena_agent_client.py</code>，也可按 manifest 自己实现。分页、重试与参数推导由你的 Agent 决定。</p>
       </Card>
 
       {data.task.judges.length > 0 && (
         <Card>
-          <h2 style={{ fontSize: 16, marginBottom: 8 }}>判分会看这几条</h2>
+          <h2 className="ws-card-title">判分会看这几条</h2>
           <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.8 }}>
             {data.task.judges.map(text => <li key={text}>{text}</li>)}
           </ul>
-          <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: '8px 0 0' }}>
-            判的是产物和调用过程，不是点了多少次。文案与报告页同一份，不在这里另写一套。
-          </p>
         </Card>
       )}
 
       <Card>
-        <h2 style={{ fontSize: 16, marginBottom: 8 }}>想在自己的编辑器里做</h2>
-        <p style={{ margin: 0, fontSize: 14 }}>
-          不必在这个页面点。终端跑下面这条，它会起本地工具服务并打印工具地址、可复制的调用示例：
-        </p>
-        <pre style={{ margin: '10px 0 0', padding: '10px 12px', background: 'var(--color-code-bg)', color: 'var(--color-code-text)', borderRadius: 8, fontSize: 12, lineHeight: 1.6, overflowX: 'auto' }}>
-{`PYTHONPATH=src python -m arena.lab --task ${data.task.task_id} --log my-run.jsonl`}
-        </pre>
-        <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: '8px 0 0' }}>
-          跑完用 <code>--from-log my-run.jsonl --report report.html</code> 直接出与报告页同一份判分结果。
-        </p>
-      </Card>
-
-      <Card>
-        <h2 style={{ fontSize: 16, marginBottom: 8 }}>工具调用</h2>
-        <p style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>工具调用会计入次数（已用 {data.session.used} / {data.session.max_calls}）。点击一次只发一次。</p>
-        <div className="tool-list">
-          {data.task.tools.map(tool => (
-            <button key={tool.name} type="button" aria-pressed={selectedTool === tool.name} className={`tool-card ${selectedTool === tool.name ? 'selected' : ''}`} onClick={() => setSelectedTool(tool.name)}>
-              <strong>{tool.name}</strong>
-              <p>{tool.description}</p>
-            </button>
-          ))}
+        <div className="agent-head">
+          <h2 className="ws-card-title">实时调用记录</h2>
+          <span className="agent-usage">
+            已用 {used} / {maxCalls} 次{status && status.errors_recorded > 0 ? ` · 错误 ${status.errors_recorded} 次` : ''}
+          </span>
         </div>
 
-        {selectedTool && (
-          <div className="tool-editor">
-            <div className="tool-signature">
-              <strong>{selectedTool} 参数</strong>
-              {data.task.tools.find(tool => tool.name === selectedTool)?.parameters.map(param => (
-                <p key={param.name}><code>{param.name}</code> · {param.type}{param.required ? ' · 必填' : ' · 可选'}{param.description ? ` · ${param.description}` : ''}{param.minimum !== undefined ? ` · 最小 ${param.minimum}` : ''}{param.maximum !== undefined ? ` · 最大 ${param.maximum}` : ''}</p>
-              ))}
-            </div>
-            <h3 style={{ fontSize: 14, marginTop: 16, marginBottom: 8 }}>参数 (JSON)</h3>
-            <textarea
-              className="json-textarea"
-              value={toolParams}
-              onChange={e => setToolParams(e.target.value)}
-              disabled={calling || submitting || isSubmitted || data.session.used >= data.session.max_calls}
-            />
-            {callError && <p style={{ color: 'var(--color-danger)', fontSize: 13, marginTop: 8 }}>{callError}</p>}
-            <div style={{ marginTop: 12 }}>
-              <Button disabled={calling || submitting || isSubmitted || data.session.used >= data.session.max_calls} onClick={handleCall}>{calling ? '调用中...' : '单次调用'}</Button>
-            </div>
+        {artifacts.length > 0 && (
+          <div className="agent-artifacts">
+            {artifacts.map((artifact) => (
+              <div key={artifact.path} className="agent-artifact">
+                <span className="agent-artifact__path">{artifact.path}</span>
+                <span>{artifact.bytes} B</span>
+                <code title={artifact.sha256}>sha256 {artifact.sha256.slice(0, 16)}…</code>
+                <button type="button" className="agent-copy" onClick={() => handleCopy(`sha-${artifact.path}`, artifact.sha256)}>
+                  {copied === `sha-${artifact.path}` ? '已复制' : '复制哈希'}
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
-        {callResult && (
-          <div className="call-result-box" style={{ marginTop: 16 }}>
-            <h3 style={{ fontSize: 14, marginBottom: 8 }}>调用结果 (HTTP {callResult.status})</h3>
-            <pre className="call-result">{JSON.stringify(callResult.body, null, 2)}</pre>
-          </div>
-        )}
-      </Card>
-
-      {data.calls.length > 0 && (
-        <Card>
-          <h2 style={{ fontSize: 16, marginBottom: 8 }}>已执行调用</h2>
+        {data.calls.length === 0 ? (
+          <p className="agent-empty">还没有调用记录。</p>
+        ) : (
           <div className="live-skill-list">
             {data.calls.map(call => (
               <details key={call.index} className="tool-history-item">
@@ -210,13 +353,66 @@ export const PracticeWorkspace: React.FC<{
               </details>
             ))}
           </div>
-        </Card>
-      )}
+        )}
 
-      <div style={{ display: 'flex', gap: 12, marginTop: 24, justifyContent: 'center' }}>
-        <a href={sessionUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--color-accent)', fontSize: 14 }}>旧版做题页</a>
-        <a href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer" style={{ color: 'var(--color-accent)', fontSize: 14 }}>粘贴版</a>
-      </div>
+        <details className="agent-fold">
+          <summary>手动调工具（排查用）</summary>
+          <div className="tool-list">
+            {data.task.tools.map(tool => (
+              <button key={tool.name} type="button" aria-pressed={selectedTool === tool.name} className={`tool-card ${selectedTool === tool.name ? 'selected' : ''}`} onClick={() => setSelectedTool(tool.name)}>
+                <strong>{tool.name}</strong>
+                <p>{tool.description}</p>
+              </button>
+            ))}
+          </div>
+
+          {selectedTool && (
+            <div className="tool-editor">
+              <div className="tool-signature">
+                <strong>{selectedTool} 参数</strong>
+                {data.task.tools.find(tool => tool.name === selectedTool)?.parameters.map(param => (
+                  <p key={param.name}><code>{param.name}</code> · {param.type}{param.required ? ' · 必填' : ' · 可选'}{param.description ? ` · ${param.description}` : ''}{param.minimum !== undefined ? ` · 最小 ${param.minimum}` : ''}{param.maximum !== undefined ? ` · 最大 ${param.maximum}` : ''}</p>
+                ))}
+              </div>
+              <h3 style={{ fontSize: 14, marginTop: 16, marginBottom: 8 }}>参数 (JSON)</h3>
+              <textarea
+                className="json-textarea"
+                value={toolParams}
+                onChange={e => setToolParams(e.target.value)}
+                disabled={calling || submitting || isSubmitted || data.session.used >= data.session.max_calls}
+              />
+              {callError && <p style={{ color: 'var(--color-danger)', fontSize: 13, marginTop: 8 }}>{callError}</p>}
+              <div style={{ marginTop: 12 }}>
+                <Button disabled={calling || submitting || isSubmitted || data.session.used >= data.session.max_calls} onClick={handleCall}>{calling ? '调用中...' : '单次调用'}</Button>
+              </div>
+            </div>
+          )}
+
+          {callResult && (
+            <div className="call-result-box" style={{ marginTop: 16 }}>
+              <h3 style={{ fontSize: 14, marginBottom: 8 }}>调用结果 (HTTP {callResult.status})</h3>
+              <pre className="call-result">{JSON.stringify(callResult.body, null, 2)}</pre>
+            </div>
+          )}
+        </details>
+      </Card>
+
+      <Card>
+        <details className="agent-fold">
+          <summary>兼容入口：现成 AI 助手 / 粘贴版 / 旧版做题页</summary>
+          <div className="agent-compat">
+            <p>
+              不想写 Agent，也可以让现成助手代做：本机助手用「给 AI 的说明」，
+              网页聊天或不会发请求的用「粘贴版」。调用同样记账，完成后回这里交卷。
+            </p>
+            <div className="agent-compat__links">
+              <a href={`${sessionUrl}/prompt.txt`} target="_blank" rel="noreferrer">给 AI 的说明（prompt.txt）</a>
+              <a href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">粘贴版</a>
+              <a href={sessionUrl} target="_blank" rel="noreferrer">旧版做题页</a>
+            </div>
+          </div>
+        </details>
+      </Card>
     </div>
   );
 };

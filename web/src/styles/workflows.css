@@ -587,62 +587,257 @@
   }
 }
 
-/* ── 做题页：四格分叉（会发请求 × 够得着） ─────────────────────────────
-   两个条件是**并列**的，所以摆成 2×2 而不是一条竖向流程：竖排会暗示"从上到下选一个"，
-   而这里第一列/第一行没有任何先后关系。
-   窄屏折成一列，每格自带条件标签，顺序不影响阅读（每格都写全了自己的条件）。 */
-.fork-grid {
+/* ── 接入你的 Agent（2026-12-18）：主入口从“借现成 AI”改为“写自己的 Agent” ── */
+.ws-card-title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.agent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.agent-lead {
+  margin: 0 0 12px;
+  font-size: var(--text-small);
+  line-height: 1.65;
+  color: var(--color-text-secondary);
+}
+
+.agent-kv {
+  display: grid;
+  gap: 6px;
+}
+
+.agent-kv__row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.agent-kv__label {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-micro);
+}
+
+.agent-kv__value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--color-bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--color-text-primary);
+}
+
+.agent-kv__actions {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+
+.agent-copy {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--text-micro);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.agent-copy:hover {
+  background: var(--color-accent-soft);
+}
+
+.agent-endpoints {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.agent-endpoints li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-micro);
+  color: var(--color-text-tertiary);
+}
+
+.agent-endpoints code,
+.agent-auth-note code,
+.agent-hint code,
+.agent-compat code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-text-primary);
+}
+
+.agent-auth-note {
+  margin: 8px 0 0;
+  font-size: var(--text-micro);
+  color: var(--color-text-tertiary);
+}
+
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.agent-diag {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--color-border-soft);
+  border-radius: 10px;
+  background: var(--color-bg-subtle);
+}
+
+.agent-diag__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--text-micro);
+  color: var(--color-text-secondary);
+}
+
+.agent-diag__item strong {
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.agent-diag__mark {
+  flex: none;
+  font-weight: 700;
+}
+
+.agent-diag__item.is-ok .agent-diag__mark { color: var(--color-status-pass); }
+.agent-diag__item.is-fail .agent-diag__mark { color: var(--color-status-fail); }
+
+.agent-code {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--color-code-bg);
+  color: var(--color-code-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.agent-hint {
+  margin: 8px 0 0;
+  font-size: var(--text-micro);
+  line-height: 1.6;
+  color: var(--color-text-tertiary);
+}
+
+.agent-usage {
+  font-size: var(--text-micro);
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-artifacts {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.agent-artifact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border-soft);
+  border-radius: 8px;
+  background: var(--color-bg-subtle);
+  font-size: var(--text-micro);
+  color: var(--color-text-secondary);
+}
+
+.agent-artifact__path {
+  font-family: var(--font-mono);
+  color: var(--color-text-primary);
+}
+
+.agent-artifact code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.agent-empty {
+  margin: 0;
+  padding: 8px 0;
+  font-size: var(--text-small);
+  color: var(--color-text-tertiary);
+}
+
+.agent-fold {
+  margin-top: 12px;
+}
+
+.agent-fold > summary {
+  cursor: pointer;
+  width: fit-content;
+  font-size: var(--text-small);
+  color: var(--color-text-secondary);
+}
+
+.agent-fold > summary:hover {
+  color: var(--color-accent);
+}
+
+.agent-compat {
+  margin-top: 10px;
   display: grid;
   gap: 10px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  font-size: var(--text-small);
+  line-height: 1.65;
+  color: var(--color-text-secondary);
 }
 
-.fork-cell {
+.agent-compat p {
+  margin: 0;
+}
+
+.agent-compat__links {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border: 1px solid var(--color-border-soft);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-elevated);
+  flex-wrap: wrap;
+  gap: 14px;
 }
 
-.fork-when {
-  margin: 0;
-  font-size: var(--text-micro);
-  letter-spacing: 0.02em;
+.agent-compat__links a {
   color: var(--color-accent);
-}
-
-.fork-who {
-  margin: 0;
   font-size: var(--text-small);
-  line-height: 1.6;
-  color: var(--color-text-secondary);
 }
 
-.fork-do {
-  align-self: flex-start;
-  margin-top: 2px;
-  font-size: var(--text-small);
-  color: var(--color-accent);
-}
-
-.fork-note {
-  margin: 0;
-  font-size: var(--text-micro);
-  line-height: 1.6;
-  color: var(--color-text-secondary);
-}
-
-.fork-foot {
-  margin: 12px 0 0;
-  font-size: var(--text-micro);
-  color: var(--color-text-secondary);
-}
-
-@media (max-width: 640px) {
-  .fork-grid {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 520px) {
+  .agent-kv__row {
+    grid-template-columns: 56px minmax(0, 1fr) auto;
   }
 }
