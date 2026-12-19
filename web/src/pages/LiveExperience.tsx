@@ -379,7 +379,14 @@ export const LiveExperience: React.FC<{
 
   if (route === 'evidence') return <div className="live-stack">
     <header className="page-heading"><h1>证据与轨迹</h1><Button variant="secondary" onClick={() => onNavigate('report')}>返回报告</Button></header>
-    {!data.evidence ? <Card><h2>证据地图暂不可用</h2><p>报告已生成，但当前无法读取证据地图，请稍后重试。</p></Card> : <>
+    {!report ? <Card className="live-empty">
+      <h2>这条会话还没有交卷</h2>
+      <p>练习过程要在交卷之后才有——这里会列出每一步工具调用，以及每条判定检视了哪几步。</p>
+      <Button onClick={() => onNavigate('workspace')}>去做题 <span aria-hidden="true">→</span></Button>
+    </Card> : !data.evidence ? <Card className="live-empty">
+      <h2>证据地图暂不可用</h2>
+      <p>报告已生成，但当前无法读取证据地图，请稍后重试。</p>
+    </Card> : <>
       <Card><h2>工具调用 · {data.evidence.calls.length} 步</h2>
         {!data.evidence.trace_available && <p>这份报告没有完整、可信的调用轨迹。</p>}
         <div className="live-skill-list evidence-call-list">{data.evidence.calls.map((call) => {
