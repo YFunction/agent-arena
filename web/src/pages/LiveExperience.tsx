@@ -382,7 +382,10 @@ export const LiveExperience: React.FC<{
     {!report ? <Card className="live-empty">
       <h2>这条会话还没有交卷</h2>
       <p>练习过程要在交卷之后才有——这里会列出每一步工具调用，以及每条判定检视了哪几步。</p>
-      <Button onClick={() => onNavigate('workspace')}>去做题 <span aria-hidden="true">→</span></Button>
+      <div className="report-actions">
+        <Button onClick={() => onNavigate('catalog')}>去题库选题 <span aria-hidden="true">→</span></Button>
+        <Button variant="secondary" onClick={() => onNavigate('workspace')}>继续这道题</Button>
+      </div>
     </Card> : !data.evidence ? <Card className="live-empty">
       <h2>证据地图暂不可用</h2>
       <p>报告已生成，但当前无法读取证据地图，请稍后重试。</p>
