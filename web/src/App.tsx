@@ -172,12 +172,13 @@ export const App: React.FC = () => {
   };
 
   const handleStarted = (started: StartedSession) => {
+    const submitted = started.state === 'submitted';
     setFlash({
-      text: started.reused ? '已回到原来的练习' : '新练习已准备好',
+      text: submitted ? '已打开上次交卷的记录' : started.reused ? '已回到原来的练习' : '新练习已准备好',
       href: started.url,
     });
     switchSession(started.session.token);
-    setRoute('workspace');
+    setRoute(submitted ? 'report' : 'workspace');
   };
 
   const handleSubmitted = (result: SubmittedSession) => {

@@ -135,6 +135,8 @@ export interface StartedSession {
   session: { token: string; task_id: string };
   url: string;
   reused: boolean;
+  /** 后端 catalog/start 会说明这条链接是什么：未交卷的旧会话 / 已交卷的记录 / 新开。 */
+  state?: 'open' | 'submitted' | 'new';
 }
 
 export interface TaskQuality {
@@ -440,9 +442,9 @@ export async function loadCatalog(session: SessionConfig): Promise<CatalogData> 
   return fetchJson<CatalogData>(`${sessionPrefix(session)}/catalog`);
 }
 
-export async function startCatalogTask(session: SessionConfig, taskId: string): Promise<StartedSession> {
+export async function startCatalogTask(session: SessionConfig, taskId: string, redo = false): Promise<StartedSession> {
   return fetchJson<StartedSession>(`${sessionPrefix(session)}/catalog/start`, {
     method: 'POST',
-    body: JSON.stringify({ task_id: taskId }),
+    body: JSON.stringify(redo ? { task_id: taskId, redo: true } : { task_id: taskId }),
   });
 }

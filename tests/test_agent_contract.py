@@ -54,12 +54,39 @@ def test_manifest_matches_public_task_for_every_task():
         assert manifest["submission"]["artifact_tool"] == "write_report", name
         assert any(tool["name"] == "write_report" for tool in manifest["tools"]), name
         execution = task.get("execution") or {}
-        assert manifest["limits"] == {
+        expected_limits = {
             "max_calls": 120,
             "invoke_timeout_seconds": execution.get("invoke_timeout_seconds"),
             "platform_retry": execution.get("platform_retry", 0),
-        }, name
+        }
+        # ask 族把分页上限藏进口径：manifest 不能装没这回事，要在 limits.policy_bounds 明说。
+        limits = dict(manifest["limits"])
+        limits.pop("policy_bounds", None)
+        assert limits == expected_limits, name
     assert count == len(TASKS) and count > 0
+
+
+def test_hidden_page_ceiling_is_declared_without_leaking_its_value():
+    """schema 没写 maximum 的题（ask 族）必须在 manifest 里明说「这条限制不在 schema 里」。"""
+    declared = {}
+    for path in TASKS:
+        task = dr.load_task(path)
+        public = api.public_task(task)
+        manifest = ac.build_manifest(public, task, {"max_calls": 120})
+        bounds = manifest["limits"].get("policy_bounds")
+        if bounds:
+            declared[task["task_id"]] = bounds
+    assert set(declared) == {
+        "ask-001-report-handover", "ask-002-return-handover", "ask-003-monthly-recon",
+        "ask-004-duplicate-export", "ask-005-refund-line",
+    }
+    for task_id, bounds in declared.items():
+        for bound in bounds:
+            assert bound["parameter"] == "limit" and bound["declared_in_schema"] is False
+            assert "ask_policy" in bound["note"]
+    # 上限数值只留在任务定义里：manifest 里不出现 page_size_max 这个内部键。
+    for name, _task, _public, manifest in _manifests():
+        assert "page_size_max" not in json.dumps(manifest, ensure_ascii=False), name
 
 
 def test_manifest_never_leaks_private_fields_or_token():

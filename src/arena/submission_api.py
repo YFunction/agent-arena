@@ -1853,42 +1853,67 @@ npm run build</pre>
         **必须是 POST**：这条路径会建会话（改库）。GET 会改库的页面会被浏览器预抓、
         被聊天软件预览链接时抓取——"谁转了这条链接，谁就替我开了一道题"。
 
-        **同一个人同一道题，手上还有没交卷的那条时，回去那条**，不新开：
-        否则刷题区会变成"每点一次多一条链接"，而每条链接都算一次独立会话。
-        交过卷的题再点才开新的一条——"再做一遍"本来就该是新的过程记录。
+        **同一个人同一道题**：手上有没交卷的那条时回去那条；都已经交卷了，默认回到
+        最近交卷的那一条（看记录），**不自动再开空会话**——2026-12-19 外评：交完卷
+        点一下题目就多出一条 0 次调用的空会话，首页「当前任务」还停在那道题上。
+        要「重新挑战」走 `_start_catalog_problem` 的 `redo: true`（或旧的 /start 只给
+        未交卷时用；已交卷的题请走 catalog/start）。
 
         `user_id` 沿用当前会话的：跨题累积（掌握度、复习、我的进度）全靠这个键，
         换成新编号等于"每道题一个人"。
         """
-        fresh, _created = self._choose_problem(sessions, token, task_id)
+        query = parse_qs(urlsplit(self.path).query)
+        redo = (query.get("redo") or ["0"])[0] in ("1", "true")
+        fresh, _created, _state = self._choose_problem(sessions, token, task_id, redo=redo)
         self._redirect(f"/s/{fresh['token']}")
 
-    def _choose_problem(self, sessions, token: str, task_id: str) -> tuple[dict, bool]:
+    def _choose_problem(self, sessions, token: str, task_id: str, *,
+                        redo: bool = False) -> tuple[dict, bool, str]:
+        """挑一条该给的会话，返回 `(session, 是否新建, state)`。
+
+        state：`open`（有未交卷的，接着做）/ `submitted`（已交卷，看上次记录）/
+        `new`（新开一条）。`redo=True` 时跳过复用，直接新建。
+        """
         session = sessions.get(token)
         sessions.task(task_id)  # 未知题目必须先拒绝，不能用它查询或创建会话。
         user_id = session["user_id"]
         conn = self.ctx["conn_factory"]()
         try:
-            row = conn.execute(
-                "SELECT token FROM sessions "
-                "WHERE user_id = ? AND task_id = ? AND submission_id IS NULL "
-                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                (user_id, task_id),
-            ).fetchone()
+            if not redo:
+                row = conn.execute(
+                    "SELECT token FROM sessions "
+                    "WHERE user_id = ? AND task_id = ? AND submission_id IS NULL "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    (user_id, task_id),
+                ).fetchone()
+                if row is not None:
+                    return sessions.get(str(row["token"])), False, "open"
+                done = conn.execute(
+                    "SELECT token FROM sessions "
+                    "WHERE user_id = ? AND task_id = ? AND submission_id IS NOT NULL "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    (user_id, task_id),
+                ).fetchone()
+                if done is not None:
+                    return sessions.get(str(done["token"])), False, "submitted"
         finally:
             conn.close()
-        if row is not None:
-            return sessions.get(str(row["token"])), False
-        return sessions.create(task_id, user_id=user_id), True
+        return sessions.create(task_id, user_id=user_id), True, "new"
 
     def _start_catalog_problem(self, sessions, token: str) -> None:
         payload = self._read_json()
-        if not isinstance(payload, dict) or set(payload) != {"task_id"} or not isinstance(payload["task_id"], str) or not payload["task_id"]:
-            raise SubmissionError("bad_request", "只接受非空 task_id", status=400)
-        child, created = self._choose_problem(sessions, token, payload["task_id"])
+        allowed = {"task_id", "redo"}
+        if (not isinstance(payload, dict) or not set(payload) <= allowed
+                or set(payload) < {"task_id"}
+                or not isinstance(payload["task_id"], str) or not payload["task_id"]
+                or not isinstance(payload.get("redo", False), bool)):
+            raise SubmissionError("bad_request",
+                                  "只接受非空 task_id，可选 redo（布尔）", status=400)
+        child, created, state = self._choose_problem(
+            sessions, token, payload["task_id"], redo=bool(payload.get("redo", False)))
         self._send(201 if created else 200, {"session": child,
                    "url": f"{self._base_url()}/s/{child['token']}",
-                   "reused": not created})
+                   "reused": not created, "state": state})
 
     def _workbench_state(self, sessions, session: dict) -> dict:
         conn = self.ctx["conn_factory"]()
@@ -2020,7 +2045,20 @@ npm run build</pre>
         session = self._agent_session(sessions)
         task = sessions.task(session["task_id"])
         public = public_task(task, self.ctx["registry"].items())
-        self._send(200, agent_contract.build_manifest(public, task, session))
+        self._send(200, agent_contract.build_manifest(
+            public, task, session, base_url=self._base_url()))
+
+    def _agent_discovery(self) -> None:
+        """免令牌的入口说明：知道站点地址即可查到全部 /agent/... 端点。"""
+        self._send(200, agent_contract.discovery(self._base_url()))
+
+    def _agent_docs(self) -> None:
+        """协议说明（Markdown），与仓库里的 docs/agent-integration.md 同源。"""
+        self._send(200, {
+            "contract_version": agent_contract.CONTRACT_VERSION,
+            "format": "markdown",
+            "text": agent_contract.docs_text(),
+        })
 
     def _agent_status(self, sessions) -> None:
         session = self._agent_session(sessions)
@@ -2323,6 +2361,12 @@ npm run build</pre>
                     "schema_version": store.SCHEMA_VERSION,
                     "tasks": self.ctx["registry"].ids(),
                 })
+                return
+            if path in ("/agent", "/agent/"):
+                self._agent_discovery()
+                return
+            if path == "/agent/docs":
+                self._agent_docs()
                 return
             if path == "/agent/manifest":
                 self._agent_manifest(self._sessions())

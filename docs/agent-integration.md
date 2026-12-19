@@ -23,6 +23,8 @@
 
 | 方法与路径 | 作用 | 主要错误 |
 |---|---|---|
+| `GET /agent` | **免令牌**入口说明：全部端点、鉴权方式、流程 | — |
+| `GET /agent/docs` | **免令牌**协议说明（本文档 Markdown，JSON 包装） | — |
 | `GET /agent/manifest` | 题面、工具 schema、调用限制、产物通道、公开判分范围 | `401 agent_auth_required` / `agent_auth_invalid` |
 | `POST /agent/tools/<name>` | 调一次工具；状态码原样透传 | 工具自身的 4xx/5xx；`401` 同上；`409 session_submitted`；`429 session_exhausted` |
 | `GET /agent/status` | `used` / `max_calls` / `submitted` / `errors_recorded` / 产物 `path`、`bytes`、`sha256` | `401` 同上 |
@@ -34,9 +36,17 @@
 - `task`: `task_id`、`task_version`、`title`、`domain`、`scenario`、`difficulty`、`family_id`、
   `primary_skill_id`、`secondary_skill_ids`、`levels_total`、`judges`
 - `tools`: `[{name, description, parameters}]`，参数只含 `name/type/required/description/minimum/maximum`
-- `limits`: `max_calls`、`invoke_timeout_seconds`、`platform_retry`
+- `limits`: `max_calls`、`invoke_timeout_seconds`、`platform_retry`；若本题有「写进口径、
+  不写进 schema」的运行时上限（ask 族的分页上限），另给 `policy_bounds` 明确列出
+  `{tool, parameter, declared_in_schema: false, note}`——**只说存在，不给数值**，值要用
+  `ask_policy` 问
 - `submission`: `requires_process`、`artifact_tool`、确认交卷的方式
-- `protocol`: 认证、路径、非 2xx 口径、账本说明
+- `protocol`: 认证、相对路径、非 2xx 口径、账本说明；带 `base_url` 时补
+  `endpoints` 绝对地址（`manifest` / `tools` / `status` / `discovery` / `docs`）
+
+关于 `invoke_timeout_seconds`（如 dbg-008 的 2 秒）：它约束的是**平台内置执行器**
+从开始到收尾的墙上时间。外部 Agent 走会话账本交卷时，平台不按墙上时间掐断
+（终态按正常结束记），因此网络抖动不会误杀；该字段在外部 Agent 路径上只作参考。
 
 刻意不进 manifest：`rubric_gate`、`rubric_credit`、`scoring`、`test_inputs`、`fault_injection`、
 `mock`、`expected`、`derivation`。`tests/test_agent_contract.py` 对全库 37 题逐题锁住不泄露与一致性。

@@ -542,13 +542,14 @@ def test_a_task_i_have_submitted_shows_my_result_and_the_others_do_not(env):
 
     page = _bank(env, token)
     rows = re.findall(r'<div class="prob">(.*?)</form></div>', page, flags=re.S)
-    mine = [r for r in rows if f'/start/{TASK_ID}"' in r]
+    mine = [r for r in rows if f'/start/{TASK_ID}' in r]
     assert len(mine) == 1
     assert f"做过，这份 {ratio:.2f}" in mine[0], "我这道题的分数没显示在这一行"
-    others = [r for r in rows if f'/start/{TASK_ID}"' not in r]
+    others = [r for r in rows if f'/start/{TASK_ID}' not in r]
     assert all("做过，这份" not in r for r in others), "分数串到别的题上了"
-    # 这道题现在"手上没有没交卷的链接"，按钮该是"再做一遍"；其余仍是"开始做"
+    # 这道题现在"手上没有没交卷的链接"，按钮该是"再做一遍"（带 redo），其余仍是"开始做"
     assert "再做一遍" in mine[0]
+    assert f'/start/{TASK_ID}?redo=1"' in mine[0]
     assert all("开始做" in r for r in others)
 
 
@@ -589,8 +590,15 @@ def test_start_reuses_the_open_link_and_only_opens_a_new_one_after_submitting(en
                        "content": json.dumps({"valid_count": 9})})
     env.sessions.grade(token, env.submit)
     before = len(rows())
-    env.call("POST", f"/s/{token}/start/{TASK_ID}")
-    assert len(rows()) == before + 1, "交过卷的题点「再做一遍」没有开新会话"
+    # 2026-12-19：交过卷后「开始做」默认回到已交卷那条看记录，不再自动开空会话；
+    # 只有明确「再做一遍」（redo=1）才新开一条。
+    status, _ = env.call("POST", f"/s/{token}/start/{TASK_ID}")
+    assert status == 303 and len(rows()) == before, "交过卷点开题目自动开了一条空会话"
+    env.call("POST", f"/s/{token}/start/{TASK_ID}?redo=1")
+    assert len(rows()) == before + 1, "明确「再做一遍」时没有开新会话"
+    redo_row = [r for r in rows() if r["task_id"] == TASK_ID][-1]
+    assert redo_row["submission_id"] is None
+    assert redo_row["token"] != token
 
     # 未知题目：404，而且不许留下半条会话
     before = len(rows())

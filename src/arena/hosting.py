@@ -1993,11 +1993,14 @@ def _problem_row(task: dict, root: str) -> str:
     else:
         state_html = '<span class="state">还没做</span>'
     label = "开始做" if state == "new" else ("接着做" if state == "open" else "再做一遍")
+    # 已交卷的题：普通点按回到上次交卷那一条看结果（不再自动开空会话，2026-12-19）；
+    # 明确要"再做一遍"才带 redo=1 新开一条。
+    action = f"{html.escape(root)}/start/{tid}" + ("?redo=1" if state in ("tried", "passed") else "")
     return (
         '<div class="prob">'
         f'<div class="prob-main"><div class="prob-title">{title}</div>'
         f'<div class="prob-meta">{diff}{state_html}</div></div>'
-        f'<form method="post" action="{html.escape(root)}/start/{tid}">'
+        f'<form method="post" action="{action}">'
         f'<button type="submit" class="go">{label}</button></form>'
         "</div>"
     )

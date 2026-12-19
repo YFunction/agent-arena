@@ -137,6 +137,23 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+def _kind_label(value: Any) -> str:
+    """报告里值的类型，用中文说——页面不出现 str/int/NoneType 这类名字。"""
+    if value is None:
+        return "空值"
+    if isinstance(value, bool):
+        return "布尔值"
+    if isinstance(value, (int, float)):
+        return "数字"
+    if isinstance(value, str):
+        return "字符串"
+    if isinstance(value, list):
+        return "数组"
+    if isinstance(value, dict):
+        return "对象"
+    return "别的类型"
+
+
 def _diffs(a: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [d for d in (_extra(a).get("diffs") or ()) if isinstance(d, Mapping)]
 
@@ -148,7 +165,15 @@ def _diff_facts(a: Mapping[str, Any], field: str) -> dict[str, Any]:
             want, got = d.get("expected"), d.get("actual")
             facts: dict[str, Any] = {
                 "expected": _fmt(want), "actual": _fmt(got), "has_delta": False,
+                # 2026-12-19：actual 为 null 时 _fmt 会给出「—」，模板里就变成
+                # 「第 — 行」这种半句话。把「没填」与「类型不对」拆成独立分支。
+                "actual_missing": got is None,
+                "actual_kind": _kind_label(got),
             }
+            if isinstance(got, str):
+                facts["actual"] = got
+            elif isinstance(got, (list, dict)):
+                facts["actual"] = _fmt(got)
             if (isinstance(want, (int, float)) and isinstance(got, (int, float))
                     and not isinstance(want, bool) and not isinstance(got, bool)):
                 facts["delta"] = _fmt(round(abs(float(want) - float(got)), 2))
@@ -213,30 +238,43 @@ def _grounding_facts(a: Mapping[str, Any]) -> dict[str, Any]:
     return {"kind": kind}
 
 
+def _param_clause(v: Mapping[str, Any]) -> str:
+    """一处参数违规说成一句短语；`_param_facts` 会把每一处都列出来。"""
+    call = _fmt(v.get("call_index"))
+    tool = _fmt(v.get("tool"))
+    param = _fmt(v.get("param"))
+    kind = str(v.get("kind") or "")
+    if kind == "extra_keys":
+        return f"第 {call} 次调用 {tool} 多带了工具没有的参数「{param}」"
+    if kind == "missing_required":
+        return f"第 {call} 次调用 {tool} 漏了必填参数「{param}」"
+    if kind == "type_mismatch":
+        want = str(v.get("expected_type") or "")
+        got = str(v.get("actual_type") or "")
+        want = PARAM_TYPE_LABELS.get(want, want or "规定类型")
+        got = PARAM_TYPE_LABELS.get(got, got or "其它类型")
+        return f"第 {call} 次调用 {tool} 的参数「{param}」应为{want}，给的是{got}"
+    if kind == "out_of_range":
+        bound = _fmt(v.get("bound"))
+        value = _fmt(v.get("value"))
+        if str(v.get("bound_kind") or "") == "minimum":
+            return f"第 {call} 次调用 {tool} 的参数「{param}」给了 {value}，低于下限 {bound}"
+        return f"第 {call} 次调用 {tool} 的参数「{param}」给了 {value}，超过上限 {bound}"
+    raise NoteError(f"参数违规 kind={kind!r} 没有对应的说法")
+
+
 def _param_facts(a: Mapping[str, Any]) -> dict[str, Any]:
-    """参数类：取第一条违规（报告与页面都只讲最靠前那一条），另给总条数。"""
-    violations = _observed(a).get("violations") or ()
-    first = next((v for v in violations if isinstance(v, Mapping)), None)
-    if first is None:
+    """参数类：**逐条列出全部违规**（2026-12-19 改）。
+
+    旧版只描述第一条、另写「本次共 N 处」——用户违规两次时只看到第一处，
+    无法据此改第二次。现在 `{listing}` 由每条违规各拼一句、用分号连起来。
+    """
+    violations = [v for v in (_observed(a).get("violations") or ())
+                  if isinstance(v, Mapping)]
+    if not violations:
         raise NoteError("证据里没有 violations，拼不出「参数不对」这一句")
-    facts: dict[str, Any] = {
-        "call_index": _fmt(first.get("call_index")),
-        "tool": _fmt(first.get("tool")),
-        "param": _fmt(first.get("param")),
-        "count": len([v for v in violations if isinstance(v, Mapping)]),
-    }
-    if first.get("expected_type") is not None:
-        raw = str(first["expected_type"])
-        facts["expected_type"] = PARAM_TYPE_LABELS.get(raw, raw)
-    if first.get("actual_type") is not None:
-        raw = str(first["actual_type"])
-        facts["actual_type"] = PARAM_TYPE_LABELS.get(raw, raw)
-    if first.get("bound") is not None:
-        facts["bound"] = _fmt(first["bound"])
-        facts["bound_kind"] = str(first.get("bound_kind") or "maximum")
-        if "value" in first:
-            facts["value"] = _fmt(first["value"])
-    return facts
+    clauses = [_param_clause(v) for v in violations]
+    return {"count": len(clauses), "listing": "；".join(clauses)}
 
 
 def _no_facts(a: Mapping[str, Any]) -> dict[str, Any]:

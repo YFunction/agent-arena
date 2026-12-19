@@ -266,7 +266,7 @@ _INTERNAL = ("R1_", "R2_", "R3_", "R4_", "R5_", "R6_", "valid_count", "total_amo
 
 
 def test_non_numeric_report_value_still_gets_a_human_note(cases):
-    """报告里填成字符串或 null 时也必须有人话，不能退回带内部术语的 description。"""
+    """报告里填成字符串或 null 时也必须有人话，且要说出「填的是什么类型」。"""
     fields = {
         "wrong_valid_count": "valid_count",
         "wrong_total_amount": "total_amount",
@@ -283,9 +283,50 @@ def test_non_numeric_report_value_still_gets_a_human_note(cases):
         assert matching, pattern_id
         assert not matching[0].get("degraded"), (pattern_id, matching[0])
         text = matching[0]["text"]
-        assert "不是数字" in text and "test_inputs" not in text, (pattern_id, text)
+        # 2026-12-19：不再写笼统的「填的不是数字」，而是说清是字符串还是空值。
+        assert "字符串" in text and "数字" in text, (pattern_id, text)
+        assert "test_inputs" not in text, (pattern_id, text)
         for token in _INTERNAL:
             assert token not in text, (pattern_id, token, text)
+
+
+def test_null_value_never_renders_dash(cases):
+    """actual=null 时不许渲染成「第 — 行」这类半句话（2026-12-19 外评 fix-003）。"""
+    cases_of_null = {
+        "wrong_offending_line": ("offending_line", None),
+        "wrong_root_cause": ("root_cause", None),
+        "wrong_source_doc": ("source_doc", None),
+        "wrong_case_id": ("case_id", None),
+        "wrong_valid_count": ("valid_count", None),
+    }
+    for pattern_id, (field, value) in cases_of_null.items():
+        assertion = json.loads(json.dumps(cases[pattern_id]))
+        for diff in assertion["evidence"]["extra"]["diffs"]:
+            if diff.get("field") == field:
+                diff["actual"] = value
+        note = en.render(pattern_id, assertion)
+        text = note["text"]
+        assert "—" not in text, (pattern_id, text)
+        assert "空值" in text, (pattern_id, text)
+        for token in _INTERNAL:
+            assert token not in text, (pattern_id, token, text)
+        assert text.endswith("。"), text
+
+
+def test_every_param_violation_is_listed(cases):
+    """两处参数违规要两处都写出来，不能只描述第一处（2026-12-19 外评 prm-003）。"""
+    assertion = json.loads(json.dumps(cases["param_out_of_range"]))
+    first = assertion["evidence"]["observed"]["violations"][0]
+    second = {**first, "call_index": first.get("call_index", 1) + 1,
+              "value": first["bound"] + 1}
+    assertion["evidence"]["observed"]["violations"] = [first, second]
+    note = en.render("param_out_of_range", assertion)
+    text = note["text"]
+    assert "共 2 处" in text, text
+    assert f"给了 {first['value']}" in text and f"给了 {second['value']}" in text, text
+    assert "超过上限" in text, text
+    for token in _INTERNAL:
+        assert token not in text, (token, text)
 
 
 def test_pattern_descriptions_have_no_internal_paths():

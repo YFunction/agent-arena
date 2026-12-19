@@ -28,7 +28,7 @@ export const DiffViewer: React.FC<{ diffs?: AssertionDiff[]; fieldLabels?: Recor
               预期: {JSON.stringify(d.expected)}
             </span>
             <span style={{ color: 'var(--color-status-fail)' }}>
-              实际: {JSON.stringify(d.actual)}
+              实际: {d.actual === null || d.actual === undefined ? '未填写' : JSON.stringify(d.actual)}
             </span>
             {d.tolerance !== undefined && (
               <span style={{ color: 'var(--color-text-tertiary)' }}>

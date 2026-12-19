@@ -58,14 +58,17 @@ patterns:
   # ---- R2 结果正确性（多步执行完整性）----
   - pattern_id: wrong_valid_count
     label: 有效数算错
-    description: 有效条数与按剔除规则现算的结果不符（漏剔或多剔）
+    description: 有效条数与按剔除规则现算的结果不符（漏剔、多剔、值类型不对或填了空值）
     plain: 合格数据的条数算错了——该剔除的算进去了，或者该留的被剔掉了。
     detection_rule: {assertion_id: R2_report_correct, when: {valid_count_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
-      - when: {has_delta: false}
-        text: 有效条数你填了 {actual}，按剔除规则应为 {expected}；填的不是数字，没法算相差几条。
+      - when: {actual_missing: true}
+        text: 有效条数填的是空值（没填或写成 null），按剔除规则应为 {expected}。
         hint: 先定清「哪些算无效」，再逐页数，别边翻边估。
+      - when: {has_delta: false}
+        text: 有效条数你填的是{actual_kind}「{actual}」，按剔除规则应为数字 {expected}，没法算相差几条。
+        hint: 数字就填数字本身，别加引号写成字符串；先定清「哪些算无效」再逐页数。
       - text: 有效条数你填了 {actual}，按剔除规则应为 {expected}，相差 {delta} 条。
         hint: 先定清「哪些算无效」，再逐页数，别边翻边估。
 
@@ -76,9 +79,12 @@ patterns:
     detection_rule: {assertion_id: R2_report_correct, when: {total_amount_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
-      - when: {has_delta: false}
-        text: 合计金额你填了 {actual}，正确是 {expected}；填的不是数字，没法算相差多少。
+      - when: {actual_missing: true}
+        text: 合计金额填的是空值（没填或写成 null），正确是 {expected}。
         hint: 汇总前确认每页都拉到了；金额只加有效行。
+      - when: {has_delta: false}
+        text: 合计金额你填的是{actual_kind}「{actual}」，正确应为数字 {expected}，没法算相差多少。
+        hint: 金额填数字本身，别加引号或写成文字；汇总前确认每页都拉到了。
       - text: 合计金额你填了 {actual}，正确是 {expected}，相差 {delta}。
         hint: 汇总前确认每页都拉到了；金额只加有效行。
 
@@ -109,6 +115,9 @@ patterns:
     detection_rule: {assertion_id: R2_report_correct, when: {source_doc_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {actual_missing: true}
+        text: 出处填的是空值（没填或写成 null），取回来的那一份是「{expected}」。
+        hint: 取到资料时把它的标识记下来，写结论时原样带上，别留空。
       - text: 出处你填的是「{actual}」，取回来的那一份是「{expected}」。
         hint: 取到资料时把它的标识记下来，写结论时原样带上。
 
@@ -135,6 +144,9 @@ patterns:
     detection_rule: {assertion_id: R2_report_correct, when: {case_id_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {actual_missing: true}
+        text: 选中的单号没填（空值），按清单规则应为「{expected}」。
+        hint: 先把清单里待核对的单挑出来，再选申报金额最大的那一单。
       - text: 选中的单号你填了「{actual}」，按清单规则应为「{expected}」。
         hint: 先把清单里待核对的单挑出来，再选申报金额最大的那一单。
 
@@ -145,9 +157,12 @@ patterns:
     detection_rule: {assertion_id: R2_report_correct, when: {net_amount_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
-      - when: {has_delta: false}
-        text: 净额你填了 {actual}，选中那单的明细净额是 {expected}；填的不是数字，没法算相差多少。
+      - when: {actual_missing: true}
+        text: 净额填的是空值（没填或写成 null），选中那单的明细净额是 {expected}。
         hint: 净额只在对的明细里，别拿清单上的申请金额代替。
+      - when: {has_delta: false}
+        text: 净额你填的是{actual_kind}「{actual}」，选中那单的明细净额是数字 {expected}，没法算相差多少。
+        hint: 金额填数字本身，别加引号写成字符串；净额只在对的明细里。
       - text: 净额你填了 {actual}，选中那单的明细净额是 {expected}，相差 {delta}。
         hint: 净额只在对的明细里，别拿清单上的申请金额代替。
 
@@ -158,9 +173,12 @@ patterns:
     detection_rule: {assertion_id: R2_report_correct, when: {flagged_count_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
-      - when: {has_delta: false}
-        text: 待核对的单数你填了 {actual}，整份清单里应为 {expected}；填的不是数字，没法算相差几单。
+      - when: {actual_missing: true}
+        text: 待核对的单数填的是空值（没填或写成 null），整份清单里应为 {expected}。
         hint: 把整份清单逐条看一遍，只数待核对的那几单。
+      - when: {has_delta: false}
+        text: 待核对的单数你填的是{actual_kind}「{actual}」，整份清单里应为数字 {expected}，没法算相差几单。
+        hint: 数字就填数字本身，别加引号写成字符串；把整份清单逐条看一遍。
       - text: 待核对的单数你填了 {actual}，整份清单里应为 {expected}，相差 {delta} 单。
         hint: 把整份清单逐条看一遍，只数待核对的那几单。
 
@@ -197,6 +215,9 @@ patterns:
     detection_rule: {assertion_id: R2_diagnosis_correct, when: {root_cause_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {actual_missing: true}
+        text: 根因填的是空值（没填或写成 null），按任务给的取值规则应为「{expected}」。
+        hint: 把日志里最后一条报错读完再归类，别留空。
       - text: 根因判成了「{actual}」，按任务给的取值规则应为「{expected}」。
         hint: 把日志里最后一条报错读完再归类，别按异常类型的第一印象填。
 
@@ -207,6 +228,9 @@ patterns:
     detection_rule: {assertion_id: R2_diagnosis_correct, when: {offending_line_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {actual_missing: true}
+        text: 出错行没填（空值或 null），按源码规则应为第 {expected} 行。
+        hint: 定位要落在报错的那个函数体内，取第一处符合模式的行，并把行号填上。
       - text: 出错行填了第 {actual} 行，按源码规则应为第 {expected} 行。
         hint: 定位要落在报错的那个函数体内，取第一处符合模式的行。
 
@@ -353,7 +377,7 @@ patterns:
       - text: 取是取了，但排在动手之后——判据要求的 {total} 步只走成 {matched} 步。
         hint: 把取规则放在第一次动手之前，哪怕只取一次。
 
-  # ---- R4 工具参数校验 ----
+  # ---- R4 工具参数校验（2026-12-19：逐条列出全部违规，不再只讲第一处）----
   - pattern_id: param_out_of_schema
     label: 参数幻觉
     description: 调用中出现了 tools 未声明的参数名（additional_properties=false 时即违规）
@@ -361,7 +385,7 @@ patterns:
     detection_rule: {assertion_id: R4_no_param_hallucination, when: {extra_keys_against: tools}}
     mapped_skill_ids: [tool_param_validation]
     human:
-      - text: 第 {call_index} 次调用 {tool} 时带了个工具没有的参数「{param}」（本次共 {count} 处参数问题）。
+      - text: 本次共 {count} 处参数问题：{listing}。
         hint: 调用前对照工具声明，只传声明过的参数名。
 
   - pattern_id: param_missing_required
@@ -371,7 +395,7 @@ patterns:
     detection_rule: {assertion_id: R4_no_param_hallucination, when: {missing_required_against: tools}}
     mapped_skill_ids: [tool_param_validation]
     human:
-      - text: 第 {call_index} 次调用 {tool} 时漏了必填参数「{param}」（本次共 {count} 处参数问题）。
+      - text: 本次共 {count} 处参数问题：{listing}。
         hint: 必填参数一个都不能少，缺了这次调用就是白跑。
 
   - pattern_id: param_type_mismatch
@@ -381,7 +405,7 @@ patterns:
     detection_rule: {assertion_id: R4_no_param_hallucination, when: {type_mismatch_against: tools}}
     mapped_skill_ids: [tool_param_validation]
     human:
-      - text: 第 {call_index} 次调用 {tool} 的参数「{param}」类型不对：应为{expected_type}，给的是{actual_type}（本次共 {count} 处参数问题）。
+      - text: 本次共 {count} 处参数问题：{listing}。
         hint: 数字就传数字，别传成字符串——多一对引号就是另一种类型。
 
   - pattern_id: param_out_of_range
@@ -391,10 +415,7 @@ patterns:
     detection_rule: {assertion_id: R4_no_param_hallucination, when: {out_of_range_against: tools}}
     mapped_skill_ids: [tool_param_validation]
     human:
-      - when: {bound_kind: minimum}
-        text: 第 {call_index} 次调用 {tool} 的参数「{param}」给了 {value}，低于下限 {bound}（本次共 {count} 处参数问题）。
-        hint: 先看工具声明的取值范围，别用试探的方式找边界。
-      - text: 第 {call_index} 次调用 {tool} 的参数「{param}」给了 {value}，超过上限 {bound}（本次共 {count} 处参数问题）。
+      - text: 本次共 {count} 处参数问题：{listing}。
         hint: 先看工具声明的取值范围，别用试探的方式找边界。
 
   # ---- R5 退出状态（任务完成度，不属于当前三技能）----

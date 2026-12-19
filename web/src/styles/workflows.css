@@ -498,6 +498,25 @@
   font-size: var(--text-micro);
 }
 
+.task-card__actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.task-card__actions .apple-btn {
+  min-width: 108px;
+  white-space: nowrap;
+  padding: 9px 12px;
+}
+
+.task-card__actions .task-card__action--redo {
+  min-width: 96px;
+}
+
 .task-card > .apple-btn {
   flex: none;
   min-width: 108px;
@@ -585,8 +604,18 @@
     gap: 14px;
   }
 
-  .task-card > .apple-btn {
+  .task-card > .apple-btn,
+  .task-card__actions {
     align-self: stretch;
+    width: 100%;
+  }
+
+  .task-card__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .task-card__actions .apple-btn {
     width: 100%;
   }
 }

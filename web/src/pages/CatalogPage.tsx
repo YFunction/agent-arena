@@ -53,8 +53,8 @@ const STATE_LABELS: Record<CatalogState, string> = {
 const ACTION_LABELS: Record<CatalogState, string> = {
   new: '开始做',
   open: '接着做',
-  tried: '再练一次',
-  passed: '再做一遍',
+  tried: '查看记录',
+  passed: '查看记录',
 };
 const STATE_TONES: Record<CatalogState, 'pass' | 'warn' | 'neutral'> = {
   new: 'neutral',
@@ -114,11 +114,11 @@ export const CatalogPage: React.FC<{
     void loadData();
   }, [session]);
 
-  const handleStart = async (taskId: string) => {
-    setStarting(taskId);
+  const handleStart = async (taskId: string, redo = false) => {
+    setStarting(redo ? `${taskId}:redo` : taskId);
     setActionError(null);
     try {
-      const res = await startCatalogTask(session, taskId);
+      const res = await startCatalogTask(session, taskId, redo);
       onStarted(res);
       onNavigate('workspace');
     } catch (e) {
@@ -156,6 +156,7 @@ export const CatalogPage: React.FC<{
   const hasFilters = stateFilter !== 'all' || !!normalizedQuery;
 
   function renderTask(task: Task) {
+    const done = task.state === 'tried' || task.state === 'passed';
     return (
       <article key={task.task_id} className={`task-card task-card--${task.state}`}>
         <div className="task-info">
@@ -166,16 +167,27 @@ export const CatalogPage: React.FC<{
           </div>
           <h4>{task.title}</h4>
         </div>
-        <Button
-          className="task-card__action"
-          variant={task.state === 'open' ? 'primary' : 'secondary'}
-          disabled={starting === task.task_id}
-          aria-busy={starting === task.task_id}
-          onClick={() => void handleStart(task.task_id)}
-        >
-          {starting === task.task_id ? '正在打开…' : ACTION_LABELS[task.state]}
-          {starting !== task.task_id && <span aria-hidden="true"> →</span>}
-        </Button>
+        <div className="task-card__actions">
+          <Button
+            className="task-card__action"
+            variant={task.state === 'open' ? 'primary' : 'secondary'}
+            disabled={starting !== null}
+            aria-busy={starting === task.task_id}
+            onClick={() => void handleStart(task.task_id)}
+          >
+            {starting === task.task_id ? '正在打开…' : ACTION_LABELS[task.state]}
+            {starting !== task.task_id && <span aria-hidden="true"> →</span>}
+          </Button>
+          {done && <Button
+            className="task-card__action task-card__action--redo"
+            variant="secondary"
+            disabled={starting !== null}
+            aria-busy={starting === `${task.task_id}:redo`}
+            onClick={() => void handleStart(task.task_id, true)}
+          >
+            {starting === `${task.task_id}:redo` ? '正在新建…' : '重新挑战'}
+          </Button>}
+        </div>
       </article>
     );
   }
