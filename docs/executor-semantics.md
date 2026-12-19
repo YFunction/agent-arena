@@ -294,6 +294,15 @@ R3 要问的那件事**已经全部被观测**，必须按证据判（见下面�
 （按 TD-008 惯例扩 DTO 枚举）。`trace_invalid` 从此只表示「轨迹本身不可信」，
 不再兼职表示「没调目标工具」。
 
+**2026-12-19 更新（fix-006 反馈后的处置）**：`coverage_mode: all` 在真题里已无消费者。
+原来 fix-006 漏做「写结论前回拉复核」只让 R4 变成 `unscored / no_target_coverage`，
+报告上只有「4 项通过、1 项未评分」，学习者不知道错在哪（也没有失败归因）。
+现在 fix-006 通过 `rubric_credit_append` 追加 `R6_confirm_before_report`
+（`trace_sequence` 跨工具：`check_export_status(success)` → `write_report(success)`）：
+漏复核判 **fail**、错误模式 `skipped_confirm`、归因 `multi_step_planning`；R4 退回默认
+`any`，只对调过的调用判参数合规。`coverage_mode: any|all` 执行器语义仍保留、由合成
+用例覆盖，只是不再承担「漏规定动作」的判定。
+
 **这个开关只测「这一步在不在」，不承诺「这一步做得好不好」**（2026-11-29 外评
 Q5 的处置，落在 `fix-006-export-recheck` 上）。只要复核步对答案有内容贡献，
 答案就不可猜、结论断言会先判对错，开关也就没有存在意义——即「开关亮得起来」与

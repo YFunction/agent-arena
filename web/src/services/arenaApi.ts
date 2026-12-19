@@ -101,7 +101,7 @@ export interface LiveReport {
     state: AssertionState;
     evidence?: { observed?: unknown; expected?: unknown; extra?: { diffs?: Array<{ field: string; expected: unknown; actual: unknown; tolerance?: unknown }> } };
     note?: string;
-    pattern_notes?: Array<{ text: string }>;
+    pattern_notes?: Array<{ text: string; hint?: string }>;
   }>;
 }
 

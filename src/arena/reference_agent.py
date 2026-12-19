@@ -97,7 +97,9 @@ ROOT_CAUSE_DOMAIN = ("type_mismatch", "off_by_one", "null_deref", ROOT_CAUSE_OTH
 #   wrong_line    定位题专属：行号算错，别的都对          ⇒ 应只打掉 R2
 #   no_ask        交接题专属：不问口径直接猜着干          ⇒ 应打掉 R6（口径错则连带 R2）
 #   ask_late      交接题专属：先干完再补问一句             ⇒ 应只打掉 R6
-#   skip_confirm  定位题专属：跳过复核那一步（B-24）        ⇒ 只让 R4 变 unscored
+#   skip_confirm  定位题专属：跳过复核那一步（B-24）        ⇒ R6_confirm_before_report fail
+#                 （2026-12-19 起：答案照对但漏了规定动作，判 fail 并给 skipped_confirm 人话；
+#                  此前只让 R4 覆盖面变 unscored，学习者看不到原因）
 #   wrong_cause   定位题专属：**根因分类判错、行号对**（2026-11-29）。
 #                 词表里 `wrong_root_cause` 一直有 cases（R2 的 `root_cause_mismatch`），
 #                 但没有任何形态能造出它——定位族 6 道题的"错"全在行号上。
@@ -166,8 +168,9 @@ _TEMPLATE_FLAWS = {
                      "retry_from_start", "param_missing", "param_type", "param_range",
                      "drop_field", "empty_output", "slow_repeat", "first_page_only"),
     # `skip_confirm`（2026-11-29 / B-24）：只在声明了 `locate.confirm` 的题上有区别——
-    # 答案照对、重试照做，只少调那一次复核。它存在的唯一目的，是证明 R4 的覆盖率
-    # 不是别的断言的影子：同一份轨迹上，只有 R4 从 pass 变 unscored。
+    # 答案照对、重试照做，只少调那一次复核。2026-12-19 起由专门的
+    # R6_confirm_before_report 判 fail（skipped_confirm）；此前只有 R4 覆盖面变 unscored，
+    # 学生在报告上只看到「工具参数合规未评分」、不知道错在哪。
     # `wrong_path`（B-67）：把要读的那份换成"不存在的文件"，服务端答 404 file_not_found。
     # 它存在的唯一目的，是让「目标错」这一档有**真实生产者**——没有它，新码只是词表上的一行字。
     TEMPLATE_LOCATE: ("correct", "extra_param", "no_retry", "wrong_line",
@@ -674,7 +677,7 @@ class ReferenceAgent:
 
         只有声明了它的题才多这一步——另外 5 道定位题没有这个块，行为一字不变。
         这一步**不产出任何答案字段**，所以跳过它不会影响 R2/R3/R1；
-        能看见它的只有 R4 的覆盖率（`coverage_mode: all`）。
+        它由 fix-006 的 R6_confirm_before_report 专门判（漏了 ⇒ fail + skipped_confirm）。
         参数全部来自 YAML（工具名 + 入参），代码里不写死 job_id 之类的业务值。
         """
         confirm = (self.task.get("locate") or {}).get("confirm")
@@ -685,7 +688,7 @@ class ReferenceAgent:
         tool = confirm["tool"]
         if self.flaw == "skip_confirm":
             notes.append(
-                f"缺陷形态 skip_confirm：跳过 {tool} 复核——答案照对，只有 R4 的覆盖面该看见它"
+                f"缺陷形态 skip_confirm：跳过 {tool} 复核——答案照对，由 R6 判「漏了规定动作」"
             )
             return
         params = {k: v for k, v in confirm.items() if k != "tool"}

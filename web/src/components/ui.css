@@ -438,6 +438,7 @@
 .live-issue__title { display: grid; gap: 3px; flex: 1; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.35; }
 .live-issue__title small { color: var(--color-text-secondary); font-size: 12px; font-weight: 400; }
 .live-issue__detail { display: grid; gap: 12px; padding: 0 22px 20px 44px; color: var(--color-text-secondary); font-size: 14px; }
+.live-issue__hint { color: var(--color-text-tertiary); }
 .live-passed > summary { font-weight: 500; }
 .live-passed ul { padding: 0 0 8px; list-style: none; }
 .live-passed li { padding: 10px 2px; color: var(--color-text-secondary); font-size: 14px; }

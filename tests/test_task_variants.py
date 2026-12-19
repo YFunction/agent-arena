@@ -194,6 +194,45 @@ def test_tools_append_cannot_shadow_an_existing_tool(tmp_path):
         dr.load_task(_write_variant(tmp_path, "probe-shadow", body))
 
 
+_CREDIT_APPEND_BODY = """\
+base_task: dbg-001-order-report
+task_id: probe-credit-append
+variant_template_id: tpl-tool-debug
+variant_meta: {family_id: order-report, difficulty: 1, kind: variant}
+rubric_credit_append:
+  - id: R6_probe_step
+    type: trace_sequence
+    target: tool_calls
+    expected: {ordered: true, allow_interleaved: true, calls: [{name: fetch_orders, status: success}, {name: write_report, status: success}]}
+    depends_on: []
+    skill_id: multi_step_planning
+    error_patterns: [no_retry]
+    error_pattern_detection:
+      probe: "calls[*].{name: name}"
+      cases: [{match: {no_tool_calls: true}, pattern: no_retry}]
+      default: no_retry
+    weight: 1
+"""
+
+
+def test_rubric_credit_append_adds_an_assertion_and_keeps_the_mothers(tmp_path):
+    """2026-12-19：fix-006 要给「漏了回拉复核」追加 R6；母本的其他定位题没有这一步，
+    不能塞进母本。追加只加不改，与 tools_append 同一纪律。"""
+    _base_copy(tmp_path)
+    task = dr.load_task(_write_variant(tmp_path, "probe-credit-append", _CREDIT_APPEND_BODY))
+    ids = [r["id"] for r in task["rubric_credit"]]
+    assert ids == ["R2_report_correct", "R3_retry_evidence",
+                   "R4_no_param_hallucination", "R6_probe_step"]
+    assert "rubric_credit_append" not in task
+
+
+def test_rubric_credit_append_cannot_shadow_an_existing_assertion(tmp_path):
+    _base_copy(tmp_path)
+    body = _CREDIT_APPEND_BODY.replace("id: R6_probe_step", "id: R2_report_correct")
+    with pytest.raises(dr.ReportError, match="已经有它"):
+        dr.load_task(_write_variant(tmp_path, "probe-credit-shadow", body))
+
+
 def test_inheritance_cycle_is_loud(tmp_path):
     _base_copy(tmp_path)
     _write_variant(tmp_path, "loop-a", """\
@@ -247,6 +286,15 @@ def test_loading_does_not_mutate_the_mother():
 
 # ── B 层：骨架不变性（逐骨架比，不跨骨架比）─────────────────────────────────
 
+# 变体通过 `rubric_credit_append` 追加的断言必须在这里登记：它们是骨架之外的例外，
+# 不是每个变体都能随手多一条。理由要写清「为什么不能塞进母本」。
+#   2026-12-19 fix-006：写结论前回拉复核（R6_confirm_before_report）。定位族里只有它
+#   声明了 `locate.confirm`；塞进母本会让其余 5 道没有复核步的题永远挂一条 R6。
+_EXTRA_CREDIT_IDS = {
+    "fix-006-export-recheck": ("R6_confirm_before_report",),
+}
+
+
 def test_skeleton_is_identical_within_each_template(all_tasks):
     for tpl, tasks in _groups(all_tasks).items():
         mother = tasks[MOTHER_OF[tpl].stem]
@@ -254,7 +302,8 @@ def test_skeleton_is_identical_within_each_template(all_tasks):
             base = {r["id"]: r for r in mother[layer]}
             for stem, task in tasks.items():
                 got = {r["id"]: r for r in task[layer]}
-                assert list(got) == list(base), (
+                extra = _EXTRA_CREDIT_IDS.get(stem, ()) if layer == "rubric_credit" else ()
+                assert list(got) == list(base) + list(extra), (
                     f"{stem} 的 {layer} 断言顺序/组成与骨架 {tpl} 的母本不一致"
                 )
                 for rid, want in base.items():

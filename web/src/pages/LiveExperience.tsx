@@ -316,7 +316,10 @@ export const LiveExperience: React.FC<{
               ? <p>这一项这次没判——缺的是证据，不是你会不会。</p>
               : <>
                 {group.state === 'blocked' && <p>这一项没跑完，请结合本次记录查看原因。</p>}
-                {item.pattern_notes?.map((note, index) => <p key={index}>{note.text}</p>)}
+                {item.pattern_notes?.map((note, index) => <React.Fragment key={index}>
+                  <p>{note.text}</p>
+                  {note.hint && <p className="live-issue__hint">下一步：{note.hint}</p>}
+                </React.Fragment>)}
                 <DiffViewer diffs={item.evidence?.extra?.diffs} fieldLabels={report.display_labels?.fields ?? {}} />
               </>}
           </div>

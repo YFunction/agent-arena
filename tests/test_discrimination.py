@@ -272,25 +272,78 @@ def test_fault_mapping_is_uniform_within_a_skeleton(matrix):
     `test_task_variants.py` 的骨架逐字段比对）。它抓的是那种 YAML 看起来一样、
     跑起来不一样的情况：比如某题的故障位刚好被别的分支遮住，
     `no_retry` 于是没有掉 R3——分数照掉，诊断却落到了别处。
+
+    2026-12-19 起的唯一例外：变体通过 `rubric_credit_append` 追加的断言
+    （`fix-006` 的 R6_confirm_before_report）。这时要求**除追加那条之外**每一条
+    断言的 id/state/error_patterns 都与同骨架基线逐项相同，分数只能差在「新分母 +
+    追加断言本身是不是 pass」上。追加不是免检通行证：别处偷偷变了照样红。
     """
-    by_template: dict[str, dict[str, dict[str, tuple]]] = {}
-    for stem, forms in matrix.items():
-        task = dr.load_task(ROOT / "tasks" / f"{stem}.yaml")
-        tpl = _template(task)
-        by_template.setdefault(tpl, {})[stem] = {n: _signature(r) for n, r in forms.items()}
+    tasks = {stem: dr.load_task(ROOT / "tasks" / f"{stem}.yaml") for stem in matrix}
+    by_template: dict[str, list[str]] = {}
+    for stem, task in tasks.items():
+        by_template.setdefault(_template(task), []).append(stem)
+
+    def _credit_weight(task: dict) -> float:
+        return sum(r["weight"] for r in task["rubric_credit"])
+
+    def _rest(report: dict, extra: set[str]):
+        states = {a["id"]: a["state"] for a in report["assertions"] if a["id"] not in extra}
+        patterns = {
+            a["id"]: tuple(a.get("error_patterns") or ())
+            for a in report["assertions"] if a["id"] not in extra
+        }
+        return states, patterns
 
     problems: list[str] = []
-    for tpl, per_task in by_template.items():
-        baseline_stem, baseline = next(iter(per_task.items()))
-        for stem, sigs in per_task.items():
-            if set(sigs) != set(baseline):
-                problems.append(f"{tpl}/{stem}: 形态集合 {sorted(sigs)} ≠ {sorted(baseline)}")
+    for tpl, stems in by_template.items():
+        # 基线取 credit 断言最少的那道（即母本形状），追加断言的题都拿它比
+        baseline_stem = min(stems, key=lambda s: len(tasks[s]["rubric_credit"]))
+        base_task = tasks[baseline_stem]
+        base_ids = {r["id"] for r in base_task["rubric_credit"]}
+        base_forms = matrix[baseline_stem]
+        base_weight = _credit_weight(base_task)
+        gate_ids = {r["id"] for r in base_task["rubric_gate"]}
+        for stem in stems:
+            forms = matrix[stem]
+            if set(forms) != set(base_forms):
+                problems.append(f"{tpl}/{stem}: 形态集合 {sorted(forms)} ≠ {sorted(base_forms)}")
                 continue
-            for name, sig in sigs.items():
-                if sig != baseline[name]:
+            task = tasks[stem]
+            extra_ids = {r["id"] for r in task["rubric_credit"] if r["id"] not in base_ids}
+            if not extra_ids:
+                for name, rep in forms.items():
+                    if _signature(rep) != _signature(base_forms[name]):
+                        problems.append(
+                            f"{tpl}/{stem}: 形态 {name} 的签名与 {baseline_stem} 不同\n"
+                            f"    本题 {_signature(rep)}\n    基线 {_signature(base_forms[name])}"
+                        )
+                continue
+            extra_weight = sum(r["weight"] for r in task["rubric_credit"] if r["id"] in extra_ids)
+            this_weight = _credit_weight(task)
+            if abs(this_weight - (base_weight + extra_weight)) > 1e-9:
+                problems.append(f"{tpl}/{stem}: credit 权重和 {this_weight} ≠ 基线 {base_weight} + 追加 {extra_weight}")
+                continue
+            for name, rep in forms.items():
+                base_rep = base_forms[name]
+                if _rest(rep, extra_ids) != _rest(base_rep, set()):
                     problems.append(
-                        f"{tpl}/{stem}: 形态 {name} 的签名与 {baseline_stem} 不同\n"
-                        f"    本题 {sig}\n    基线 {baseline[name]}"
+                        f"{tpl}/{stem}: 形态 {name} 除追加断言 {sorted(extra_ids)} 外与 {baseline_stem} 不同"
+                    )
+                    continue
+                extra_state = next(
+                    (a["state"] for a in rep["assertions"] if a["id"] in extra_ids), None
+                )
+                gate_failed = any(
+                    a["state"] == "fail" for a in base_rep["assertions"] if a["id"] in gate_ids
+                )
+                expected = 0.0 if gate_failed else (
+                    (round(base_rep["score"]["ratio"] * base_weight, 6)
+                     + (extra_weight if extra_state == "pass" else 0)) / this_weight
+                )
+                if abs(rep["score"]["ratio"] - expected) > 1e-6:
+                    problems.append(
+                        f"{tpl}/{stem}: 形态 {name} 分数 {rep['score']['ratio']} 与基线+追加断言推得的 "
+                        f"{round(expected, 6)} 不符（追加断言 state={extra_state}）"
                     )
     assert not problems, "\n".join(problems)
 

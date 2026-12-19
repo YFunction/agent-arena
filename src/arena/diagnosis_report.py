@@ -41,7 +41,7 @@ REPORT_VERSION = "v2"
 # 门禁口径、状态判定、错误模式映射、分母策略。不升的后果不是"少个字段"，是
 # 「同一份 trace 在改前改后判出两个分数，而库里两份记录长得一模一样」，事后无法解释。
 # 与 `task_git_hash`（题目版本）是两件事：题目没动、规则动了，也要能看出来。
-SCORING_VERSION = "2026-12-16.2"   # R2 无据改判 fail；新增 verification（已核验/参考/证据不足）
+SCORING_VERSION = "2026-12-19.1"   # fix-006：漏做回拉复核改由 R6 判 fail；R4 退回纯参数合规
 # 判据指纹的算法版本（B-04e）。换定义必须升这个串——否则"改了归一化规则"和
 # "改了判据"在库里长得一模一样，历史指纹会集体失真且无从发现。
 FINGERPRINT_VERSION = "rubric-fp-v1"
@@ -107,13 +107,16 @@ class ReportError(ValueError):
 #      不让一个拼错的 id 静默变成"新增了一条断言"。
 #   3. 其余列表（如 `test_inputs.orders_fixture`）：**整体替换**。测试数据不做元素级合并——
 #      两份数据按下标混起来，期望值就对不上了，而且没人能一眼看出结果是什么。
-#   4. `tools_append`：**只能新增工具**，不能改已有条目（2026-11-29 / B-24）。
-#      规则 2 原来的报错写着"要新增就整份替换这个列表"，但 `tools` 在 `_ID_MERGE_KEYS` 里、
-#      按键合并是无条件的——那句话根本做不到（2026-11-29 已把文案改成指向 `tools_append`）。变体想给骨架加一个工具（定位题加"回拉复核"
-#      通道）时无路可走，只好去新建骨架。这里补一个显式的、只能加不能改的入口：
-#      名字与已有工具重复即报错（拼错名字仍会在 `tools` 里报错，不会静默变成新增）。
+#   4. `tools_append` / `rubric_credit_append`：**只能新增**，不能改已有条目
+#      （2026-11-29 / B-24；2026-12-19 补 rubric_credit_append）。
+#      规则 2 原来的报错写着"要新增就整份替换这个列表"，但 `tools` / `rubric_credit`
+#      在 `_ID_MERGE_KEYS` 里、按键合并是无条件的——那句话根本做不到。变体想给骨架
+#      加一个工具（定位题加"回拉复核"通道）时无路可走，只好去新建骨架；2026-12-19
+#      fix-006 要为漏做复核补一条专门的断言 R6_confirm_before_report，同理不能改母本
+#      （母本 6 道题里只有它声明了复核步）。所以两个入口都做成显式的、只能加不能改：
+#      名字与已有条目重复即报错（拼错名字仍会在原列表里报错，不会静默变成新增）。
 _ID_MERGE_KEYS = {"rubric_gate": "id", "rubric_credit": "id", "tools": "name"}
-_APPEND_KEYS = {"tools_append": "tools"}
+_APPEND_KEYS = {"tools_append": "tools", "rubric_credit_append": "rubric_credit"}
 
 
 def _find_task_file(task_id: str, folder: Path) -> Path:
@@ -141,9 +144,12 @@ def _merge_by_id(base_list: list, patch_list: list, id_key: str, trail: str) -> 
             raise ReportError(f"{trail} 的补丁项必须带 {id_key}，否则无法判断它在改哪一条：{item!r}")
         key = item[id_key]
         if key not in index:
-            hint = ("要新增工具请写 tools_append（只能加、不能改）"
-                    if id_key == "name"
-                    else "这条只能改、不能新增")
+            if id_key == "name":
+                hint = "要新增工具请写 tools_append（只能加、不能改）"
+            elif trail.endswith("rubric_credit"):
+                hint = "要新增积分断言请写 rubric_credit_append（只能加、不能改）"
+            else:
+                hint = "这条只能改、不能新增"
             raise ReportError(
                 f"{trail} 里没有 {id_key}={key}。补丁只改已有条目——{hint}；"
                 "也先确认一下是不是拼错了"
@@ -210,6 +216,16 @@ def load_task(path: str | Path, *, _chain: tuple[Path, ...] = ()) -> dict:
     patch = {k: v for k, v in raw.items() if k != "base_task"}
     merged = _merge_dict(base, patch, "")
     merged["base_task"] = base_id          # 保留来源，便于审计"这个变体继承了谁"
+    if "rubric_credit_append" in patch:
+        # 追加进 credit 的断言会改变权重和；变体不许重申整个 `scoring:` 骨架块
+        # （`authoring` 与 `test_task_variants` 都会红），所以这里按实际权重把派生的
+        # total_weight 重新算一遍（其余评分口径仍继承母本，见 test_scoring_and_execution_blocks_agree）。
+        credit = ((merged.get("scoring") or {}).get("score") or {}).get("credit")
+        if isinstance(credit, dict):
+            credit["total_weight"] = sum(
+                r.get("weight", 0) for r in (merged.get("rubric_credit") or [])
+                if isinstance(r, dict)
+            )
     return merged
 
 

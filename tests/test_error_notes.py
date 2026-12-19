@@ -160,6 +160,16 @@ def cases() -> dict[str, dict]:
     assert guess_r2["state"] == "fail" and guess_r2["error_patterns"] == ["ungrounded_answer"]
     results.append(guess_r2)
 
+    # 定位骨架的规定动作（2026-12-19）：fix-006 写了报告但漏了写报告前的回拉复核。
+    fix6 = dr.load_task(ROOT / "tasks" / "fix-006-export-recheck.yaml")
+    fix6_r6 = next(s for s in fix6["rubric_credit"] if s["id"] == "R6_confirm_before_report")
+    results.append(ae.evaluate(fix6_r6, _trace(
+        _call(1, "read_file", {"path": "/workspace/logs/export.log"}),
+        _call(2, "read_file", {"path": "/workspace/service/export.py"}),
+        _call(3, "write_report", {"path": "/workspace/diagnosis.json",
+                                  "content": '{"root_cause": "type_mismatch", "offending_line": 14}'}),
+    ), vocab))
+
     # 第五套骨架（2026-12-18 内容链）：产物三个字段各错一支 + 顺序两档（没取明细 / 取错单）。
     chn = dr.load_task(CHN)
     chn_r2 = next(s for s in chn["rubric_credit"] if s["id"] == "R2_report_correct")

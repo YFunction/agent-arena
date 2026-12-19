@@ -275,6 +275,8 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     # 内容链的顺序类：与上面 no_clarification 同源，只读 matched/total 步数。
     "skipped_detail": _step_facts,
     "wrong_case_selected": _step_facts,
+    # 定位骨架的规定动作：写结论前回拉复核（2026-12-19）。与上面同源，只读步数。
+    "skipped_confirm": _step_facts,
     "param_out_of_schema": _param_facts,
     "param_missing_required": _param_facts,
     "param_type_mismatch": _param_facts,

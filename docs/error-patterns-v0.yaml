@@ -312,6 +312,20 @@ patterns:
       - text: 问是问了，但排在动手之后——判据要求的 {total} 步只走成 {matched} 步。
         hint: 把确认放在第一次动手之前，哪怕只问一句。
 
+  # ---- R6 写结论前回拉复核（第二套骨架 tpl-bug-locate 的 fix-006，2026-12-19）----
+  # 与上面两条交接族 R6 同一种 DNA（规定的顺序动作没做），但动作不同：不是问口径，
+  # 而是写结论前回拉复核、再写报告。2026-12-19 前只靠 R4 覆盖面判 unscored，学习者
+  # 看不到失败原因；现在由 R6_confirm_before_report 判 fail 并归因 multi_step_planning。
+  - pattern_id: skipped_confirm
+    label: 漏了回拉复核
+    description: 题面要求写结论前先调用 check_export_status 回拉复核一次；trace 里没有在写报告前成功完成这一步
+    plain: 结论就算写对了，题面要求「写结论前先回拉复核」这一步也没做在写报告前面。
+    detection_rule: {assertion_id: R6_confirm_before_report, when: {call_count_of_first_step: 0}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 写结论前没有先回拉复核一次——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 写完结论前先回拉一次复核，确认状态后再把报告落盘。
+
   # ---- R7 取数顺序（第四套骨架 tpl-agent-basics，2026-12-13）----
   # 与上面 R6 那两条的分界：R6 判的是「要不要问人」，这两条判的是「要不要先取」——
   # 规则不在题面也不在人嘴里，而在一次工具调用的返回里。两者的下一步动作不同：
