@@ -8,7 +8,7 @@ import {
 import type { ScreenRoute } from '../types/arena';
 
 type CatalogState = Task['state'];
-type StateFilter = 'all' | CatalogState;
+type StateFilter = 'all' | 'done' | CatalogState;
 
 /** 按家族把题切成连续段。接口已按 (家族, 难度, 题号) 排好，顺序扫一遍即可——
  *  在这里重新排序会把「同一条线从浅到深」打散，那是后端注释里明确要避免的。 */
@@ -48,7 +48,7 @@ const STATE_LABELS: Record<CatalogState, string> = {
   new: '新题目',
   open: '进行中',
   tried: '待巩固',
-  passed: '已通过',
+  passed: '满分通过',
 };
 const ACTION_LABELS: Record<CatalogState, string> = {
   new: '开始做',
@@ -64,10 +64,11 @@ const STATE_TONES: Record<CatalogState, 'pass' | 'warn' | 'neutral'> = {
 };
 const FILTERS: Array<{ id: StateFilter; label: string }> = [
   { id: 'all', label: '全部' },
+  { id: 'done', label: '已交卷' },
   { id: 'open', label: '进行中' },
   { id: 'tried', label: '待巩固' },
   { id: 'new', label: '新题目' },
-  { id: 'passed', label: '已通过' },
+  { id: 'passed', label: '满分通过' },
 ];
 const DIFFICULTY_LABELS: Record<number, string> = { 1: '入门', 2: '进阶', 3: '挑战' };
 
@@ -142,7 +143,10 @@ export const CatalogPage: React.FC<{
   const visibleChapters = allChapters.map((chapter) => ({
     ...chapter,
     tasks: chapter.tasks.filter((task) => {
-      if (stateFilter !== 'all' && task.state !== stateFilter) return false;
+      // 「已交卷」是 done（交过卷，含满分与待巩固），不是 state：state 用来决定按钮写什么。
+      if (stateFilter === 'done') {
+        if (!task.done) return false;
+      } else if (stateFilter !== 'all' && task.state !== stateFilter) return false;
       if (!normalizedQuery) return true;
       const haystack = [task.title, task.family_label, chapter.title, chapter.skills.join(' ')].join(' ');
       return haystack.toLocaleLowerCase().includes(normalizedQuery);
@@ -192,13 +196,17 @@ export const CatalogPage: React.FC<{
           <span className="catalog-stat__value">{data.stats.total}</span>
           <span className="catalog-stat__label">全部题目</span>
         </button>
-        <button type="button" className={`catalog-stat${stateFilter === 'open' ? ' is-active' : ''}`} aria-pressed={stateFilter === 'open'} onClick={() => setStateFilter('open')}>
-          <span className="catalog-stat__value">{data.stats.open}</span>
-          <span className="catalog-stat__label">进行中</span>
+        <button type="button" className={`catalog-stat${stateFilter === 'done' ? ' is-active' : ''}`} aria-pressed={stateFilter === 'done'} onClick={() => setStateFilter('done')}>
+          <span className="catalog-stat__value">{data.stats.done}</span>
+          <span className="catalog-stat__label">已交卷</span>
         </button>
         <button type="button" className={`catalog-stat${stateFilter === 'passed' ? ' is-active' : ''}`} aria-pressed={stateFilter === 'passed'} onClick={() => setStateFilter('passed')}>
           <span className="catalog-stat__value">{data.stats.passed}</span>
-          <span className="catalog-stat__label">已通过</span>
+          <span className="catalog-stat__label">满分通过</span>
+        </button>
+        <button type="button" className={`catalog-stat${stateFilter === 'open' ? ' is-active' : ''}`} aria-pressed={stateFilter === 'open'} onClick={() => setStateFilter('open')}>
+          <span className="catalog-stat__value">{data.stats.open}</span>
+          <span className="catalog-stat__label">进行中</span>
         </button>
       </div>
 
@@ -244,7 +252,7 @@ export const CatalogPage: React.FC<{
                 <h2 id={`catalog-ch-${chapter.id}`}>{chapter.title}</h2>
               </div>
               <div className="catalog-chapter__progress">
-                <span>{chapter.passed}/{chapter.total} 已通过</span>
+                <span>{chapter.passed}/{chapter.total} 满分通过</span>
                 <span
                   className="catalog-chapter__bar"
                   role="img"

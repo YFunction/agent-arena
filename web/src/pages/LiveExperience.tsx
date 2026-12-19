@@ -251,7 +251,7 @@ export const LiveExperience: React.FC<{
       </div>
       <div className="home-glance__cell">
         <span>练过的题</span>
-        <strong>{recentByTask.length} 道</strong>
+        <strong>{data.dashboard.trained_tasks ?? recentByTask.length} 道</strong>
       </div>
     </section>
     <TaskDeck cards={homeCards} />

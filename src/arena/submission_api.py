@@ -1563,6 +1563,12 @@ npm run build</pre>
                           "WHERE user_id = ? ORDER BY created_at DESC, token DESC LIMIT 10",
                           (session["user_id"],),
                       )]
+            # 首页「练过的题」按账号全量去重，不能用 recent_sessions（只取最近 10 条）：
+            # 交过 37 道的人会被显示成 10 道。
+            trained_tasks = int(conn.execute(
+                "SELECT COUNT(DISTINCT task_id) FROM sessions WHERE user_id = ?",
+                (session["user_id"],),
+            ).fetchone()[0])
             review = hosting.review_of(conn, session["user_id"])
             reports = store.user_reports(conn, session["user_id"])
         finally:
@@ -1588,6 +1594,7 @@ npm run build</pre>
                 "latest_submission": latest_obj,
                 "current_task": current_task,
                 "history": _history_cells(reports, _title_of),
+                "trained_tasks": trained_tasks,
                 "skill_states": skills, "review": review, "recent_sessions": recent}
 
     def _hint_levels(self, session: dict) -> dict:

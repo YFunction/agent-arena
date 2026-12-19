@@ -52,6 +52,8 @@ export interface LiveDashboard {
     created_at: string;
     score_ratio: number;
   }>;
+  /** 账号下开过/练过的不同题数（全量）。旧后端没有时前端退回 recent_sessions 去重。 */
+  trained_tasks?: number;
   skill_states: Array<{ skill_id: string; name: string; p_raw: number; updated_at: string }>;
   review: LiveReview | null;
   recent_sessions: Array<{ token: string; task_id: string; submitted: boolean }>;

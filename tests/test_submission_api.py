@@ -1263,6 +1263,34 @@ def test_dashboard_history_lists_recent_credible_submissions(roomy):
     assert 0.0 <= cell["score_ratio"] <= 1.0
 
 
+def test_dashboard_trained_tasks_counts_all_tasks_not_just_recent_ten(roomy):
+    """首页「练过的题」按账号全量去重：练过 12 道题不能被 10 条 recent_sessions 截成 10。"""
+    origin = _open(roomy)["session"]
+    token = origin["token"]
+    extra_ids = [
+        "dbg-002-invoice-report", "dbg-003-purchase-report", "dbg-004-sensor-batch",
+        "dbg-005-return-credit", "dbg-006-stock-diff-audit", "dbg-007-first-fault",
+        "dbg-008-tight-deadline", "prm-001-page-ceiling-5", "prm-002-ceiling-5-long",
+        "prm-003-page-ceiling-4", "prm-004-return-batch-6",
+    ]
+    conn = store.connect(roomy.db)
+    try:
+        for index, task_id in enumerate(extra_ids):
+            conn.execute(
+                "INSERT INTO sessions (token, task_id, user_id, max_calls, created_at) "
+                "VALUES (?, ?, ?, 120, ?)",
+                (f"extra-token-{index:02d}-xxxxxxxxxxxxxxxxxxxxxxxxxxx", task_id,
+                 origin["user_id"], f"2026-12-19T10:00:{index:02d}+00:00"),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    status, dash = roomy.json_call("GET", f"/s/{token}/dashboard")
+    assert status == 200
+    assert len(dash["recent_sessions"]) == 10, "recent_sessions 仍只取最近 10 条"
+    assert dash["trained_tasks"] == 12, "全量去重：原始 1 道 + 新增 11 道"
+
+
 def test_dashboard_uses_only_the_token_owners_real_records(roomy):
     learner_a = _open(roomy)["session"]
     learner_b = _open(roomy)["session"]
