@@ -12,12 +12,13 @@ import { SAMPLE_FEYNMAN, SAMPLE_REMINDER, SAMPLE_REPORT, SAMPLE_TRAINING } from 
 import { EvidencePage, HintsPage, SimpleFlowPage } from './pages/DetailPages';
 import { ArrowIcon, ChevronIcon, LiveExperience } from './pages/LiveExperience';
 import { PracticeWorkspace } from './pages/PracticeWorkspace';
-import { CatalogPage } from './pages/CatalogPage';
+import { CatalogPage, defaultFilters } from './pages/CatalogPage';
 import './styles/workflows.css';
 import { loadLiveSession, ApiError, bootstrapSession, defaultBaseUrl, persistSession, syncSessionUrl, type ArenaBundle, type LiveSessionData, type SessionConfig, type StartedSession, type SubmittedSession } from './services/arenaApi';
 import type { ScreenRoute } from './types/arena';
 
 export const App: React.FC = () => {
+  const [filters, setFilters] = useState(defaultFilters);
   const [route, setRoute] = useState<ScreenRoute>('home');
   const previousRoute = useRef(route);
   const page = useRef<HTMLElement>(null);
@@ -27,6 +28,11 @@ export const App: React.FC = () => {
   const [draftBaseUrl, setDraftBaseUrl] = useState(bootstrap?.baseUrl ?? defaultBaseUrl());
   const [draftToken, setDraftToken] = useState(bootstrap?.token ?? '');
   const [flash, setFlash] = useState<{ text: string; href: string } | null>(null);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(null), 2600);
+    return () => clearTimeout(timer);
+  }, [flash]);
   const [notice, setNotice] = useState<string | null>(null);
   const [liveState, setLiveState] = useState<
     | { status: 'loading' }
@@ -147,6 +153,7 @@ export const App: React.FC = () => {
     setLiveState({ status: 'loading' });
     setNotice(null);
     setFlash(null);
+    setFilters(defaultFilters);
     setRoute('home');
     setFeynmanNotes({});
     setModalOpen(false);
@@ -160,6 +167,7 @@ export const App: React.FC = () => {
     setSession(null);
     setNotice(null);
     setFlash(null);
+    setFilters(defaultFilters);
     setRoute('home');
     setFeynmanNotes({});
     setModalOpen(false);
@@ -212,6 +220,7 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <Nav
         current={route}
+        onPractice={() => setRoute(session && liveState.status === 'ready' && !liveState.data.report ? 'workspace' : 'journey')}
         onNavigate={setRoute}
         mode={!session ? 'sample' : liveState.status === 'ready' ? 'live' : liveState.status}
         onOpenSessionModal={openSessionModal}
@@ -230,11 +239,9 @@ export const App: React.FC = () => {
         </div>}
         {session && liveState.status === 'loading' && route !== 'workspace' && route !== 'catalog' && <Card className="live-state-card"><h1>正在连接会话</h1><p>正在读取当前会话的数据…</p></Card>}
         {session && liveState.status === 'error' && route !== 'workspace' && route !== 'catalog' && <Card className="live-state-card"><h1>连接未完成</h1><p role="alert">{liveState.error}</p><div className="report-actions"><Button onClick={refreshSession}>重试</Button><Button variant="secondary" onClick={openSessionModal}>更换会话</Button></div></Card>}
-        {session && liveState.status === 'ready' && route !== 'workspace' && route !== 'catalog' && <LiveExperience key={`${session.baseUrl}:${session.token}`} session={session} data={liveState.data} route={route} onNavigate={setRoute} onStarted={handleStarted} />}
-        {/* 题目页与题库只依赖会话令牌，自己的接口各自加载；不等整份 dashboard。
-            点「开始做」拿到新 token 就直接进做题页，不再先闪一屏「正在连接会话」。 */}
-        {session && route === 'workspace' && <PracticeWorkspace key={`${session.baseUrl}:${session.token}`} session={session} onSubmitted={handleSubmitted} />}
-        {session && route === 'catalog' && <CatalogPage key={`${session.baseUrl}:${session.token}`} session={session} onNavigate={setRoute} onStarted={handleStarted} />}
+        {session && liveState.status === 'ready' && route !== 'workspace' && route !== 'catalog' && <LiveExperience key={`${session.baseUrl}:${session.token}`} session={session} data={liveState.data} route={route} onSearch={q => { setFilters({ ...defaultFilters, query: q }); setRoute('catalog'); }} onNavigate={setRoute} onStarted={handleStarted} />}
+        {session && route === 'workspace' && <PracticeWorkspace navigate={setRoute} onStarted={handleStarted} key={`${session.baseUrl}:${session.token}`} session={session} onSubmitted={handleSubmitted} />}
+        {session && route === 'catalog' && <CatalogPage filters={filters} update={setFilters} key={`${session.baseUrl}:${session.token}`} session={session} onNavigate={setRoute} onStarted={handleStarted} />}
 
         {!session && route === 'home' && (
           <div className="live-stack live-dashboard">

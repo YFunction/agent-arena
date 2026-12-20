@@ -1,31 +1,16 @@
-/*
- * 磷光调性（B 方案）的一层令牌重映射。
- *
- * 关键做法：**不换结构，只换令牌**。报告页现有的 live-* / apple-* 类一个都不改，
- * 这里只在 .phosphor 容器里把颜色、圆角、阴影、字体重新指向磷光值。
- * 所以回滚就是删掉这个文件和容器上的一个 class。
- *
- * 两条硬约束在这里落地：
- * 1. 四态标记只吃 --mark-ink（单一墨色），色相不参与语义 —— 换肤与灰度都不会改变四态关系；
- * 2. @media print 把整套换成白底黑墨，且标记不依赖任何 background-color，
- *    所以浏览器"不打印背景色"时四态仍然分得开。
- *
- * 字体说明：本轮不引入 webfont（离线可打开是既有约束，下载字体等于新增网络依赖）。
- * 个性来自"等宽 + 门牌号方括号 + 反色选中"这套语法，不是来自字体文件。
- */
-
+/* 深色学习界面。保留报告的单色判定图形和单独的打印样式。 */
 html[data-theme="phosphor"] {
-  --phosphor-bg: #0b0a08;
-  --phosphor-surface: #15120d;
-  --phosphor-subtle: #1d1810;
-  --phosphor-subtle-2: #241d11;
-  --phosphor-ink: #ffb000;
-  --phosphor-ink-soft: #c08a00;
-  --phosphor-ink-dim: #a3790a;
-  --phosphor-ink-faint: #8a6a10;
-  --phosphor-line: #3a2c0a;
-  --phosphor-line-soft: #4a3a12;
-  --phosphor-line-faint: #2a2008;
+  --phosphor-bg: #0c1019;
+  --phosphor-surface: #141b28;
+  --phosphor-subtle: #1a2434;
+  --phosphor-subtle-2: #223149;
+  --phosphor-ink: #f3f6fc;
+  --phosphor-ink-soft: #c3cedf;
+  --phosphor-ink-dim: #9eafc6;
+  --phosphor-ink-faint: #95a5bd;
+  --phosphor-line: #2a374b;
+  --phosphor-line-soft: #405370;
+  --phosphor-line-faint: #232f44;
 
   --mark-ink: var(--phosphor-ink);
 
@@ -34,22 +19,22 @@ html[data-theme="phosphor"] {
   --color-bg-secondary: var(--phosphor-bg);
   --color-bg-elevated: var(--phosphor-surface);
   --color-bg-subtle: var(--phosphor-subtle);
-  --color-bg-input: #1a150d;
-  --color-bg-glass: rgba(11, 10, 8, .82);
-  --color-bg-glass-white: rgba(21, 18, 13, .9);
-  --color-bg-glass-panel: rgba(11, 10, 8, .93);
-  --color-bg-elevated-translucent: rgba(21, 18, 13, .72);
-  --color-bg-glass-chip: rgba(21, 18, 13, .66);
-  --color-bg-glass-button: rgba(21, 18, 13, .72);
-  --color-bg-footer-link: rgba(21, 18, 13, .75);
+  --color-bg-input: #101724;
+  --color-bg-glass: rgba(12, 16, 25, .82);
+  --color-bg-glass-white: rgba(20, 27, 40, .9);
+  --color-bg-glass-panel: rgba(12, 16, 25, .93);
+  --color-bg-elevated-translucent: rgba(20, 27, 40, .72);
+  --color-bg-glass-chip: rgba(20, 27, 40, .66);
+  --color-bg-glass-button: rgba(20, 27, 40, .72);
+  --color-bg-footer-link: rgba(20, 27, 40, .75);
   --color-bg-action: var(--phosphor-subtle);
   --color-bg-action-hover: var(--phosphor-subtle-2);
-  --color-bg-action-quiet: #1a150d;
+  --color-bg-action-quiet: #101724;
   --color-bg-hover-soft: var(--phosphor-subtle-2);
   --color-bg-media: var(--phosphor-subtle);
   --color-bg-callout: var(--phosphor-subtle);
   --color-bg-selected: var(--phosphor-subtle-2);
-  --color-bg-card-grad: #12100b;
+  --color-bg-card-grad: #151e30;
   --color-bg-notice: var(--phosphor-subtle-2);
   --color-bg-body-glow: rgba(255, 176, 0, .06);
 
@@ -81,10 +66,10 @@ html[data-theme="phosphor"] {
   --color-border-dot: var(--phosphor-line-soft);
 
   /* ── 强调 ── */
-  --color-accent: var(--phosphor-ink);
+  --color-accent: #ffbf52;
   --color-accent-hover: #ffc84d;
   --color-accent-active: #ffd166;
-  --color-accent-soft: #2a1f08;
+  --color-accent-soft: #342a1c;
 
   /* 四态：标记本身仍只吃 --mark-ink（几何承载语义，色相不参与）；
      标签/徽章给深色下可辨的低饱和色相，unscored 是灰蓝、不红、不归因。 */
@@ -122,13 +107,13 @@ html[data-theme="phosphor"] {
   --color-deck-next: #b79cff;
   --color-deck-next-glow: rgba(139, 92, 246, .18);
 
-  --color-code-bg: #1a150d;
-  --color-code-text: #d8c9a8;
+  --color-code-bg: #101724;
+  --color-code-text: #b6d8ff;
   --overlay-scrim: rgba(0, 0, 0, .62);
 
   /* ── 品牌 ── */
-  --brand-mark-from: #ffb000;
-  --brand-mark-to: #8a5f00;
+  --brand-mark-from: #ffdc84;
+  --brand-mark-to: #f49835;
   --brand-shadow: rgba(255, 176, 0, .15);
 
   /* ── 报告英雄卡（报告页另有 .phosphor 覆盖，这里兜底）── */
@@ -139,10 +124,10 @@ html[data-theme="phosphor"] {
   --report-hero-shadow: rgba(0, 0, 0, .6);
   --report-hero-texture: rgba(255, 176, 0, .06);
 
-  --radius-sm: 0;
-  --radius-card: 0;
-  --radius-card-lg: 0;
-  --radius-pill: 0;
+  --radius-sm: 9px;
+  --radius-card: 15px;
+  --radius-card-lg: 20px;
+  --radius-pill: 24px;
   --shadow-card: 0 10px 30px -8px rgba(0, 0, 0, .6), 0 2px 6px -1px rgba(0, 0, 0, .4);
   --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, .5), 0 12px 32px rgba(0, 0, 0, .55);
   --shadow-modal: 0 12px 48px rgba(0, 0, 0, .7);
@@ -152,13 +137,10 @@ html[data-theme="phosphor"] {
   --shadow-deck: 0 20px 45px -15px rgba(0, 0, 0, .7), 0 4px 12px -2px rgba(0, 0, 0, .5);
   --shadow-deck-incoming: 0 24px 50px -12px rgba(0, 0, 0, .8), 0 6px 16px -2px rgba(0, 0, 0, .55);
 
-  --font-sans: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --font-mono: var(--font-sans);
-
-  /* 整页底：深色 + 点阵氛围（扫描线会吃掉标记细纹理，200% 缩放下更糟） */
+  --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "Cascadia Code", Consolas, monospace;
+  color-scheme: dark;
   background-color: var(--phosphor-bg);
-  background-image: radial-gradient(circle at 1px 1px, #ffb0001f 1px, transparent 0);
-  background-size: 16px 16px;
   color: var(--phosphor-ink);
 }
 

@@ -2,13 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { PracticeCard, ReportSummary, ReviewQueue } from '../components/ExperiencePanels';
 import { Button, Card, Tag } from '../components/Primitives';
 import { ASSERTION_LABEL, ASSERTION_TONE } from '../components/assertionState';
-import { TaskDeck, type TaskDeckCard } from '../components/TaskDeck';
+import type { TaskDeckCard } from '../components/TaskDeck';
 import { DiffViewer } from '../components/DiffViewer';
 import { AssertionMark } from '../components/AssertionMark';
 import { VerdictStrip } from '../components/VerdictStrip';
 import { RecallPage } from './RecallPage';
 import '../styles/phosphor.css';
 import {
+  loadCatalog, type CatalogData,
   revealHintStep,
   startPractice,
   startTransfer,
@@ -89,9 +90,10 @@ export const LiveExperience: React.FC<{
   session: SessionConfig;
   data: LiveSessionData;
   route: ScreenRoute;
+  onSearch: (query: string) => void;
   onNavigate: (route: ScreenRoute) => void;
   onStarted: (started: StartedSession) => void;
-}> = ({ session, data, route, onNavigate, onStarted }) => {
+}> = ({ session, data, route, onSearch, onNavigate, onStarted }) => {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revealedHints, setRevealedHints] = useState<Record<number, string>>({});
@@ -174,11 +176,23 @@ export const LiveExperience: React.FC<{
   const homeCards: TaskDeckCard[] = [
     reviewCards[0],
     ...(report ? [{ id: 'past', tone: 'past' as const, label: '上次', metric: report.score.voided || !hasJudgment ? undefined : percent(report.score.ratio), status: report.score.voided ? '本次不计分' : !hasJudgment ? '无判定结果' : report.report_attribution?.counts_toward_mastery === false ? '不计入掌握度' : undefined, title: report.score.voided ? '结果已作废' : report.score.disqualified ? '结果不合格' : '练习结果', subtitle: report.score.voided ? '本次结果不计入成绩' : resultLine, action: '查看报告', onAction: () => onNavigate('report') }] : []),
-    ...reviewCards.slice(1),
+
     ...(nextTask && reviewCount ? [{ id: 'next', tone: 'next' as const, label: '接下来', title: nextTask.title, subtitle: skillGap ? `短板：${skillGap}` : undefined, action: '查看题目', onAction: () => onNavigate('journey') }] : []),
     ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
   ];
 
+  const [catalog, setCatalog] = useState<CatalogData>();
+  useEffect(() => {
+    if (route !== 'home' && route !== 'journey') return;
+    let active = true;
+    setCatalog(undefined);
+    loadCatalog(session).then(result => {
+      if (active) setCatalog(result);
+    }).catch(() => { /* 题库不可用时仍可继续练习。 */ });
+    return () => { active = false; };
+  }, [session, route, data.dashboard]);
+
+  const tasks = (catalog?.chapters ?? catalog?.sections ?? []).flatMap(group => group.tasks);
   const history = data.dashboard.history ?? [];
   const heatWeeks = history.length ? buildHeatWeeks(history) : [];
 
@@ -238,23 +252,45 @@ export const LiveExperience: React.FC<{
   }, [expandedAssertion, route, data.evidence]);
 
   if (route === 'home') return <div className="live-stack live-dashboard">
-    {/* 三个数都来自已有接口，不新造统计口径：首页原来只有一张"继续做题"卡，
-        交过卷和没交过卷长得一样，看不出自己练到哪了。 */}
-    <section className="home-glance">
-      <div className="home-glance__cell">
-        <span>最近一次</span>
-        <strong>{data.dashboard.latest_submission ? percent(data.dashboard.latest_submission.score_ratio) : '还没交过卷'}</strong>
-      </div>
-      <div className="home-glance__cell">
-        <span>待复习</span>
-        <strong>{reviewCount ? `${reviewCount} 项` : '没有'}</strong>
-      </div>
-      <div className="home-glance__cell">
-        <span>练过的题</span>
-        <strong>{data.dashboard.trained_tasks ?? recentByTask.length} 道</strong>
-      </div>
+    <section className="welcome">
+      <h1><span>Agent</span> 练习场</h1>
+      <form role="search" onSubmit={e => { e.preventDefault(); onSearch(String(new FormData(e.currentTarget).get('q') ?? '')); }}>
+        <svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input name="q" aria-label="搜索题库" placeholder="搜索题目、技能或章节" />
+        <button>搜索</button>
+      </form>
     </section>
-    <TaskDeck cards={homeCards} />
+    <div className="study-focus">
+      <section>
+        <small>{homeCards[0].label} · {homeCards[0].status}</small>
+        <h2>{homeCards[0].title}</h2>
+        <Button onClick={homeCards[0].onAction}>{homeCards[0].action}　→</Button>
+        {homeCards.slice(1).map(card => <button className="study-link" key={card.id} title={card.title} onClick={card.onAction}>{card.label} · {card.action}</button>)}
+      </section>
+      <section className="study-summary">
+        <h2>学习进度</h2>
+        {catalog && <><p><b>{catalog.stats.passed}</b> / {catalog.stats.total} 题满分通过</p>
+          <progress aria-label="总进度" value={catalog.stats.passed} max={catalog.stats.total || 1}/></>}
+        <button onClick={() => onNavigate('reminder')}>待复习 {reviewCount} 项 →</button>
+        {data.dashboard.latest_submission && <button onClick={() => onNavigate('report')}>上次成绩 {percent(data.dashboard.latest_submission.score_ratio)}</button>}
+      </section>
+    </div>
+    {catalog?.chapters?.length ? <section className="chapter-status">
+        <header><h2>章节进度</h2><button onClick={() => onSearch('')}>进入题库 →</button></header>
+        {catalog.chapters.map(ch => <div key={ch.id}>
+          <span>{ch.title}</span><small>{ch.passed} / {ch.total}</small>
+          <progress aria-label={ch.title} value={ch.passed} max={ch.total || 1} />
+        </div>)}
+      </section> : null}
+    {recentByTask.length > 0 && <section className="home-recent">
+        <h2>最近练习 · 累计练过 {data.dashboard.trained_tasks ?? recentByTask.length} 题</h2>
+        {/* 同一道题开过几次就有几条会话，原样列出来是几条一样的题号。
+            按题号去重、只留最新一条，并写明开过几次——次数本身是信息。 */}
+        <ul>{recentByTask.slice(0, 5).map((item) => <li key={item.task_id}>
+          <b title={item.task_id}>{tasks.find(task => task.task_id === item.task_id)?.title ?? item.task_id}</b>
+          <span>{item.count > 1 ? `开过 ${item.count} 次 · ` : ''}{item.submitted ? '已交卷' : '未交卷'}</span>
+        </li>)}</ul>
+      </section>}
     {history.length > 0 && <section className="home-record" aria-label="近 12 周战绩">
       <div className="home-record__head">
         <h2>战绩</h2>
