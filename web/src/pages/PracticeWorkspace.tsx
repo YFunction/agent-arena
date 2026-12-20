@@ -1,17 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Card, Tag } from '../components/Primitives';
-import {
-  ApiError,
-  loadWorkbench,
-  loadAgentManifest,
-  loadAgentStatus,
-  callTool,
-  submitSession,
-  type WorkbenchData,
-  type SessionConfig,
-  type SubmittedSession,
-  type AgentStatus,
-} from '../services/arenaApi';
+import type { ScreenRoute } from '../types/arena';
+import { ApiError, loadAgentManifest, loadAgentStatus, type AgentStatus, loadCatalog, startCatalogTask, type StartedSession, loadWorkbench, callTool, submitSession, type WorkbenchData, type SessionConfig, type SubmittedSession } from '../services/arenaApi';
 
 interface DiagItem {
   ok: boolean;
@@ -111,20 +101,126 @@ function formatTaskForCopy(
   return lines.join('\n');
 }
 
+type Tool = WorkbenchData['task']['tools'][number];
+
+function objectOf(text: string): Record<string, unknown> {
+  const value = JSON.parse(text);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('参数必须是 JSON 对象');
+  return value;
+}
+
+function valuesOf(tool: Tool, fields: Record<string, string>, partial = false) {
+  const result: Record<string, unknown> = Object.create(null);
+  for (const p of tool.parameters) {
+    const input = fields[p.name];
+    if (!input) {
+      if (p.required && !partial) throw new Error('请填写 ' + p.name);
+      continue;
+    }
+    if (['integer','number','float','int'].includes(p.type)) {
+      const n = Number(input);
+      if (!input.trim() || !Number.isFinite(n) || (['integer','int'].includes(p.type) && !Number.isInteger(n))
+        || (p.minimum != null && n < p.minimum) || (p.maximum != null && n > p.maximum))
+        throw new Error(p.name + ' 的类型或取值范围有误');
+      result[p.name] = n;
+    } else if (['array','object','boolean'].includes(p.type)) {
+      const v = JSON.parse(input);
+      if ((Array.isArray(v) ? 'array' : typeof v) !== p.type || v === null) throw new Error(p.name + ' 类型有误');
+      result[p.name] = v;
+    } else result[p.name] = input;
+  }
+  return result;
+}
+
+function JsonEditor({ text, edit, disabled }: { text: string; edit: (s: string) => void; disabled: boolean }) {
+  const mirror = React.useRef<HTMLPreElement>(null);
+  const parts = text.split(/("(?:\\.|[^"\\])*"\s*:|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?|\b(?:true|false|null)\b)/g);
+  return <div className="json-source">
+    <pre ref={mirror} aria-hidden="true">{parts.map((part, i) => i % 2
+      ? <span key={i} className={part.endsWith(':') ? 'json-key' : part.startsWith('"') ? 'json-string' : 'json-value'}>{part}</span>
+      : part)}{'\n'}</pre>
+    <textarea spellCheck={false} wrap="off" aria-label="工具参数 JSON" value={text} disabled={disabled}
+      onScroll={e => mirror.current?.scrollTo(e.currentTarget.scrollLeft, e.currentTarget.scrollTop)}
+      onChange={e => edit(e.target.value)}/>
+  </div>;
+}
+
+function CopyValue({ value }: { value: unknown }) {
+  const [message, setMessage] = useState('');
+  return <button title="复制字段值" onClick={async () => {
+    try {
+      await navigator.clipboard.writeText(typeof value === 'string' ? value : JSON.stringify(value));
+      setMessage('已复制');
+    } catch { setMessage('请手动复制'); }
+  }}><code>{JSON.stringify(value)}</code> {message}</button>;
+}
+
+function ResultTree({ value, depth = 0 }: { value: unknown; depth?: number }) {
+  if (value === null || typeof value !== 'object' || depth > 12)
+    return <CopyValue value={value}/>;
+  const entries = Object.entries(value);
+  return <details open={depth < 2}><summary>{Array.isArray(value) ? '数组' : '对象'} · {entries.length}</summary>
+    {entries.map(([name, child]) => <div key={name}><b>{name}</b> <ResultTree value={child} depth={depth + 1}/></div>)}
+  </details>;
+}
+
+function Divider({ vertical, change, value }: { vertical: boolean; change: (n: number) => void; value: number }) {
+  const clamp = (n: number) => change(Math.max(30, Math.min(70, n)));
+  return <div className="divider" role="separator" aria-label={vertical ? '调整题目宽度' : '调整编辑区高度'}
+    aria-orientation={vertical ? 'vertical' : 'horizontal'} aria-valuenow={value} aria-valuemin={30} aria-valuemax={70} tabIndex={0}
+    onKeyDown={e => {
+      if (['ArrowUp','ArrowLeft','ArrowRight','ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        clamp(value + (['ArrowUp','ArrowLeft'].includes(e.key) ? -3 : 3));
+      }
+    }}
+    onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+    onPointerMove={e => {
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      const box = e.currentTarget.parentElement!.getBoundingClientRect();
+      clamp(Math.round(100 * (vertical ? (e.clientX - box.left) / box.width : (e.clientY - box.top) / box.height)));
+    }}/>;
+}
+
 export const PracticeWorkspace: React.FC<{
+  navigate: (route: ScreenRoute) => void;
+  onStarted: (started: StartedSession) => void;
   session: SessionConfig;
   onSubmitted: (result: SubmittedSession) => void;
-}> = ({ session, onSubmitted }) => {
+}> = ({ session, navigate, onSubmitted, onStarted }) => {
   const [data, setData] = useState<WorkbenchData | null>(null);
-  const [status, setStatus] = useState<AgentStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedTool, setSelectedTool] = useState<string | null>(null);
-  const [toolParams, setToolParams] = useState('{\n  \n}');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [forms, setForms] = useState<Record<string, Record<string, string> | undefined>>({});
+  const form = !!forms[selectedTool ?? ''];
+  const fields = forms[selectedTool ?? ''] ?? {};
+  const setFields = (values?: Record<string, string>) =>
+    setForms(prev => ({ ...prev, [selectedTool!]: values }));
+  const [chapter, setChapter] = useState('题目描述');
+  const [pane, setPane] = useState('题目');
+  const [history, setHistory] = useState(false);
+  const [tree, setTree] = useState(false);
+  const [resultCopied, setResultCopied] = useState('');
+  const [width, setWidth] = useState(44);
+  const [height, setHeight] = useState(61);
+  const [order, setOrder] = useState<string[]>([]);
+  const [moving, setMoving] = useState(false);
+  const [sent, setSent] = useState<Record<number, string>>({});
+  const toolParams = drafts[selectedTool ?? ''] ?? '{\n  \n}';
+  const setToolParams = (text: string) => setDrafts(prev => ({ ...prev, [selectedTool!]: text }));
+  const tool = data?.task.tools.find(t => t.name === selectedTool);
+  useEffect(() => {
+    loadCatalog(session).then(c => setOrder((c.chapters?.length ? c.chapters : c.sections)
+      .flatMap(group => group.tasks.map(task => task.task_id)))).catch(() => setOrder([]));
+  }, [session]);
   const [calling, setCalling] = useState(false);
   const [callError, setCallError] = useState<string | null>(null);
-  const [callResult, setCallResult] = useState<{ status: number; body: unknown } | null>(null);
+  const [callResult, setCallResult] = useState<{ used: number; name: string; status: number; body: unknown } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const [status, setStatus] = useState<AgentStatus | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [diag, setDiag] = useState<{ checking: boolean; items: DiagItem[] }>({ checking: false, items: [] });
@@ -134,16 +230,17 @@ export const PracticeWorkspace: React.FC<{
   const agentBase = agentBaseOf(session);
   const sessionUrl = `${session.baseUrl.replace(/\/$/, '')}/s/${encodeURIComponent(token)}`;
 
-  const refresh = async (showLoadError: boolean): Promise<void> => {
+  const refresh = async (showLoadError: boolean): Promise<WorkbenchData | undefined> => {
     try {
       const [workbench, agentStatus] = await Promise.all([
         loadWorkbench(session),
         loadAgentStatus(session).catch(() => null),
       ]);
       setData(workbench);
-      if (agentStatus) setStatus(agentStatus);
+      setStatus(agentStatus);
       setError(null);
       setSelectedTool((current) => current ?? workbench.task.tools[0]?.name ?? null);
+      return workbench;
     } catch (e) {
       const message = e instanceof Error ? e.message : '加载工作台失败';
       if (showLoadError) setError(message);
@@ -222,17 +319,13 @@ export const PracticeWorkspace: React.FC<{
   };
 
   const handleCall = async () => {
-    if (!selectedTool || calling || submitting || data?.session.submission_id ||
+    if (moving || !selectedTool || calling || submitting || data?.session.submission_id ||
         (data && data.session.used >= data.session.max_calls)) return;
     let parsed;
     try {
-      parsed = JSON.parse(toolParams);
+      parsed = form && tool ? valuesOf(tool, fields) : objectOf(toolParams);
     } catch (e) {
-      setCallError('JSON 语法错误，请检查参数格式');
-      return;
-    }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      setCallError('参数必须是 JSON 对象');
+      setCallError(e instanceof Error ? e.message : '请检查参数格式');
       return;
     }
     setCalling(true);
@@ -240,8 +333,14 @@ export const PracticeWorkspace: React.FC<{
     setCallResult(null);
     try {
       const res = await callTool(session, selectedTool, parsed);
-      setCallResult(res);
-      await refresh(false);
+      setCallResult({ ...res, name: selectedTool, used: (data?.session.used ?? 0) + 1 });
+      setResultCopied('');
+      setHistory(false);
+      setPane('结果');
+      const updated = await refresh(false);
+      const last = updated?.calls[updated.calls.length - 1];
+      if (updated && last && last.name === selectedTool && updated.session.used === (data?.session.used ?? 0) + 1)
+        setSent(prev => ({ ...prev, [last.index]: JSON.stringify(parsed, null, 2) }));
     } catch (e) {
       setCallError(e instanceof Error ? e.message : '调用失败');
     } finally {
@@ -262,7 +361,7 @@ export const PracticeWorkspace: React.FC<{
   };
 
   if (loading) return <div className="workspace-stack"><Card><h2>加载中...</h2></Card></div>;
-  if (error) return <div className="workspace-stack"><Card><h2>加载失败</h2><p>{error}</p><Button onClick={() => { setLoading(true); void refresh(true); }}>重试</Button></Card></div>;
+  if (error) return <div className="workspace-stack"><Card><h2>加载失败</h2><p>{error}</p><Button onClick={() => void refresh(true)}>重试</Button></Card></div>;
   if (!data) return null;
 
   const isSubmitted = data.session.submission_id != null;
@@ -280,25 +379,67 @@ print(client.status())                          # 已用次数、产物 sha256`;
   const skeletonCopy = skeletonDisplay.replace('<会话令牌>', token);
   const taskText = formatTaskForCopy(data.task, { base: agentBase, token, used, maxCalls });
 
-  return (
-    <div className="workspace-stack">
-      <header className="workspace-header">
-        <h1>{data.task.title}</h1>
-        <Button disabled={submitting || calling || isSubmitted} onClick={handleSubmit}>
-          {isSubmitted ? '已交卷' : submitting ? '交卷中...' : '交卷'}
-        </Button>
-      </header>
-
-      <Card>
-        <div className="agent-head">
-          <h2 className="ws-card-title">题目情景</h2>
-          <button type="button" className="agent-copy" onClick={() => handleCopy('task', taskText)}>
-            {copied === 'task' ? '已复制全部' : '复制全部信息'}
-          </button>
-        </div>
-        <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{data.task.scenario}</p>
-      </Card>
-
+  const index = order.indexOf(data.task.task_id);
+  const busy = calling || submitting || moving;
+  const disabled = busy || isSubmitted || data.session.used >= data.session.max_calls;
+  const last = data.calls[data.calls.length - 1];
+  const result = last && data.session.used > (callResult?.used ?? 0) ? last : callResult ?? last;
+  const output = result && JSON.stringify(result.body, null, 2);
+  const move = async (id: string) => {
+    setMoving(true);
+    try { onStarted(await startCatalogTask(session, id)); }
+    catch { setCallError('打开题目失败，请重试'); }
+    finally { setMoving(false); }
+  };
+  function switchMode() {
+    if (!tool) return;
+    try {
+      if (form) {
+        setToolParams(JSON.stringify(valuesOf(tool, fields, true), null, 2));
+        setFields();
+      }
+      else {
+        const obj = objectOf(toolParams);
+        if (Object.keys(obj).some(key => !tool.parameters.some(p => p.name === key)))
+          throw new Error('包含表单未定义的参数，请使用 JSON 模式');
+        const next = Object.fromEntries(Object.entries(obj).map(([k,v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]));
+        for (const p of tool.parameters) {
+          if (Object.prototype.hasOwnProperty.call(obj, p.name) && JSON.stringify(valuesOf({ ...tool, parameters: [p] }, next)[p.name]) !== JSON.stringify(obj[p.name]))
+            throw new Error('参数无法无损转换，请使用 JSON 模式');
+        }
+        setFields(next);
+      }
+      setCallError(null);
+    } catch (e) { setCallError(String(e)); }
+  }
+  return <div className="studio" data-pane={pane}>
+    <header>
+      <button onClick={() => navigate('catalog')}>← 题库</button>
+      {index >= 0 && <>
+        <button aria-label="上一题" disabled={!index || busy} onClick={() => move(order[index-1])}>‹</button>
+        <span>{index+1} / {order.length}</span>
+        <button aria-label="下一题" disabled={index === order.length-1 || busy} onClick={() => move(order[index+1])}>›</button>
+      </>}
+      <small>调用 {used} / {maxCalls}</small>
+      <Button variant="secondary" disabled={busy || isSubmitted} onClick={handleSubmit}>{isSubmitted ? '已交卷' : submitting ? '交卷中…' : '交卷'}</Button>
+    </header>
+    {callError && <div role="alert">{callError} <button onClick={() => setCallError(null)}>关闭</button></div>}
+    <nav className="mobile-panes">{['题目','操作','结果'].map(p => <button key={p} aria-pressed={pane === p} onClick={() => setPane(p)}>{p}</button>)}</nav>
+    <div className="studio-body" style={{ gridTemplateColumns: width + '% 12px minmax(0,1fr)' }}>
+      <section className="brief">
+        <nav>{['题目描述','评分标准','接入 Agent','辅助工具'].map(t => <button key={t} aria-pressed={chapter === t} onClick={() => setChapter(t)}>{t}</button>)}</nav>
+        <article>
+          {chapter === '题目描述' ? <>
+            <h1>{data.task.title}</h1>
+            {data.task.scenario.split('\n').map((line,i) => <p key={i}>{line.split(/(\b[a-z]+_[a-z_]+\b|\/workspace\/[\w./-]+|\b(?:offset|cursor|limit|null)\b)/g)
+              .map((chunk,j) => j%2 ? <code key={j}>{chunk}</code> : chunk)}</p>)}
+          </> : chapter === '评分标准' ? <>
+            <ul>{data.task.judges.map(text => <li key={text}>{text}</li>)}</ul>
+            <p>评分依据包括最终产物和工具调用过程。</p>
+          </> : chapter === '接入 Agent' ? <>
+            <button className="agent-copy" onClick={() => handleCopy('task', taskText)}>
+              {copied === 'task' ? '已复制全部' : '复制全部信息（含会话令牌）'}
+            </button>
       <Card>
         <div className="agent-head">
           <h2 className="ws-card-title">接入你的 Agent</h2>
@@ -369,15 +510,6 @@ print(client.status())                          # 已用次数、产物 sha256`;
         <p className="agent-hint">薄客户端在 <code>sdk/arena_agent_client.py</code>，也可按 manifest 自己实现。分页、重试与参数推导由你的 Agent 决定。</p>
       </Card>
 
-      {data.task.judges.length > 0 && (
-        <Card>
-          <h2 className="ws-card-title">判分会看这几条</h2>
-          <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, lineHeight: 1.8 }}>
-            {data.task.judges.map(text => <li key={text}>{text}</li>)}
-          </ul>
-        </Card>
-      )}
-
       <Card>
         <div className="agent-head">
           <h2 className="ws-card-title">实时调用记录</h2>
@@ -401,77 +533,121 @@ print(client.status())                          # 已用次数、产物 sha256`;
           </div>
         )}
 
-        {data.calls.length === 0 ? (
-          <p className="agent-empty">还没有调用记录。</p>
-        ) : (
-          <div className="live-skill-list">
-            {data.calls.map(call => (
-              <details key={call.index} className="tool-history-item">
-                <summary>#{call.index} {call.name} <Tag tone={call.status < 400 ? 'pass' : 'warn'}>HTTP {call.status}</Tag></summary>
-                <pre className="call-result">{JSON.stringify(call.body, null, 2)}</pre>
-              </details>
-            ))}
-          </div>
-        )}
-
-        <details className="agent-fold">
-          <summary>手动调工具（排查用）</summary>
-          <div className="tool-list">
-            {data.task.tools.map(tool => (
-              <button key={tool.name} type="button" aria-pressed={selectedTool === tool.name} className={`tool-card ${selectedTool === tool.name ? 'selected' : ''}`} onClick={() => setSelectedTool(tool.name)}>
-                <strong>{tool.name}</strong>
-                <p>{tool.description}</p>
-              </button>
-            ))}
-          </div>
-
-          {selectedTool && (
-            <div className="tool-editor">
-              <div className="tool-signature">
-                <strong>{selectedTool} 参数</strong>
-                {data.task.tools.find(tool => tool.name === selectedTool)?.parameters.map(param => (
-                  <p key={param.name}><code>{param.name}</code> · {param.type}{param.required ? ' · 必填' : ' · 可选'}{param.description ? ` · ${param.description}` : ''}{param.minimum !== undefined ? ` · 最小 ${param.minimum}` : ''}{param.maximum !== undefined ? ` · 最大 ${param.maximum}` : ''}</p>
-                ))}
-              </div>
-              <h3 style={{ fontSize: 14, marginTop: 16, marginBottom: 8 }}>参数 (JSON)</h3>
-              <textarea
-                className="json-textarea"
-                value={toolParams}
-                onChange={e => setToolParams(e.target.value)}
-                disabled={calling || submitting || isSubmitted || data.session.used >= data.session.max_calls}
-              />
-              {callError && <p style={{ color: 'var(--color-danger)', fontSize: 13, marginTop: 8 }}>{callError}</p>}
-              <div style={{ marginTop: 12 }}>
-                <Button disabled={calling || submitting || isSubmitted || data.session.used >= data.session.max_calls} onClick={handleCall}>{calling ? '调用中...' : '单次调用'}</Button>
-              </div>
-            </div>
-          )}
-
-          {callResult && (
-            <div className="call-result-box" style={{ marginTop: 16 }}>
-              <h3 style={{ fontSize: 14, marginBottom: 8 }}>调用结果 (HTTP {callResult.status})</h3>
-              <pre className="call-result">{JSON.stringify(callResult.body, null, 2)}</pre>
-            </div>
-          )}
-        </details>
       </Card>
+          </> : <>
+      <details className="lab-help"><summary>使用 AI 助手</summary>
+        <p style={{ margin: '0 0 12px', fontSize: 14 }}>
+          根据助手能否发送请求、能否连接当前服务选择接入方式。
+        </p>
+        {/* 两件条件是并列的，不是「装在哪」的粗分：装在本机但不会调任意网址的聊天客户端，
+            和跑在云上、会发请求却进不来 127.0.0.1 的助手，都不是「直连」那一格。 */}
+        <div className="fork-grid">
+          <article className="fork-cell">
+            <p className="fork-when">支持请求 · 可直连</p>
+            <p className="fork-who">装在你电脑上的助手：Cursor、Claude Code、通义灵码、WorkBuddy 这类</p>
+            <a className="fork-do" href={`${sessionUrl}/prompt.txt`} target="_blank" rel="noreferrer">下载任务提示词</a>
+            <p className="fork-note">把文件交给它，它自己调；调完回来点「交卷」。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">支持请求 · 无法直连</p>
+            <p className="fork-who">跑在云上的助手：会发请求，但进不来你这台机器</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">使用复制粘贴模式</a>
+            <p className="fork-note">它说调什么，你贴进去；贴一条也行，整段清单一次贴完也行。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">不支持请求 · 可直连</p>
+            <p className="fork-who">装在你电脑上的聊天客户端：能聊天，但不会自己调工具</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">使用复制粘贴模式</a>
+            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
+          </article>
+          <article className="fork-cell">
+            <p className="fork-when">不支持请求 · 无法直连</p>
+            <p className="fork-who">网页版聊天：豆包、DeepSeek 的网页</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">使用复制粘贴模式</a>
+            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
+          </article>
+        </div>
+        <p className="fork-foot">不管走哪条，调用都由服务器记账；做完了回这一页点「交卷」。</p>
+      </details>
 
-      <Card>
-        <details className="agent-fold">
-          <summary>兼容入口：现成 AI 助手 / 粘贴版 / 旧版做题页</summary>
-          <div className="agent-compat">
-            <p>
-              不想写 Agent，也可以让现成助手代做：本机助手用「给 AI 的说明」，
-              网页聊天或不会发请求的用「粘贴版」。调用同样记账，完成后回这里交卷。
-            </p>
-            <div className="agent-compat__links">
-              <a href={`${sessionUrl}/prompt.txt`} target="_blank" rel="noreferrer">给 AI 的说明（prompt.txt）</a>
-              <a href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">粘贴版</a>
-              <a href={sessionUrl} target="_blank" rel="noreferrer">旧版做题页</a>
-            </div>
-          </div>
-        </details>
-      </Card>
+      <details className="lab-help"><summary>本地编辑器配置</summary>
+        <p style={{ margin: 0, fontSize: 14 }}>
+          不必在这个页面点。终端跑下面这条，它会起本地工具服务并打印工具地址、可复制的调用示例：
+        </p>
+        <pre style={{ margin: '10px 0 0', padding: '10px 12px', background: 'var(--color-code-bg)', color: 'var(--color-code-text)', borderRadius: 8, fontSize: 12, lineHeight: 1.6, overflowX: 'auto' }}>
+{`PYTHONPATH=src python -m arena.lab --task ${data.task.task_id} --log my-run.jsonl`}
+        </pre>
+        <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: '8px 0 0' }}>
+          跑完用 <code>--from-log my-run.jsonl --report report.html</code> 直接出与报告页同一份判分结果。
+        </p>
+      </details>
+
+
+            <a href={sessionUrl} target="_blank" rel="noreferrer">旧版做题页</a>　<a href={sessionUrl + '/manual'} target="_blank" rel="noreferrer">粘贴版</a>
+            <button onClick={() => navigate('journey')}>提示与更多练习 →</button>
+          </>}
+        </article>
+      </section>
+      <Divider vertical change={setWidth} value={width}/>
+      <div className="right-pane" style={{ gridTemplateRows: height + '% 12px minmax(0,1fr)' }}>
+        <section className="editor" onKeyDown={e => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void handleCall(); }
+        }}>
+          <nav>{data.task.tools.map(t => <button key={t.name} aria-pressed={t.name === selectedTool} disabled={busy}
+            onClick={() => {
+              if (t.name === selectedTool) return;
+              setSelectedTool(t.name); setCallError(null);
+            }}>{t.name}</button>)}</nav>
+          {tool ? <>
+            <details className="docs" key={tool.name}>
+              <summary>参数说明　{tool.parameters.map(p => p.name + (p.required ? '*' : '')).join(', ')}</summary>
+              <p>{tool.description}</p>
+              {tool.parameters.map(p => <p key={p.name}><code>{p.name}</code> · {p.type} {p.required ? '必填' : '可选'} {p.description} {p.minimum != null && '最小 ' + p.minimum} {p.maximum != null && '最大 ' + p.maximum}</p>)}
+            </details>
+            {form ? <div className="fields">{tool.parameters.map(p => <label key={p.name}>
+              <span>{p.name} {p.required && '*'}</span>
+              <input disabled={disabled} value={fields[p.name] ?? ''} placeholder={[p.type,p.minimum != null && '≥ '+p.minimum,p.maximum != null && '≤ '+p.maximum,p.description].filter(Boolean).join(' · ')}
+                onChange={e => setFields({ ...fields, [p.name]: e.target.value })}/>
+            </label>)}{!tool.parameters.length && '此工具无需参数'}</div> :
+              <JsonEditor key={'editor-' + tool.name} text={toolParams} edit={setToolParams} disabled={disabled}/>}
+            <footer>
+              <button disabled={disabled} onClick={switchMode}>{form ? '切换 JSON' : '切换表单'}</button>
+              {form ? <button disabled={disabled} onClick={() => { setFields(); setToolParams('{}'); setCallError(null); }}>清空</button> :
+                <button disabled={disabled} onClick={() => {
+                  try { setToolParams(JSON.stringify(objectOf(toolParams), null, 2)); setCallError(null); }
+                  catch (e) { setCallError(String(e)); }
+                }}>格式化</button>}
+              <Button disabled={disabled} onClick={handleCall}>{calling ? '调用中…' : '▶ 执行调用'}</Button>
+            </footer>
+          </> : <p>本题没有可用工具</p>}
+        </section>
+        <Divider vertical={false} change={setHeight} value={height}/>
+        <section className="output">
+          <nav>
+            <button aria-pressed={!history} onClick={() => setHistory(false)}>执行结果</button>
+            <button aria-pressed={history} onClick={() => setHistory(true)}>历史 ({data.calls.length})</button>
+            {!history && result && <>
+              <button onClick={() => setTree(!tree)}>{tree ? '原文' : '树形'}</button>
+              <button onClick={async () => {
+                try { await navigator.clipboard.writeText(output); setResultCopied('已复制'); }
+                catch { setResultCopied('请手动复制'); }
+              }}>{resultCopied || '复制'}</button>
+            </>}
+          </nav>
+          <article aria-live="polite" key={String(history) + data.session.used}>
+            {history ? data.calls.length ? [...data.calls].reverse().map(c => <details key={c.index}>
+              <summary>#{c.index} {c.name} · HTTP {c.status}</summary>
+              {sent[c.index] && <button disabled={disabled} onClick={() => {
+                setSelectedTool(c.name); setForms({ ...forms, [c.name]: undefined }); setDrafts({ ...drafts, [c.name]: sent[c.index] }); setPane('操作');
+              }}>填入参数</button>}
+              <pre>{JSON.stringify(c.body,null,2)}</pre>
+            </details>) : '暂无调用记录' : calling ? '调用中…' : result ? <>
+              <Tag tone={result.status < 400 ? 'pass' : 'warn'}>HTTP {result.status}</Tag> {result.name}
+              {tree ? <ResultTree value={result.body}/> : <pre>{output}</pre>}
+            </> : '执行工具后，返回数据会显示在这里。'}
+          </article>
+        </section>
+      </div>
     </div>
-  );
+  </div>;
 };

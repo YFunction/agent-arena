@@ -83,7 +83,7 @@
   position: relative;
   pointer-events: auto;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--tabs, 4), minmax(0, 1fr));
   width: min(100%, 316px);
   gap: 0;
   padding: 4px;
@@ -101,7 +101,7 @@
   top: var(--nav-padding, 4px);
   bottom: var(--nav-padding, 4px);
   left: var(--nav-padding, 4px);
-  width: calc((100% - 2 * var(--nav-padding, 4px)) / 4);
+  width: calc((100% - 2 * var(--nav-padding, 4px)) / var(--tabs, 4));
   border-radius: 22px;
   corner-shape: squircle;
   background: var(--color-accent-soft);
@@ -306,7 +306,7 @@
   .app-shell:has(input:focus, textarea:focus, select:focus) .apple-bottom-nav-wrap { opacity: 0; pointer-events: none; transform: translateY(12px); }
   .apple-topbar__inner { height: 54px; }
   .apple-topbar__session { min-height: 44px; max-width: 46%; }
-  .apple-bottom-nav { --nav-padding: 6px; width: min(100%, 280px); padding: var(--nav-padding); border-radius: 999px; }
+  .apple-bottom-nav { --nav-padding: 6px; width: min(100%, 360px); padding: var(--nav-padding); border-radius: 999px; }
   .apple-bottom-nav__selection { border-radius: 999px; }
   .apple-bottom-nav__item { min-height: 50px; border-radius: 999px; font-size: 11px; }
   .apple-bottom-nav__icon { width: 17px; height: 17px; }
