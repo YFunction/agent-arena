@@ -407,3 +407,20 @@ def test_the_two_flashes_are_different_sentences():
     assert "记下了" in saved and "什么都没写" not in saved
     assert "什么都没写" in empty and "记下了" not in empty
 
+
+
+def test_diff_table_shows_missing_as_unfilled_and_quotes_strings():
+    """独立报告页的对照表：null 不写「—」，字符串与数字并排能看出类型（2026-12-20）。"""
+    table = report_html._diff_table(
+        [
+            {"field": "offending_line", "expected": 22, "actual": None},
+            {"field": "valid_count", "expected": 16, "actual": "16"},
+        ],
+        {"offending_line": "出错行号", "valid_count": "有效条数"},
+    )
+    assert "<td>22</td>" in table
+    assert 'class="off"&gt;未填写' in table or '<td class="off">未填写</td>' in table
+    assert "—" not in table, f"空值仍显示成破折号：{table}"
+    # 字符串必须带引号，否则与数字 16 并排一模一样
+    assert "&quot;16&quot;" in table, table
+    assert '<td class="off">&quot;16&quot;</td>' in table, table

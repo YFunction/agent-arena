@@ -46,16 +46,17 @@ def live(tmp_path_factory):
 
 
 def test_the_whole_path_from_link_to_report_is_walked(live):
-    """16 步一个不少——少一步就等于少一块"上线前真的验过"的地方。"""
+    """17 步一个不少——少一步就等于少一块"上线前真的验过"的地方。"""
     host, port = live
     steps = smoke.run(host, port, ADMIN)
     titles = [step.title for step in steps]
 
-    assert len(steps) == 16, f"自检步骤数变了（{len(steps)}）：{titles}"
+    assert len(steps) == 17, f"自检步骤数变了（{len(steps)}）：{titles}"
     for must in (
         "服务探活 /healthz",
         "没口令开不了会话",
         "开一条做题链接",
+        "绝对地址带完整 origin（含端口）",
         "做题页给出地址与工具清单",
         "没交卷时看报告给 409",
         "踩到故障：500 原样回放",
@@ -131,3 +132,15 @@ def test_cli_against_a_dead_port_exits_1_and_names_the_address(capsys):
     # （"自检对象"那一行也有地址，所以这里断言的是同一句。）
     assert f"连不上 127.0.0.1:{port}" in out
     assert "自检没通过" in out
+
+
+def test_full_origin_check_catches_missing_port():
+    """反代剥掉端口（2026-12-20 外评）时，断言必须报出 origin 不一致。"""
+    smoke._require_full_origin(
+        "manifest", "http://124.70.66.219:8091/agent/manifest", "124.70.66.219", 8091)
+    with pytest.raises(AssertionError, match="origin"):
+        smoke._require_full_origin(
+            "manifest", "http://124.70.66.219/agent/manifest", "124.70.66.219", 8091)
+    with pytest.raises(AssertionError, match="origin"):
+        smoke._require_full_origin(
+            "manifest", "http://124.70.66.219:8090/agent/manifest", "124.70.66.219", 8091)

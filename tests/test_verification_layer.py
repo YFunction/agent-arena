@@ -206,3 +206,28 @@ def test_report_page_labels_verified_full_pass():
     page = report_html.render_html(_build(HONEST, provenance="session_ledger"))
     assert "已核验判定" in page
     assert "全过了" in page
+
+
+# ── 5. 可信度文案不许和分项结论打架（2026-12-20 外评）───────────────────────
+
+
+def test_verified_full_score_says_passed():
+    report = _build(HONEST, provenance="session_ledger")
+    v = report["verification"]
+    assert report["score"]["ratio"] == 1.0
+    assert v["note"] == "来源可信，本题已通过。"
+    page = report_html.render_html(report)
+    assert "本题已通过" in page and "也可算通过" not in page
+
+
+def test_verified_partial_score_says_not_passed_yet():
+    """有 fail 项时不能一边说「有缺陷、没过 1 项」一边说「也可算通过」。"""
+    partial = _build(HONEST, provenance="session_ledger",
+                     content='{"valid_count": 9, "total_amount": 1837.99}')
+    assert 0.0 < partial["score"]["ratio"] < 1.0
+    v = partial["verification"]
+    assert v["level"] == "verified"
+    assert v["note"] == "来源可信，可以计入掌握度，但本题尚未通过，原因是以下项目未满足。"
+    assert "也可算通过" not in v["note"]
+    page = report_html.render_html(partial)
+    assert "尚未通过" in page and "也可算通过" not in page

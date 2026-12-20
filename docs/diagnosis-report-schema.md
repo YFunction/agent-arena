@@ -216,11 +216,11 @@ v1 的分母是 6，语义是"缺数据也不缩小分母"，方向正确。但�
 
 `score.ratio` 只回答**产物对不对**；`verification` 回答**这份判定可不可信、能不能作为通过/掌握度的依据**。两层分开，因为分数不改也照样会被下游误读成「证据完整」：
 
-| level | 条件 | 分数 | 计入掌握度 / 算通过 |
-|---|---|---|---|
-| `verified` | `submission.provenance == "session_ledger"` 且没有矛盾标注、本次不算数/没评上 | 照算 | 是 |
-| `reference` | 自报（缺省按自报保守处理）；或标注含 `report_written_before_fetch` / `trace_contradicts_fault` | **照算**（只反映产物） | **否** |
-| `insufficient` | 作废（版本不一致）/ 缺过程 / 没取到任何证据 | 已为 0 | 否 |
+| level | 条件 | 分数 | 计入掌握度 | 本题是否通过 |
+|---|---|---|---|---|
+| `verified` | `submission.provenance == "session_ledger"` 且没有矛盾标注、本次不算数/没评上 | 照算 | 是 | 仅当 `score.ratio` 满分才通过（`note` 分开写「已通过」/「尚未通过，原因是以下项目未满足」） |
+| `reference` | 自报（缺省按自报保守处理）；或标注含 `report_written_before_fetch` / `trace_contradicts_fault` | **照算**（只反映产物） | **否** | **否** |
+| `insufficient` | 作废（版本不一致）/ 缺过程 / 没取到任何证据 | 已为 0 | 否 | 否 |
 
 - **为什么分数不动**：外部裁判本轮明确「这比再加一条备注更重要」，但也没要求改分母；分数保持单调，改动只在「这份分数能拿去干什么」。
 - **下游执行者**：`mastery.skill_evidence()` 读 `verification.enters_mastery=false` ⇒ 整份不计入 P（`ignored` 记 `unverified:state=...`，`skipped` 记 `unverified`）；`store.effective_passed()` 读 `counts_as_pass=false` ⇒ 满分也不算通过（`hosting.board` 与刷题区「已通过」都用它）；报告页与 web 报告页把 `note` 整句渲染出来，参考结果不给「全过了」。

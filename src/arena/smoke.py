@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import ui
 
@@ -118,6 +119,24 @@ def _expect_status(what: str, want: int | tuple[int, ...], status: int, body: st
         ok = status == want
     if not ok:
         raise AssertionError(_why_status(what, want, status, body))
+
+
+def _require_full_origin(what: str, url: Any, host: str, port: int) -> None:
+    """绝对地址必须与本次访问的 origin 完全一致——含端口（2026-12-20 外评）。
+
+    原来只断言路径结尾是 `/agent/manifest`；反代 `Host $host` 剥掉 `:8091` 后，
+    服务端发出的绝对地址少了端口，单测和旧冒烟全绿，外部 Agent 却会连错地址。
+    """
+    if not isinstance(url, str) or not url:
+        raise AssertionError(f"{what} 没给出绝对地址：{url!r}")
+    parts = urlsplit(url)
+    default_port = 443 if parts.scheme == "https" else 80
+    actual_port = parts.port or default_port
+    if parts.scheme not in ("http", "https") or parts.hostname != host or actual_port != port:
+        raise AssertionError(
+            f"{what}={url!r} 的 origin 与本次访问的 http://{host}:{port} 不一致"
+            "——反向代理可能剥掉了端口，或地址覆盖项写成了错的 origin"
+        )
 
 
 def _script_free(what: str, html: str) -> None:
@@ -201,6 +220,29 @@ def _walk(client: _Client, admin_token: str, task_id: str, steps: list[Step]) ->
     if len(token) < 20:
         fail(title, f"拿到的会话编号太短：{token!r}")
     ok(title, f"token {token[:6]}…（{len(token)} 位）")
+
+    # ── 3b. 绝对地址 origin 必须完整带端口（2026-12-20 外评）───────────────
+    title = "绝对地址带完整 origin（含端口）"
+    host, port = client.host, client.port
+    _require_full_origin("开链接返回的 url", (payload or {}).get("url"), host, port)
+    _require_full_origin("开链接返回的 tools_url", (payload or {}).get("tools_url"), host, port)
+    status, manifest, body = client.json(
+        "GET", "/agent/manifest",
+        headers={"Authorization": f"Bearer {token}"})
+    _expect_status(title, 200, status, body)
+    protocol = (manifest or {}).get("protocol") or {}
+    base = protocol.get("base_url")
+    _require_full_origin("manifest.protocol.base_url", base, host, port)
+    endpoints = protocol.get("endpoints") or {}
+    for key in ("manifest", "tools", "status", "discovery", "docs"):
+        _require_full_origin(f"manifest.protocol.endpoints.{key}", endpoints.get(key), host, port)
+    if endpoints.get("manifest") != f"{str(base).rstrip('/')}/agent/manifest":
+        fail(title, f"manifest 地址与 endpoints.manifest 不一致：{base!r} / {endpoints.get('manifest')!r}")
+    status, started, body = client.json(
+        "POST", f"/s/{token}/catalog/start", {"task_id": task_id})
+    _expect_status(title, (200, 201), status, body)
+    _require_full_origin("catalog/start 返回的 url", (started or {}).get("url"), host, port)
+    ok(title, f"url / tools_url / manifest / catalog 都以 http://{host}:{port} 开头")
 
     # ── 4. 做题页：给了地址和工具，没夹带答案 ─────────────────────────────
     title = "做题页给出地址与工具清单"

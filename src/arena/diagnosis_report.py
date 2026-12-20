@@ -64,7 +64,7 @@ REPORT_LAYER_PATTERNS = frozenset({GROUNDED_PATTERN})
 # 判定可信度分层（2026-12-16 外部裁判结论后的「最该先做的一件事」）：
 # 分数只回答「产物对不对」（score.ratio，一个字不动），`verification` 回答
 # 「这份判定可不可信、能不能拿去做通过/掌握度的依据」。两者必须分开：
-#   已核验 = 平台账本 + 时序无矛盾（可计入掌握度、可算通过）；
+#   已核验 = 平台账本 + 时序无矛盾（可计入掌握度；是否「通过」另看 score.ratio 是否满分）；
 #   参考结果 = 自报未对账 / 时序矛盾 / 轨迹与故障位不符（分数照算，但不计入掌握度、不算通过）；
 #   证据不足 = 本次根本没评上或不算数（作废 / 缺过程 / 没取到证据）。
 VERIFICATION_LEVELS = ("verified", "reference", "insufficient")
@@ -902,7 +902,8 @@ def _first_success(calls: list[dict], names: set[str]) -> tuple[int, dict] | Non
 
 
 def _build_verification(submission: dict, annotations: list[dict], *,
-                        insufficient_reason: str | None) -> dict:
+                        insufficient_reason: str | None,
+                        ratio: float = 0.0) -> dict:
     """判定可信度分层：把「产物对不对」与「这份判定可不可信」拆成两层。
 
     只读三样已存在的事实，不新增任何断言、不改任何分数：
@@ -928,8 +929,13 @@ def _build_verification(submission: dict, annotations: list[dict], *,
         level = REFERENCE if reasons else VERIFIED
     label = VERIFICATION_LABELS[level]
     if level == VERIFIED:
-        note = ("调用记录由平台账本记录，且与题面时序没有矛盾——"
-                "这个分数可以计入掌握度，也可算通过。")
+        # 2026-12-20 外评：note 原来只说「已核验」，满分/未满分都写「也可算通过」，
+        # 与同一页「有缺陷、没过 N 项」直接打架。已核验只说明来源可信，
+        # 本题是否通过仍由 score.ratio 是否满分决定——两句话分开写。
+        if float(ratio) >= 1.0:
+            note = "来源可信，本题已通过。"
+        else:
+            note = "来源可信，可以计入掌握度，但本题尚未通过，原因是以下项目未满足。"
     elif level == REFERENCE:
         why = "；".join(VERIFICATION_REASON_TEXT.get(r, r) for r in reasons)
         note = f"{why}。分数只反映产物对不对，不计入掌握度，也不算通过。"
@@ -1178,11 +1184,12 @@ def build_report(task: dict, raw: dict, vocab: set[str] | None = None,
         else "process_missing" if missing_process
         else None
     )
-    verification = _build_verification(
-        raw.get("submission") or {}, annotations, insufficient_reason=insufficient_reason
-    )
     weighted_sum = 0 if suppressed else counterfactual_credit
     ratio = 0.0 if suppressed else round(counterfactual_credit / credit_total, 6)
+    verification = _build_verification(
+        raw.get("submission") or {}, annotations,
+        insufficient_reason=insufficient_reason, ratio=ratio,
+    )
     by_state = {s: sum(1 for a in assertions if a["state"] == s) for s in STATES}
     if disqualified:
         notes.append(

@@ -257,6 +257,27 @@ def _same_value(expected: object, actual: object, tolerance: object) -> bool:
     return expected == actual
 
 
+def _diff_cell(value: object, *, blank: str) -> str:
+    """对照表里一格怎么显示。
+
+    2026-12-20 外评：`null` 原来显示成「—」，字符串 `"16"` 与数字 `16` 并排也一模一样。
+    这里与 React 报告页对齐：空值写「未填写」，字符串带引号，容器按 JSON 显示——
+    不改判分，只让读者不看解释也能分出类型。
+    """
+    if value is None:
+        return blank
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, (int, float)):
+        return _scalar(value) or str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except TypeError:
+        return str(value)
+
+
 def _diff_table(diffs: list, fields: dict) -> str:
     rows = []
     for diff in diffs:
@@ -264,14 +285,16 @@ def _diff_table(diffs: list, fields: dict) -> str:
             continue
         key = str(diff.get("field") or "")
         name = fields.get(key) or key
-        want, got = _scalar(diff.get("expected")), _scalar(diff.get("actual"))
-        if want is None and got is None:
+        want_raw, got_raw = diff.get("expected"), diff.get("actual")
+        if want_raw is None and got_raw is None:
             continue
-        same = _same_value(diff.get("expected"), diff.get("actual"), diff.get("tolerance"))
+        want = _diff_cell(want_raw, blank="—")
+        got = _diff_cell(got_raw, blank="未填写")
+        same = _same_value(want_raw, got_raw, diff.get("tolerance"))
         cell = "" if same else ' class="off"'
         rows.append(
-            f'<tr><td class="k">{_esc(name)}</td><td>{_esc(want or "—")}</td>'
-            f'<td{cell}>{_esc(got or "—")}</td></tr>'
+            f'<tr><td class="k">{_esc(name)}</td><td>{_esc(want)}</td>'
+            f'<td{cell}>{_esc(got)}</td></tr>'
         )
     if not rows:
         return ""

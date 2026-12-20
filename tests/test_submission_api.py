@@ -840,9 +840,11 @@ def test_agent_discovery_and_docs_need_no_token(roomy):
     """拿到站点地址就能查到全部 /agent 端点与协议文档，不必翻前端 JS（2026-12-19 外评）。"""
     status, disc = roomy.json_call("GET", "/agent")
     assert status == 200 and disc["contract_version"] == "arena-agent-1"
-    assert disc["endpoints"]["manifest"].endswith("/agent/manifest")
-    assert disc["endpoints"]["tools"].endswith("/agent/tools/{name}")
-    assert disc["endpoints"]["status"].endswith("/agent/status")
+    origin = f"http://{roomy.host}:{roomy.port}"
+    # 2026-12-20 外评：只查结尾会漏掉反代剥端口——必须锁完整 origin（含端口）。
+    assert disc["endpoints"]["manifest"] == f"{origin}/agent/manifest"
+    assert disc["endpoints"]["tools"] == f"{origin}/agent/tools/{{name}}"
+    assert disc["endpoints"]["status"] == f"{origin}/agent/status"
     assert "Authorization" in disc["auth"]["header"]
     status, docs = roomy.json_call("GET", "/agent/docs")
     assert status == 200 and docs["format"] == "markdown"
@@ -851,10 +853,12 @@ def test_agent_discovery_and_docs_need_no_token(roomy):
     token = _open(roomy)["session"]["token"]
     status, manifest = roomy.json_call("GET", "/agent/manifest", headers=_agent_headers(token))
     assert status == 200
-    assert manifest["protocol"]["base_url"].startswith("http://")
+    assert manifest["protocol"]["base_url"] == origin
+    for key in ("manifest", "tools", "status", "discovery", "docs"):
+        assert manifest["protocol"]["endpoints"][key].startswith(origin + "/agent"), key
     assert manifest["protocol"]["endpoints"]["manifest"] == (
         manifest["protocol"]["base_url"] + "/agent/manifest")
-    assert manifest["protocol"]["endpoints"]["status"].endswith("/agent/status")
+    assert manifest["protocol"]["endpoints"]["status"] == f"{origin}/agent/status"
 
 
 def test_agent_tools_use_bearer_and_status_tracks_ledger_and_artifact(roomy):
