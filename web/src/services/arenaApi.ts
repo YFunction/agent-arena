@@ -76,6 +76,7 @@ export interface LiveReport {
     label: string;
     source?: string;
     reasons?: string[];
+    judgment_trusted?: boolean;
     enters_mastery: boolean;
     counts_as_pass: boolean;
     note: string;

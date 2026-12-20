@@ -62,7 +62,7 @@
 | S10 猜游标 | `1 / 10 / 0 / next` 全部 400 `invalid_cursor`；完整提交同样落 0.25 |
 | 参数面白名单 | 仅 `missing_param / bad_request / invalid_limit / offset_out_of_range` 可豁免 fault_not_triggered；凭据类、目标类、未知码均不豁免 |
 
-**verification 的真实差异**：当前平台账本只看可信度，不再用满分门控 `counts_as_pass`，所以 S2 的 0.25 实测为 `verified / counts_as_pass=true`，但 `full_mark_pass=false`。本轮遵守“不改 verification 分层”的约束，没有暗改；探针把两个字段分开钉住。
+**verification 的真实差异**：平台账本只看可信度，所以 S2 的 0.25 实测为 `verified / judgment_trusted=true`，但未通过（`counts_as_pass=false`、`full_mark_pass=false`；2026-12-20 拆名前 `counts_as_pass` 与「判定可信」同值，现只表示「可信且满分」）。本轮遵守“不改 verification 分层”的约束，没有暗改；探针把三个字段分开钉住。
 
 复现：`PYTHONPATH=src python scripts/grading_attack_probe.py`，末行必须为 `ATTACK_PROBE_PINNED=OK`。在线层在 `scripts/grading_online_probe.py`，使用真实 SessionRegistry、服务端工具执行与 session_calls 交卷，不是离线自报 trace。
 ## 1. 裁判点名要的四类样本，本包怎么对应
@@ -157,7 +157,7 @@
 执行者（不是只写文案）：
 - `mastery.skill_evidence()`：`enters_mastery=false` ⇒ 整份不计入 P（`ignored` 记 `unverified`，
   `skipped` 记 `unverified`）；旧报告缺该块按旧口径，不追溯。
-- `store.effective_passed()`：`counts_as_pass=false` ⇒ 满分也不算通过；`hosting.board` 的
+- `store.effective_passed()`：参考结果（`counts_as_pass=false` 或 `ratio < 1.0`）满分也不算通过；`hosting.board` 的
   「过几题」与刷题区「已通过」都改读它。
 - 报告页（服务端 HTML）与 web 报告页渲染 `verification.note`；参考结果不给「全过了」，
   分数副标题改为「产物得分（参考，不计入掌握度）」。

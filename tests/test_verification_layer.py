@@ -229,5 +229,21 @@ def test_verified_partial_score_says_not_passed_yet():
     assert v["level"] == "verified"
     assert v["note"] == "来源可信，可以计入掌握度，但本题尚未通过，原因是以下项目未满足。"
     assert "也可算通过" not in v["note"]
+    # 拆名：判定可信 ≠ 本题通过（2026-12-20 外评）
+    assert v["judgment_trusted"] is True and v["enters_mastery"] is True
+    assert v["counts_as_pass"] is False
     page = report_html.render_html(partial)
     assert "尚未通过" in page and "也可算通过" not in page
+
+
+def test_full_score_verified_counts_as_pass_only_when_full_mark():
+    """满分且已核验时 counts_as_pass 才为 true；参考结果即使满分也 false。"""
+    ver = _build(HONEST, provenance="session_ledger")["verification"]
+    assert ver["judgment_trusted"] is True and ver["counts_as_pass"] is True
+    ref = _build(HONEST)["verification"]
+    assert ref["judgment_trusted"] is False and ref["counts_as_pass"] is False
+    # 非满分且已核验：store.effective_passed 仍为 false（旧报告兼容路径同样拦）
+    partial = _build(HONEST, provenance="session_ledger",
+                     content='{"valid_count": 9, "total_amount": 1837.99}')
+    assert partial["verification"]["judgment_trusted"] is True
+    assert partial["verification"]["counts_as_pass"] is False

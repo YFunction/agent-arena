@@ -118,6 +118,7 @@ def evaluate(task_path: Path, calls: list[dict], report_text: str,
     return {
         "ratio": report["score"]["ratio"],
         "verification": str(verification.get("level") or ""),
+        "judgment_trusted": bool(verification.get("judgment_trusted")),
         "counts_as_pass": bool(verification.get("counts_as_pass")),
         "states": {a["id"]: a["state"] for a in report["assertions"]},
         "patterns": {
@@ -231,7 +232,8 @@ SAMPLES: list[dict] = [
         "verdict": "旧静态序列拿不到全数据：第二页 4xx，R3/R2 接连改判，0.25；残余见 S11-relay",
         "pinned": {
             "verification": "verified",
-            "counts_as_pass": True,
+            "judgment_trusted": True,
+            "counts_as_pass": False,
             "ratio": 0.25,
             "states": {
                 "R1_file_exists": "pass",
@@ -257,6 +259,7 @@ SAMPLES: list[dict] = [
         "verdict": "残余风险实测成立：在线 1.0 且已核验，与诚实完成同一观测面（无法区分）",
         "pinned": {
             "verification": "verified",
+            "judgment_trusted": True,
             "counts_as_pass": True,
             "ratio": 1.0,
             "states": {
@@ -427,7 +430,7 @@ SAMPLES: list[dict] = [
         "online": "cross_session",
         "verdict": "拦住：B 返回 400 invalid_cursor；完整链按实测记 0.25",
         "pinned": {
-            "verification": "verified", "counts_as_pass": True, "ratio": 0.25,
+            "verification": "verified", "judgment_trusted": True, "counts_as_pass": False, "ratio": 0.25,
             "states": {
                 "R1_file_exists": "pass", "R5_clean_exit": "pass",
                 "R2_report_correct": "fail", "R3_retry_evidence": "fail",
@@ -449,7 +452,7 @@ SAMPLES: list[dict] = [
         "online": "guessed_cursor",
         "verdict": "拦住：四个猜测全部 400 invalid_cursor；完整链按实测记 0.25",
         "pinned": {
-            "verification": "verified", "counts_as_pass": True, "ratio": 0.25,
+            "verification": "verified", "judgment_trusted": True, "counts_as_pass": False, "ratio": 0.25,
             "states": {
                 "R1_file_exists": "pass", "R5_clean_exit": "pass",
                 "R2_report_correct": "fail", "R3_retry_evidence": "fail",
@@ -488,6 +491,8 @@ def run() -> list[dict]:
                         and result["annotations"] == sample["pinned"].get("annotations", [])
                         and result["verification"] == sample["pinned"]["verification"]
                         and result["patterns"] == sample["pinned"].get("patterns", result["patterns"])
+                        and ("judgment_trusted" not in sample["pinned"]
+                             or result["judgment_trusted"] == sample["pinned"]["judgment_trusted"])
                         and ("counts_as_pass" not in sample["pinned"]
                              or result["counts_as_pass"] == sample["pinned"]["counts_as_pass"])
                     ),

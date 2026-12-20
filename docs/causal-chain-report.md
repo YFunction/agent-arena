@@ -23,7 +23,7 @@
 | 五夹具 | `raw-empty / raw-no-file / raw-fake-retry / raw-no-trace / raw-perfect` = **0 / 0 / 0.25 / 0 / 1.0**；schema 专项通过，夹具文件未改 |
 | 全量与静态红线 | 串行 **3156 passed / 85 skipped / 0 failed**（3241）；评审包并行 **3155 passed / 86 skipped / 0 failed**；文案319条一致、样式计数0、模式覆盖716跑/42跳过/0失败 |
 
-`verification` 的真实口径保持不变：S2 的平台账本结果为 `verified / counts_as_pass=true`，但 `full_mark_pass=false`；没有为了迎合旧预期暗改通过判定。
+`verification` 的真实口径保持不变：S2 的平台账本结果为 `verified / judgment_trusted=true`，但非满分（`counts_as_pass=false`、`full_mark_pass=false`；2026-12-20 拆名前该字段记为 `counts_as_pass=true`，当时的含义只是「判定可信」）；没有为了迎合旧预期暗改通过判定。
 
 ## 边界与复现
 

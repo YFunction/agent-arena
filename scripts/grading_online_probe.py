@@ -112,6 +112,7 @@ def online_evaluate(kind: str, sessions, submit_fn) -> dict:
     return {
         "ratio": report["score"]["ratio"],
         "verification": str(verification.get("level") or ""),
+        "judgment_trusted": bool(verification.get("judgment_trusted")),
         "counts_as_pass": bool(verification.get("counts_as_pass")),
         "full_mark_pass": report["score"]["ratio"] == 1.0 and bool(
             verification.get("counts_as_pass")),

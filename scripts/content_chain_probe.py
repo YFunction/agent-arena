@@ -160,6 +160,7 @@ def run_sample(kind: str, db, sessions, submit_fn) -> dict:
         "expected": _seed_expected(db, token),
         "ratio": report["score"]["ratio"],
         "verification": str(verification.get("level") or ""),
+        "judgment_trusted": bool(verification.get("judgment_trusted")),
         "counts_as_pass": bool(verification.get("counts_as_pass")),
         "full_mark_pass": report["score"]["ratio"] == 1.0 and bool(
             verification.get("counts_as_pass")),
@@ -193,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
         for item in results:
             print(f"== {item['kind']}")
             print(f"   ratio={item['ratio']} verification={item['verification']} "
-                  f"full_mark_pass={item['full_mark_pass']} counts_as_pass={item['counts_as_pass']}")
+                  f"full_mark_pass={item['full_mark_pass']} judgment_trusted={item['judgment_trusted']} counts_as_pass={item['counts_as_pass']}")
             print(f"   states={_short(item['states'])}")
             print(f"   patterns={_short(item['patterns'])}")
             print(f"   events={_short([(e['call_index'], e['name'], e['http_status'], e['error']) for e in item['http_events']])}")

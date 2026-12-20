@@ -44,9 +44,11 @@ notes[]              可选。报告出现"未覆盖情况"时必须在这里说
 annotations[]        可选（2026-12-16）。不改分的过程标注：{code, text}——先写产物后取数 /
                      轨迹与故障位不符。只给读者看，不进分数
 verification         判定可信度（2026-12-16，与 score.ratio 分层）：{level, label, source, reasons,
-                     enters_mastery, counts_as_pass, note}。verified=平台账本且时序无矛盾 /
+                     judgment_trusted, enters_mastery, counts_as_pass, note}。verified=平台账本且时序无矛盾 /
                      reference=自报未对账、时序矛盾或轨迹与故障位不符 / insufficient=本次没评上或不算数。
-                     **只有 verified 计入掌握度、才算通过**；旧报告没有这个键（按旧口径）
+                     judgment_trusted/enters_mastery=判定可信、可计入掌握度；`counts_as_pass`=本题已通过
+                     （判定可信且 score.ratio 满分，2026-12-20 拆名；旧报告里它是「判定可信」的旧值）。
+                     旧报告没有这个键（按旧口径）
 judge_scores[]       可选（B-04b）。跑了 judge 才有：每次评价的 {rating 1–4, suspected_patterns, rationale, model, latency_ms}
 judge_agreement      可选（B-04b）。跑了 judge 才有：两两比较中 rating 相同的比例，[0,1]
 rubric_fingerprint   可选（B-04e）。64 位十六进制：这份报告按哪版判据判的（rubric_gate + rubric_credit 的规范化 sha256）
@@ -223,7 +225,8 @@ v1 的分母是 6，语义是"缺数据也不缩小分母"，方向正确。但�
 | `insufficient` | 作废（版本不一致）/ 缺过程 / 没取到任何证据 | 已为 0 | 否 | 否 |
 
 - **为什么分数不动**：外部裁判本轮明确「这比再加一条备注更重要」，但也没要求改分母；分数保持单调，改动只在「这份分数能拿去干什么」。
-- **下游执行者**：`mastery.skill_evidence()` 读 `verification.enters_mastery=false` ⇒ 整份不计入 P（`ignored` 记 `unverified:state=...`，`skipped` 记 `unverified`）；`store.effective_passed()` 读 `counts_as_pass=false` ⇒ 满分也不算通过（`hosting.board` 与刷题区「已通过」都用它）；报告页与 web 报告页把 `note` 整句渲染出来，参考结果不给「全过了」。
+- **字段拆名（2026-12-20 外评）**：`judgment_trusted` 与 `enters_mastery` 同值（仅 `verified` 为 true），只回答「判定可不可信」；`counts_as_pass` = `judgment_trusted` 且 `score.ratio` 满分，才回答「本题已通过」。此前 `counts_as_pass` 与 `enters_mastery` 恒同值，非满分的已核验报告也写 `counts_as_pass=true`，被读成「也算通过」，与「尚未通过」文案打架。旧报告里的 `counts_as_pass` 旧值由 `store.effective_passed()` 同时判 `score.ratio >= 1.0` 兼容。
+- **下游执行者**：`mastery.skill_evidence()` 读 `verification.enters_mastery=false` ⇒ 整份不计入 P（`ignored` 记 `unverified:state=...`，`skipped` 记 `unverified`）；`store.effective_passed()` 要求 `score.ratio >= 1.0` 且 `counts_as_pass` 不为 false ⇒ 满分但参考结果也不算通过（`hosting.board` 与刷题区「已通过」都用它）；报告页与 web 报告页把 `note` 整句渲染出来，参考结果不给「全过了」。
 - **旧报告缺该键**：按旧口径处理（不追溯改历史），不补默认值——与 `rubric_fingerprint` 等可选键同款约定。
 - **仍没解决的**：碰巧调对（S2）在平台账本下仍是 `verified`（账本只证明调用发生过，不证明答案是从返回算的）；要真正关闭它得改任务结构（第二次调用的参数由第一次返回决定），不在本轮。
 

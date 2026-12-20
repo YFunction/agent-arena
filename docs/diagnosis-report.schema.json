@@ -427,7 +427,7 @@
     "verification": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["level", "label", "source", "reasons", "enters_mastery", "counts_as_pass", "note"],
+      "required": ["level", "label", "source", "reasons", "judgment_trusted", "enters_mastery", "counts_as_pass", "note"],
       "description": "判定可信度（2026-12-16 外部裁判后新增，与 score.ratio 分层）：score.ratio 只回答『产物对不对』，本块回答『这份判定可不可信、能不能作为掌握度的依据』。verified=平台账本且时序无矛盾（可计入掌握度；本题是否通过还要求 score.ratio 满分）；reference=自报未对账、时序矛盾或轨迹与故障位不符（分数照算，但不计入掌握度、不算通过）；insufficient=本次根本没评上或不算数（作废/缺过程/未取到证据）。可选键：旧报告没有，读方按旧口径处理，不补默认值",
       "properties": {
         "level": { "enum": ["verified", "reference", "insufficient"] },
@@ -447,8 +447,9 @@
           },
           "uniqueItems": true
         },
+        "judgment_trusted": { "type": "boolean", "description": "判定是否可信到足以作为有效判定（仅 verified 为 true）；与 enters_mastery 同值，与本题通过分开" },
         "enters_mastery": { "type": "boolean", "description": "是否计入掌握度（仅 verified 为 true）" },
-        "counts_as_pass": { "type": "boolean", "description": "判定是否可信到足以作为有效判定（仅 verified 为 true；不等于本题已通过，最终通过还要求 score.ratio 满分）" },
+        "counts_as_pass": { "type": "boolean", "description": "本题是否已通过：judgment_trusted 且 score.ratio 满分（2026-12-20 前该字段仅等于 judgment_trusted，旧报告仍按旧值兼容读取）" },
         "note": { "type": "string", "minLength": 1, "description": "给人看的一句话，页面直接渲染，不另拼文案" }
       }
     },

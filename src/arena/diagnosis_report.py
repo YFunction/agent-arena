@@ -911,7 +911,10 @@ def _build_verification(submission: dict, annotations: list[dict], *,
       · 过程标注里与证据可信度相关的两条（先写产物后取数 / 轨迹与故障位不符）；
       · 本次是否根本没评上或不算数（作废 / 缺过程 / 没取到证据）。
 
-    `counts_as_pass` 与 `enters_mastery` 恒同值：判定不可信时既不算通过、也不进掌握度。
+    `judgment_trusted` / `enters_mastery` 表示「这份判定可信、可计入掌握度」；
+    `counts_as_pass` 表示「本题已通过」——判定可信且 score.ratio 满分。2026-12-20 外评：
+    旧版把 `counts_as_pass` 当成「判定可信」的同义词（verified 恒为 true），
+    与「尚未通过」并存时会被读成「也算通过」；现拆名，非满分 verified 时为 false。
     """
     source = "session_ledger" if str(submission.get("provenance") or "") == "session_ledger" \
         else "self_report"
@@ -942,13 +945,15 @@ def _build_verification(submission: dict, annotations: list[dict], *,
     else:
         why = VERIFICATION_REASON_TEXT.get(reasons[0], reasons[0])
         note = f"{why}。本次不形成判定，不计入掌握度，也不算通过。"
+    trusted = level == VERIFIED
     return {
         "level": level,
         "label": label,
         "source": source,
         "reasons": reasons,
-        "enters_mastery": level == VERIFIED,
-        "counts_as_pass": level == VERIFIED,
+        "judgment_trusted": trusted,
+        "enters_mastery": trusted,
+        "counts_as_pass": trusted and float(ratio) >= 1.0,
         "note": note,
     }
 

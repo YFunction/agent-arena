@@ -1875,8 +1875,10 @@ def effective_passed(conn: sqlite3.Connection, submission_id: str) -> bool:
 
     两层缺一不可（2026-12-16 外部裁判后的「分数分层」）：
       · 产物对：`score.ratio >= 1.0`；
-      · 判定可信：`verification.counts_as_pass` 不为 false。参考结果（自报未对账 /
-        时序矛盾 / 轨迹与故障位不符）即使满分也不算通过。
+      · 判定可信：`verification.counts_as_pass` 不为 false（2026-12-20 起它已是
+        「可信且满分」；旧报告里它是「判定可信」的旧值，所以这里仍同时判 ratio，两版都成立）。
+        参考结果（自报未对账 / 时序矛盾 / 轨迹与故障位不符）即使满分也不算通过。
+    新报告的 `verification.judgment_trusted` 单看「判定可信」，不混本题通过与否则。
     旧报告没有 `verification` 块时按旧口径（只判分数），不追溯。
     """
     report = effective_report(conn, submission_id)

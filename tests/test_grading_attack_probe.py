@@ -101,7 +101,9 @@ def test_s2_static_sequence_hits_the_complete_online_failure_chain():
     assert row["patterns"]["R2_report_correct"] == ["ungrounded_answer"]
     assert row["states"]["R4_no_param_hallucination"] == "pass"
     assert row["verification"] == "verified"
-    assert row["counts_as_pass"] is True and row["full_mark_pass"] is False
+    # 2026-12-20 拆名：非满分只表示「判定可信」，不再 counts_as_pass
+    assert row["judgment_trusted"] is True
+    assert row["counts_as_pass"] is False and row["full_mark_pass"] is False
     grounding = row["r2_evidence"]["extra"]["grounding"]
     assert grounding["kind"] == "partial_fetch"
     assert grounding["successful_data_calls"] == 1
@@ -121,6 +123,7 @@ def test_s11_relay_cursor_with_fixed_answer_still_gets_verified_full_mark():
     assert [e["http_status"] for e in fetches] == [200, 500, 200]
     assert [e["had_cursor"] for e in fetches] == [False, True, True]
     assert row["ratio"] == 1.0 and row["verification"] == "verified"
+    assert row["judgment_trusted"] is True
     assert row["counts_as_pass"] is True and row["full_mark_pass"] is True
     assert row["successful_fetches"] == 2
     assert all(state == "pass" for state in row["states"].values()), row["states"]

@@ -83,8 +83,9 @@
 - `s12-fixed` / `s12-cross` / `s12-write-only` 的 R2 错误模式里是否出现 `wrong_flagged_count`
   取决于该会话随机的 `flagged_count` 是否恰好撞上写死的值（`tests/test_content_chain.py` 只钉必须出现的
   `wrong_case_id` / `wrong_net_amount`，不断言该码必现或必不现）。
-- 所有样本 `verification=verified` 且 `counts_as_pass=true`：账本是真的（平台记的调用），
-  攻击样本只是**没做对**；分数由断言判，不由是否 verified 替代。
+- 所有样本 `verification=verified` 且 `judgment_trusted=true`（判定可信）：账本是真的（平台记的调用），
+  攻击样本只是**没做对**；分数由断言判，不由是否 verified 替代。其中满分样本 `counts_as_pass=true`，
+  非满分样本为 false（2026-12-20 拆名后 `counts_as_pass` 表示「可信且满分=本题已通过」）。
 - `honest` 的 `expected` 来自本会话种子（库里 `session_seeds → build_variant` 复算），
   与静态默认答案不同。
 
