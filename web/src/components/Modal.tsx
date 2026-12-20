@@ -29,7 +29,7 @@ export const Modal: React.FC<ModalProps> = ({ open, title, onClose, children }) 
         position: 'fixed',
         inset: 0,
         zIndex: 80,
-        background: 'rgba(0, 0, 0, 0.28)',
+        background: 'var(--overlay-scrim)',
         backdropFilter: 'blur(6px)',
         display: 'grid',
         placeItems: 'center',

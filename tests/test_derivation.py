@@ -71,15 +71,26 @@ def _norm(raw: dict) -> dict:
 
 
 def test_rule_reproduces_every_answer_key():
-    """10 个任务的「现算答案」必须等于 YAML 里的答案键。"""
+    """声明了推导规则的题，「现算答案」必须等于 YAML 里的答案键。"""
     checked = 0
     for stem, task in _all_tasks().items():
         if "derivation" not in task:
             continue
         want = task["test_inputs"]["expected"]
         got = dv.derive_task(task)
-        assert set(got) == set(want), f"{stem}: 规则输出字段 {sorted(got)} 与答案键 {sorted(want)} 不一致"
+        # 第四套骨架（2026-12-13）：答案键可以比推导**多一项**出处（source_doc）——
+        # 它不是算出来的，是取回来的那份资料的 id。所以只要求「推导算得出的每一项都在
+        # 答案里」，多出来的键必须是 source_doc；它是否真实存在由 test_agent_basics.py 钉死。
+        assert set(got) <= set(want), (
+            f"{stem}: 规则输出字段 {sorted(got)} 不在答案键 {sorted(want)} 里"
+        )
+        extra = sorted(set(want) - set(got))
+        assert extra in ([], ["source_doc"]), (
+            f"{stem}: 答案键多出 {extra}——只有 source_doc 允许不算（它取自资料库，不是推导）"
+        )
         for name, expected in want.items():
+            if name not in got:
+                continue
             assert abs(got[name] - expected) <= TOL, (
                 f"{stem}: 规则现算 {name}={got[name]} 与答案键 {expected} 不符"
             )

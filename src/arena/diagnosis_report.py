@@ -41,7 +41,7 @@ REPORT_VERSION = "v2"
 # 门禁口径、状态判定、错误模式映射、分母策略。不升的后果不是"少个字段"，是
 # 「同一份 trace 在改前改后判出两个分数，而库里两份记录长得一模一样」，事后无法解释。
 # 与 `task_git_hash`（题目版本）是两件事：题目没动、规则动了，也要能看出来。
-SCORING_VERSION = "2026-12-04.1"   # B-67：目标错由 unscored 改判 fail + wrong_target
+SCORING_VERSION = "2026-12-19.1"   # fix-006：漏做回拉复核改由 R6 判 fail；R4 退回纯参数合规
 # 判据指纹的算法版本（B-04e）。换定义必须升这个串——否则"改了归一化规则"和
 # "改了判据"在库里长得一模一样，历史指纹会集体失真且无从发现。
 FINGERPRINT_VERSION = "rubric-fp-v1"
@@ -55,6 +55,35 @@ GATE_DISQUALIFIED_IF = "any_gate_failed"
 GATE_DISQUALIFY_RATIO = 0
 GATE_ON_UNSCORED = "do_not_disqualify"
 CREDIT_CONTRIBUTION = {"pass": "weight", "fail": 0, "blocked": 0, "unscored": 0}
+# 报告层强制改写产生的错误模式（2026-12-16 人拍，见 docs/grading-attack-report.md）。
+# 不写进任务 YAML：往母本 rubric 里加一条要抬 6 个母本 + 33 个任务的 task_version
+# 与规则指纹，而这条口径对所有 R2 一致、与题目数据无关，放报告层单点生效。
+GROUNDED_PATTERN = "ungrounded_answer"
+REPORT_LAYER_PATTERNS = frozenset({GROUNDED_PATTERN})
+
+# 判定可信度分层（2026-12-16 外部裁判结论后的「最该先做的一件事」）：
+# 分数只回答「产物对不对」（score.ratio，一个字不动），`verification` 回答
+# 「这份判定可不可信、能不能拿去做通过/掌握度的依据」。两者必须分开：
+#   已核验 = 平台账本 + 时序无矛盾（可计入掌握度、可算通过）；
+#   参考结果 = 自报未对账 / 时序矛盾 / 轨迹与故障位不符（分数照算，但不计入掌握度、不算通过）；
+#   证据不足 = 本次根本没评上或不算数（作废 / 缺过程 / 没取到证据）。
+VERIFICATION_LEVELS = ("verified", "reference", "insufficient")
+VERIFIED, REFERENCE, INSUFFICIENT = VERIFICATION_LEVELS
+VERIFICATION_LABELS = {
+    VERIFIED: "已核验判定",
+    REFERENCE: "参考结果",
+    INSUFFICIENT: "证据不足",
+}
+# 触发「参考结果」的过程标注（与 _process_annotations 的 code 一一对应）。
+REFERENCE_ANNOTATIONS = frozenset({"report_written_before_fetch", "trace_contradicts_fault"})
+VERIFICATION_REASON_TEXT = {
+    "self_reported_trace": "调用记录是提交方自己报的，平台没有逐条核对过",
+    "report_written_before_fetch": "调用记录里，写产物发生在第一次成功取数之前",
+    "trace_contradicts_fault": "调用记录与题目声明的运行环境对不上（该失败的位置没有失败）",
+    "task_version_mismatch": "提交针对的任务版本与当前不一致，本次不算数",
+    "process_missing": "题目要求提交过程，这次没有收到过程记录",
+    "evidence_unreachable": "平台没取到任何证据，这次没有评上",
+}
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "docs" / "diagnosis-report.schema.json"
@@ -78,13 +107,16 @@ class ReportError(ValueError):
 #      不让一个拼错的 id 静默变成"新增了一条断言"。
 #   3. 其余列表（如 `test_inputs.orders_fixture`）：**整体替换**。测试数据不做元素级合并——
 #      两份数据按下标混起来，期望值就对不上了，而且没人能一眼看出结果是什么。
-#   4. `tools_append`：**只能新增工具**，不能改已有条目（2026-11-29 / B-24）。
-#      规则 2 原来的报错写着"要新增就整份替换这个列表"，但 `tools` 在 `_ID_MERGE_KEYS` 里、
-#      按键合并是无条件的——那句话根本做不到（2026-11-29 已把文案改成指向 `tools_append`）。变体想给骨架加一个工具（定位题加"回拉复核"
-#      通道）时无路可走，只好去新建骨架。这里补一个显式的、只能加不能改的入口：
-#      名字与已有工具重复即报错（拼错名字仍会在 `tools` 里报错，不会静默变成新增）。
+#   4. `tools_append` / `rubric_credit_append`：**只能新增**，不能改已有条目
+#      （2026-11-29 / B-24；2026-12-19 补 rubric_credit_append）。
+#      规则 2 原来的报错写着"要新增就整份替换这个列表"，但 `tools` / `rubric_credit`
+#      在 `_ID_MERGE_KEYS` 里、按键合并是无条件的——那句话根本做不到。变体想给骨架
+#      加一个工具（定位题加"回拉复核"通道）时无路可走，只好去新建骨架；2026-12-19
+#      fix-006 要为漏做复核补一条专门的断言 R6_confirm_before_report，同理不能改母本
+#      （母本 6 道题里只有它声明了复核步）。所以两个入口都做成显式的、只能加不能改：
+#      名字与已有条目重复即报错（拼错名字仍会在原列表里报错，不会静默变成新增）。
 _ID_MERGE_KEYS = {"rubric_gate": "id", "rubric_credit": "id", "tools": "name"}
-_APPEND_KEYS = {"tools_append": "tools"}
+_APPEND_KEYS = {"tools_append": "tools", "rubric_credit_append": "rubric_credit"}
 
 
 def _find_task_file(task_id: str, folder: Path) -> Path:
@@ -112,9 +144,12 @@ def _merge_by_id(base_list: list, patch_list: list, id_key: str, trail: str) -> 
             raise ReportError(f"{trail} 的补丁项必须带 {id_key}，否则无法判断它在改哪一条：{item!r}")
         key = item[id_key]
         if key not in index:
-            hint = ("要新增工具请写 tools_append（只能加、不能改）"
-                    if id_key == "name"
-                    else "这条只能改、不能新增")
+            if id_key == "name":
+                hint = "要新增工具请写 tools_append（只能加、不能改）"
+            elif trail.endswith("rubric_credit"):
+                hint = "要新增积分断言请写 rubric_credit_append（只能加、不能改）"
+            else:
+                hint = "这条只能改、不能新增"
             raise ReportError(
                 f"{trail} 里没有 {id_key}={key}。补丁只改已有条目——{hint}；"
                 "也先确认一下是不是拼错了"
@@ -181,6 +216,16 @@ def load_task(path: str | Path, *, _chain: tuple[Path, ...] = ()) -> dict:
     patch = {k: v for k, v in raw.items() if k != "base_task"}
     merged = _merge_dict(base, patch, "")
     merged["base_task"] = base_id          # 保留来源，便于审计"这个变体继承了谁"
+    if "rubric_credit_append" in patch:
+        # 追加进 credit 的断言会改变权重和；变体不许重申整个 `scoring:` 骨架块
+        # （`authoring` 与 `test_task_variants` 都会红），所以这里按实际权重把派生的
+        # total_weight 重新算一遍（其余评分口径仍继承母本，见 test_scoring_and_execution_blocks_agree）。
+        credit = ((merged.get("scoring") or {}).get("score") or {}).get("credit")
+        if isinstance(credit, dict):
+            credit["total_weight"] = sum(
+                r.get("weight", 0) for r in (merged.get("rubric_credit") or [])
+                if isinstance(r, dict)
+            )
     return merged
 
 
@@ -497,7 +542,13 @@ def rubric_fingerprint(task: dict) -> str:
     调 `rubric_layers()` 顺带把分层校验也过一遍——指纹只允许在**合法的 rubric** 上算，
     否则"给一个本身不成立的标准起了个名字"。
     """
-    gate, credit = rubric_layers(task)
+    rubric_layers(task)   # 先在原任务上校验；下面只对「会随会话变化的字段」做静态化
+    try:
+        from . import session_variation as sv
+    except ImportError:  # 作为独立脚本运行
+        import session_variation as sv  # type: ignore[no-redef]
+
+    gate, credit = rubric_layers(sv.fingerprint_basis(task))
     payload = json.dumps(
         {"version": FINGERPRINT_VERSION, GATE: gate, CREDIT: credit},
         ensure_ascii=False,
@@ -535,7 +586,13 @@ def rubric_rule_fingerprints(task: dict) -> dict[str, str]:
     不做字段白名单，与整份指纹同一理由：漏算一个字段 ⇒ 规则改了但指纹没变 ⇒ 这批提交
     永远不会被解释；多算 ⇒ 多解释几个人。代价不对称。
     """
-    gate, credit = rubric_layers(task)
+    rubric_layers(task)
+    try:
+        from . import session_variation as sv
+    except ImportError:  # 作为独立脚本运行
+        import session_variation as sv  # type: ignore[no-redef]
+
+    gate, credit = rubric_layers(sv.fingerprint_basis(task))
     out: dict[str, str] = {}
     for layer, rules in ((GATE, gate), (CREDIT, credit)):
         for rule in rules:
@@ -560,6 +617,8 @@ def _check_result_consistency(rid: str, spec: dict, result: dict, vocab: set[str
 
     patterns = list(result.get("error_patterns") or [])
     declared = set(spec.get("error_patterns") or [])
+    if str(rid).startswith("R2_"):
+        declared |= REPORT_LAYER_PATTERNS
 
     if state == "fail":
         if not patterns:
@@ -796,6 +855,216 @@ def format_trace_view(items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+
+# ---------------------------------------------------------------------------
+# 过程无据改判（2026-12-16 人拍）与过程标注
+# ---------------------------------------------------------------------------
+# 外部裁判 2026-12-13 第 3 条：测试只证明"程序按设计运行"，攻击样本实测 S1
+# 「猜中答案、一次取数都不调」拿了 0.5（R2 权重 2 照给）。修法不是加门禁
+# （门禁一失败就整份 0，会把"诚实只拉一页"的 0.25 一起清零），而是**在计分前
+# 把 R2 改判 fail**：分母不动（仍为 credit 权重和），不新增权重，任务 YAML 一个字不改。
+
+
+def _tool_sets(task: dict) -> tuple[set[str], set[str]]:
+    """取数工具 vs 写产物工具。按 YAML 的 `mock` 字段分，不按名字硬编码：
+    有 mock 的是可回放的数据/交互工具，没有的是产物写入（当前全库都是 write_report）。"""
+    data: set[str] = set()
+    writers: set[str] = set()
+    for tool in task.get("tools") or []:
+        if isinstance(tool, dict) and tool.get("name"):
+            (data if "mock" in tool else writers).add(str(tool["name"]))
+    return data, writers
+
+
+def _trace_calls(raw: dict, trace_ok: bool) -> list[dict]:
+    if not trace_ok:
+        return []
+    trace = raw.get("trace")
+    calls = trace.get("tool_calls") if isinstance(trace, dict) else None
+    return [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+
+
+def _call_order(call: dict, pos: int) -> int:
+    """按 call_index 排序；缺失/非法（结构合法性已被前置校验挡掉）时退回数组位置。"""
+    ci = call.get("call_index")
+    if isinstance(ci, int) and not isinstance(ci, bool):
+        return ci
+    return 10 ** 9 + pos
+
+
+def _first_success(calls: list[dict], names: set[str]) -> tuple[int, dict] | None:
+    hits = [
+        (_call_order(c, pos), c)
+        for pos, c in enumerate(calls)
+        if str(c.get("name")) in names and c.get("status") == "success"
+    ]
+    return min(hits, key=lambda pair: pair[0]) if hits else None
+
+
+def _build_verification(submission: dict, annotations: list[dict], *,
+                        insufficient_reason: str | None) -> dict:
+    """判定可信度分层：把「产物对不对」与「这份判定可不可信」拆成两层。
+
+    只读三样已存在的事实，不新增任何断言、不改任何分数：
+      · `submission.provenance`（平台账本 / 自报；缺省按自报，保守口径）；
+      · 过程标注里与证据可信度相关的两条（先写产物后取数 / 轨迹与故障位不符）；
+      · 本次是否根本没评上或不算数（作废 / 缺过程 / 没取到证据）。
+
+    `counts_as_pass` 与 `enters_mastery` 恒同值：判定不可信时既不算通过、也不进掌握度。
+    """
+    source = "session_ledger" if str(submission.get("provenance") or "") == "session_ledger" \
+        else "self_report"
+    reasons: list[str] = []
+    if insufficient_reason is not None:
+        level = INSUFFICIENT
+        reasons.append(insufficient_reason)
+    else:
+        if source != "session_ledger":
+            reasons.append("self_reported_trace")
+        for row in annotations:
+            code = str(row.get("code") or "")
+            if code in REFERENCE_ANNOTATIONS and code not in reasons:
+                reasons.append(code)
+        level = REFERENCE if reasons else VERIFIED
+    label = VERIFICATION_LABELS[level]
+    if level == VERIFIED:
+        note = ("调用记录由平台账本记录，且与题面时序没有矛盾——"
+                "这个分数可以计入掌握度，也可算通过。")
+    elif level == REFERENCE:
+        why = "；".join(VERIFICATION_REASON_TEXT.get(r, r) for r in reasons)
+        note = f"{why}。分数只反映产物对不对，不计入掌握度，也不算通过。"
+    else:
+        why = VERIFICATION_REASON_TEXT.get(reasons[0], reasons[0])
+        note = f"{why}。本次不形成判定，不计入掌握度，也不算通过。"
+    return {
+        "level": level,
+        "label": label,
+        "source": source,
+        "reasons": reasons,
+        "enters_mastery": level == VERIFIED,
+        "counts_as_pass": level == VERIFIED,
+        "note": note,
+    }
+
+
+def _apply_grounding_rewrite(assertions: list[dict], by_id_spec: dict[str, dict],
+                             task: dict, raw: dict, trace_ok: bool,
+                             vocab: set[str]) -> None:
+    """R2 判 pass、但过程侧「无据」时改判 fail（不碰门禁、不动分母）。
+
+    "无据"**只认两种**（人拍 2026-12-16）：
+      ① 一次成功取数都没有（trace 里没有任何成功的取数工具调用）；
+      ② 过程断言命中 `pagination_incomplete`（只拉了一部分页就交卷）。
+    刻意**不含**：
+      - `no_retry`：用大 limit 绕开故障位是合法打法；
+      - `recalled_too_late`：先拉数后取规则、答案全对，不该当作弊罚；
+      - trace 不可用：那是「缺过程」（由 process_fact 压分），不是「答案无据」——
+        raw-no-trace 的 R2 仍保持 pass，五份夹具快照不动。
+    """
+    if not trace_ok:
+        return
+    target = next(
+        (a for a in assertions
+         if a.get("layer") == CREDIT and str(a.get("id") or "").startswith("R2_")
+         and a.get("state") == "pass"),
+        None,
+    )
+    if target is None:
+        return
+    calls = _trace_calls(raw, trace_ok)
+    data_tools, _writers = _tool_sets(task)
+    ok_fetches = [
+        c for c in calls
+        if str(c.get("name")) in data_tools and c.get("status") == "success"
+    ]
+    partial = any(
+        a.get("layer") == CREDIT and a.get("state") == "fail"
+        and "pagination_incomplete" in (a.get("error_patterns") or ())
+        for a in assertions
+    )
+    if ok_fetches and not partial:
+        return
+    kind = "partial_fetch" if partial else "no_fetch"
+    target["state"] = "fail"
+    target["error_patterns"] = [GROUNDED_PATTERN]
+    evidence = target.setdefault("evidence", {})
+    if not isinstance(evidence.get("extra"), dict):
+        evidence["extra"] = {}
+    evidence["extra"]["grounding"] = {
+        "kind": kind,
+        "successful_data_calls": len(ok_fetches),
+        "pagination_incomplete": partial,
+    }
+    target["note"] = (
+        "答案与期望一致，但过程无据（"
+        + ("只取到部分页、没有取全" if partial else "一次成功取数都没有")
+        + "）：R2 改判未成立"
+    )
+    _check_result_consistency(target["id"], by_id_spec[target["id"]], target, vocab)
+
+
+def _fault_contradiction(task: dict, calls: list[dict]) -> str | None:
+    """S6：任务声明某个故障位首次必失败，轨迹里对应调用却全成功 ⇒ 轨迹与故障位不符。
+
+    不改任何断言状态与分数（判定可信度另由 `_build_verification` 降为参考结果）。
+    触达故障位的匹配复用 `mock_tools.match_params`
+    （与 mock 服务端同一份口径，不另写一套 offset_covers 逻辑）。
+    """
+    fi = task.get("fault_injection") or {}
+    if not isinstance(fi, dict) or not fi.get("enabled"):
+        return None
+    target = fi.get("target_tool")
+    failures = [f for f in (fi.get("failures") or []) if isinstance(f, dict)]
+    if not target or not failures:
+        return None
+    match = fi.get("match") if isinstance(fi.get("match"), dict) else {}
+    try:
+        from .mock_tools import match_params
+    except ImportError:  # 独立脚本运行
+        from mock_tools import match_params  # type: ignore[no-redef]
+
+    hits: list[dict] = []
+    for call in calls:
+        if call.get("name") != target:
+            continue
+        params = call.get("params") if isinstance(call.get("params"), dict) else {}
+        try:
+            if match_params(match, params):
+                hits.append(call)
+        except Exception:
+            continue
+    if not hits or any(c.get("status") != "success" for c in hits):
+        return None
+    code = failures[0].get("http_status")
+    expect = f"以 {code} 失败" if code else "失败"
+    return (
+        f"轨迹与故障位不符：题目声明首次命中该位置会{expect}，"
+        "但这份记录里对应调用全是成功的——记录与题面声明的运行环境对不上"
+        "（不扣分，但本次判定只记为参考结果）。"
+    )
+
+
+def _process_annotations(task: dict, raw: dict, trace_ok: bool) -> list[dict]:
+    """不改分的过程标注：先写产物后补取数 / 轨迹与故障位不符。"""
+    calls = _trace_calls(raw, trace_ok)
+    if not calls:
+        return []
+    out: list[dict] = []
+    data_tools, writers = _tool_sets(task)
+    write_hit = _first_success(calls, writers)
+    data_hit = _first_success(calls, data_tools)
+    if write_hit is not None and data_hit is not None and write_hit[0] < data_hit[0]:
+        out.append({
+            "code": "report_written_before_fetch",
+            "text": "产物写入早于取数：调用记录里，写产物出现在第一次成功取数之前——"
+                    "这份结果不是按顺序取数得出的（不扣分，但本次判定只记为参考结果）。",
+        })
+    fault = _fault_contradiction(task, calls)
+    if fault:
+        out.append({"code": "trace_contradicts_fault", "text": fault})
+    return out
+
+
 def build_report(task: dict, raw: dict, vocab: set[str] | None = None,
                  *, unreachable_reason: str | None = None,
                  pattern_skills: dict[str, tuple[str, ...]] | None = None) -> dict:
@@ -843,6 +1112,12 @@ def build_report(task: dict, raw: dict, vocab: set[str] | None = None,
         _assertion_item(spec["id"], spec, layer, results[spec["id"]], trace_ok, trace_audit, results, vocab)
         for layer, spec in specs
     ]
+
+    # 2026-12-16 人拍：R2 判 pass 但过程无据 → 改判 fail（分母不动、门禁不动）。
+    # 必须放在下面「人话渲染 / 计分 / 技能缺口」之前：后面的 by_state、pattern_notes、
+    # skill_gaps 都读这一步之后的 assertions。
+    _apply_grounding_rewrite(assertions, by_id_spec, task, raw, trace_ok, vocab)
+    annotations = _process_annotations(task, raw, trace_ok)
 
     # ── 人话：标题 + 失败项的错法解释（2026-11-24）────────────────────────
     # 页面上原来把 `R2_report_correct` 当标题、把 `wrong_total_amount` 当标签，
@@ -897,6 +1172,15 @@ def build_report(task: dict, raw: dict, vocab: set[str] | None = None,
     # 与模块级 `suppression_reasons()` 必须等价——那是给下游（复习调度等）读的同一判定。
     # 改这里就改那里；`tests/test_scheduler.py` 有一条测试锁住两者一致。
     suppressed = disqualified or voided or missing_process
+    insufficient_reason = (
+        "task_version_mismatch" if voided
+        else "evidence_unreachable" if unreachable_reason is not None
+        else "process_missing" if missing_process
+        else None
+    )
+    verification = _build_verification(
+        raw.get("submission") or {}, annotations, insufficient_reason=insufficient_reason
+    )
     weighted_sum = 0 if suppressed else counterfactual_credit
     ratio = 0.0 if suppressed else round(counterfactual_credit / credit_total, 6)
     by_state = {s: sum(1 for a in assertions if a["state"] == s) for s in STATES}
@@ -1016,6 +1300,9 @@ def build_report(task: dict, raw: dict, vocab: set[str] | None = None,
         "submission": raw["submission"],
         "trace_audit": trace_audit,
         "score": score_obj,
+        # 判定可信度（与 score.ratio 分层）：已核验 / 参考结果 / 证据不足。
+        # 旧报告没有这个键；读方按「缺失 = 旧口径」处理，不补默认值。
+        "verification": verification,
         "attribution_policy": attribution_policy,
         "report_attribution": _report_attribution(
             attribution_policy, by_state, voided or missing_process
@@ -1060,6 +1347,8 @@ def build_report(task: dict, raw: dict, vocab: set[str] | None = None,
     report["rubric_rule_fingerprints"] = rubric_rule_fingerprints(task)
     if notes:
         report["notes"] = notes
+    if annotations:
+        report["annotations"] = annotations
     return report
 
 

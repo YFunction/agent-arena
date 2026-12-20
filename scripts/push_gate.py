@@ -67,6 +67,41 @@ SECRET_PATTERNS = (
     re.compile(_LEFT_EDGE + "Bea" "rer " + r"(?!<)" + _TOKEN_TAIL),
 )
 
+# 任意盘符的绝对路径（2026-12-12 补）。
+#
+# 原判据只从 USERPROFILE 派生"本机那几条"，所以**别人机器上的路径**（另一个盘符、
+# 另一个用户目录）一路漏检：2026-12-11 实测，队友分支里的自定义目录路径在整段
+# `main..PR#4` 上全程 CLEAN，是人工扫描才发现的。
+#
+# 三条收紧缺一不可，都是被实测逼出来的：
+# 1. 只认**单分隔符**——`://` 是 URL 协议头，仓库里几百处 http/https/xmlns 会被误伤；
+# 2. 跳过**系统根目录**（Windows / Program Files / ProgramData）——那是正当的环境说明；
+# 3. 跳过**占位符**（含 `<` 或 `>`）与**二进制块**（含 NUL）——前者是文档写法，
+#    后者是随机字节里的偶发形状。
+# 用户家目录（盘符 + Users）**不**在放行名单里：任何人的家目录都算泄露。
+#
+# 正则本身用相邻字面量拼出来：本文件不能含连续的可命中形状，否则闸门会拦自己。
+_DRIVE_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_])" + "[A-Za-z]" + ":" + "[\\\\/]" + "(?![\\\\/])"
+    + r"([^\s\"'`|,;()\[\]{}]*)"
+)
+_SYSTEM_ROOTS = ("windows", "program files", "program files (x86)", "programdata")
+
+
+def _drive_path_hit(text: str) -> bool:
+    """True 当文本里有"看起来像真机路径"的盘符绝对路径。"""
+    for match in _DRIVE_PATH_RE.finditer(text):
+        token = match.group(1)
+        if "<" in token or ">" in token:
+            continue  # 占位符：文档写法，不是真路径
+        head = text[match.start(1):match.start(1) + 32].lower()
+        if any(head.startswith(root + sep)
+               for root in _SYSTEM_ROOTS for sep in ("\\", "/")):
+            continue  # 系统根目录：正当的环境说明
+        return True
+    return False
+
+
 EXIT_CLEAN = 0
 EXIT_BLOCKED = 1
 EXIT_ERROR = 2
@@ -137,6 +172,8 @@ def tag_text(text: str, words: tuple[str, ...], paths: list[str], username: str)
         tags.append("FORBIDDEN")
     if any(p in text for p in paths):
         tags.append("ABS_PATH")
+    if "\0" not in text and _drive_path_hit(text):
+        tags.append("ABS_PATH_DRIVE")
     if any(s in text for s in SECRET_PREFIXES):
         tags.append("SECRET")
     if not tags or "SECRET" not in tags:

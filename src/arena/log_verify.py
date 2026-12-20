@@ -79,10 +79,22 @@ def _first_difference(recorded: Any, replayed: Any, path: str = "") -> str:
 def verify_log(log_path: str | Path, task: dict, *,
                port: int = 0) -> dict:
     """重放日志并比对。返回 `{total, matched, mismatches, unknown_tools}`。"""
+    try:
+        from . import session_variation as sv
+    except ImportError:  # 作为独立脚本运行
+        import session_variation as sv  # type: ignore[no-redef]
+    if sv.has_variation(task):
+        # 随机题的数据由会话种子决定，账本里没有种子；按静态任务重放会把真日志
+        # 报成"被改过"（或把假日志放过去）——明确报不支持，不悄悄给假绿。
+        raise ReportError(
+            f"任务 {task.get('task_id')!r} 的数据每会话随机（session_variation），"
+            "日志验证没有种子可用，不支持重放校验"
+        )
     calls, _artifacts = read_call_log(log_path)
     declared = {tool.get("name") for tool in (task.get("tools") or []) if isinstance(tool, dict)}
 
     server, _service = serve(task, port=port, quiet=True)
+    _service.prime_replay(calls)
     host, real_port = server.server_address[:2]
     base = f"http://{host}:{real_port}"
     thread = threading.Thread(target=server.serve_forever, daemon=True)

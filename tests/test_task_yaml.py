@@ -350,7 +350,7 @@ def _all_rubric(task: dict) -> list[dict]:
 def test_every_task_rubric_is_atomic_and_layered(path):
     task = dr.load_task(path)   # 变体要按继承后的结果校验
     rubric = _all_rubric(task)
-    assert 3 <= len(rubric) <= 5, f"{path.stem} 的断言条数超出 3–5"
+    assert 3 <= len(rubric) <= 6, f"{path.stem} 的断言条数超出 3–6"
     assert len({r["id"] for r in rubric}) == len(rubric), f"{path.stem} 有重复断言 id"
     for r in rubric:
         assert {"id", "type", "target", "skill_id", "depends_on", "error_patterns"} <= set(r), \

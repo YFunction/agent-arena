@@ -56,6 +56,12 @@ FIELD_LABELS: dict[str, str] = {
     "offset": "翻页游标",
     "root_cause": "根因",
     "offending_line": "出错行号",
+    # 第四套骨架（2026-12-13）：产物里要写明"这份资料是哪来的"。
+    "source_doc": "出处",
+    # 第五套骨架（2026-12-18 内容链）：选中的单号 / 明细净额 / 待核对单数。
+    "case_id": "单号",
+    "net_amount": "净额",
+    "flagged_count": "待核对单数",
 }
 
 # 断言类型的中文叫法。页面用它当每一条的标题——原来的标题是 `R2_report_correct`，
@@ -140,9 +146,13 @@ def _diff_facts(a: Mapping[str, Any], field: str) -> dict[str, Any]:
     for d in _diffs(a):
         if d.get("field") == field:
             want, got = d.get("expected"), d.get("actual")
-            facts: dict[str, Any] = {"expected": _fmt(want), "actual": _fmt(got)}
-            if isinstance(want, (int, float)) and isinstance(got, (int, float)):
+            facts: dict[str, Any] = {
+                "expected": _fmt(want), "actual": _fmt(got), "has_delta": False,
+            }
+            if (isinstance(want, (int, float)) and isinstance(got, (int, float))
+                    and not isinstance(want, bool) and not isinstance(got, bool)):
                 facts["delta"] = _fmt(round(abs(float(want) - float(got)), 2))
+                facts["has_delta"] = True
             return facts
     raise NoteError(f"证据里没有 {field} 的差异明细，拼不出「{field} 算错」这一句")
 
@@ -192,6 +202,17 @@ def _step_facts(a: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _grounding_facts(a: Mapping[str, Any]) -> dict[str, Any]:
+    """R2 过程无据：只取改写时写入的 grounding.kind（no_fetch / partial_fetch）。"""
+    grounding = _extra(a).get("grounding")
+    if not isinstance(grounding, Mapping):
+        raise NoteError("证据里没有 grounding，拼不出「结论无依据」这一句")
+    kind = str(grounding.get("kind") or "")
+    if kind not in ("no_fetch", "partial_fetch"):
+        raise NoteError(f"grounding.kind={kind!r} 不认识")
+    return {"kind": kind}
+
+
 def _param_facts(a: Mapping[str, Any]) -> dict[str, Any]:
     """参数类：取第一条违规（报告与页面都只讲最靠前那一条），另给总条数。"""
     violations = _observed(a).get("violations") or ()
@@ -227,6 +248,7 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "empty_output_file": _file_facts,
     "wrong_valid_count": lambda a: _diff_facts(a, "valid_count"),
     "wrong_total_amount": lambda a: _diff_facts(a, "total_amount"),
+    "ungrounded_answer": _grounding_facts,
     "report_missing_field": _missing_facts,
     "wrong_root_cause": lambda a: _diff_facts(a, "root_cause"),
     "wrong_offending_line": lambda a: _diff_facts(a, "offending_line"),
@@ -240,6 +262,21 @@ _FACTS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "pagination_incomplete": _step_facts,
     "no_clarification": _step_facts,
     "clarified_too_late": _step_facts,
+    # 第四套骨架（2026-12-13）：与上面两条同源——都读 R7 的 matched/total 步数，
+    # 只是"一次都没取"与"取晚了"两件事。
+    "no_recall": _step_facts,
+    "recalled_too_late": _step_facts,
+    # 出处写错：与 wrong_valid_count 同形（按字段名取一条 diff）。
+    "wrong_source_doc": lambda a: _diff_facts(a, "source_doc"),
+    # 第五套骨架（2026-12-18 内容链）：三个字段各错各的，与 wrong_valid_count 同形。
+    "wrong_case_id": lambda a: _diff_facts(a, "case_id"),
+    "wrong_net_amount": lambda a: _diff_facts(a, "net_amount"),
+    "wrong_flagged_count": lambda a: _diff_facts(a, "flagged_count"),
+    # 内容链的顺序类：与上面 no_clarification 同源，只读 matched/total 步数。
+    "skipped_detail": _step_facts,
+    "wrong_case_selected": _step_facts,
+    # 定位骨架的规定动作：写结论前回拉复核（2026-12-19）。与上面同源，只读步数。
+    "skipped_confirm": _step_facts,
     "param_out_of_schema": _param_facts,
     "param_missing_required": _param_facts,
     "param_type_mismatch": _param_facts,

@@ -8,7 +8,7 @@
 
 base_task: dbg-001-order-report
 task_id: prm-005-page-ceiling-3
-task_version: "2026-11-22.1"
+task_version: "2026-12-17.1"
 title: 调拨单核对报告（参数专项 · 页上限 3）
 primary_skill_id: tool_param_validation
 secondary_skill_ids: ['multi_step_planning', 'tool_param_validation']
@@ -19,6 +19,7 @@ variant_meta:
   kind: variant
 
 scenario: |
+  分页规则：首页 offset=0 不需要 cursor；每次成功返回里有 next_cursor，请求下一页时原样作为 cursor 带回；最后一页的 next_cursor 为 null。
   你是一个数据助理 Agent，请完成以下工作：
   仓库系统刚导出了本月全部 20 条调拨单，接口一次最多返回 3 条。
   1. 使用工具 fetch_orders 分页拉取全部调拨单（limit 取值必须在 1 到 3 之间，
@@ -48,6 +49,9 @@ tools:
         required: true
         minimum: 1
         maximum: 3
+      - name: cursor
+        type: string
+        required: false
     mock:
       pagination:
         page_size_max: 3

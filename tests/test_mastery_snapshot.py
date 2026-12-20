@@ -43,7 +43,8 @@ AT3 = "2026-11-03T00:00:00Z"
 
 
 def _report(name: str, *, submission_id: str, at: str) -> dict:
-    report = copy.deepcopy(run_fixture(name))
+    # 夹具报告当作平台账本提交（已核验判定）
+    report = copy.deepcopy(run_fixture(name, provenance="session_ledger"))
     report["submission"]["submission_id"] = submission_id
     report["submission"]["evaluated_at"] = at
     return report
@@ -176,10 +177,11 @@ def test_criterion_migrate_from_real_v1_keeps_data_and_backfills(tmp_path):
                                       "unrecoverable_marks", "appeals",
                                       "sessions", "session_calls",
                                       "submissions.scoring_version", "recalls",
-                                       "practice_links", "session_hints",
-                                      "user_skill_deadlines"]
+                                      "user_skill_deadlines", "practice_links",
+                                      "session_hints", "user_accounts", "login_sessions",
+                                      "session_seeds"]
     assert result["backfilled"] == 3
-    assert store.schema_version(conn) == store.SCHEMA_VERSION == 13
+    assert store.schema_version(conn) == store.SCHEMA_VERSION == 15
     assert store.count_submissions(conn) == before
     assert store.load_report(conn, "old-1") == report          # 旧报告一个字节没动
     # 旧提交的产物补不回来 —— 迁移只加列，不给历史数据编造产物。
@@ -525,20 +527,29 @@ def test_v1_ddl_really_lacks_the_snapshot_table():
                   store.SCHEMA_SQL_V8):
         assert "CREATE TABLE IF NOT EXISTS recalls" not in older, "recalls 被偷偷加回了旧版本的分段"
     assert "CREATE TABLE IF NOT EXISTS recalls" in store.SCHEMA_SQL_V10
-    # 2026-12-03 加 `user_skill_deadlines`（本仓库 v13）：每人每技能的截止（B-09b ①）
+    # 2026-12-03 加 `user_skill_deadlines`（A 线 v11）：每人每技能的截止（B-09b ①）
     for older in (store.SCHEMA_SQL_V1, store.SCHEMA_SQL_V2, store.SCHEMA_SQL_V3,
                   store.SCHEMA_SQL_V5, store.SCHEMA_SQL_V6, store.SCHEMA_SQL_V7,
-                   store.SCHEMA_SQL_V8, store.SCHEMA_SQL_V10,
-                   store.SCHEMA_SQL_V11, store.SCHEMA_SQL_V12):
+                  store.SCHEMA_SQL_V8, store.SCHEMA_SQL_V10):
         assert "CREATE TABLE IF NOT EXISTS user_skill_deadlines" not in older, \
             "user_skill_deadlines 被偷偷加回了旧版本的分段"
-    assert "CREATE TABLE IF NOT EXISTS user_skill_deadlines" in store.SCHEMA_SQL_V13
+    assert "CREATE TABLE IF NOT EXISTS user_skill_deadlines" in store.SCHEMA_SQL_V11
+    # 2026-12-18 加 `session_seeds`（v15）：每会话随机种子（内容链代表题）
+    for older in (store.SCHEMA_SQL_V1, store.SCHEMA_SQL_V2, store.SCHEMA_SQL_V3,
+                  store.SCHEMA_SQL_V5, store.SCHEMA_SQL_V6, store.SCHEMA_SQL_V7,
+                  store.SCHEMA_SQL_V8, store.SCHEMA_SQL_V10,
+                  store.SCHEMA_SQL_V11, store.SCHEMA_SQL_V12,
+                  store.SCHEMA_SQL_V13, store.SCHEMA_SQL_V14):
+        assert "CREATE TABLE IF NOT EXISTS session_seeds" not in older, \
+            "session_seeds 被偷偷加回了旧版本的分段"
+    assert "CREATE TABLE IF NOT EXISTS session_seeds" in store.SCHEMA_SQL_V15
     assert store.SCHEMA_SQL == (store.SCHEMA_SQL_V1 + store.SCHEMA_SQL_V2
                                 + store.SCHEMA_SQL_V3 + store.SCHEMA_SQL_V5
                                 + store.SCHEMA_SQL_V6 + store.SCHEMA_SQL_V7
                                 + store.SCHEMA_SQL_V8 + store.SCHEMA_SQL_V10
-                                 + store.SCHEMA_SQL_V11 + store.SCHEMA_SQL_V12
-                                 + store.SCHEMA_SQL_V13)
+                                + store.SCHEMA_SQL_V11 + store.SCHEMA_SQL_V12
+                                + store.SCHEMA_SQL_V13 + store.SCHEMA_SQL_V14
+                                + store.SCHEMA_SQL_V15)
 
 
 # --- round-88 外部回件：三条新锁 ----------------------------------------------

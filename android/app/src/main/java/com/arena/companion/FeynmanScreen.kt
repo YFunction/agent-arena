@@ -122,7 +122,7 @@ fun FeynmanScreen(
             item {
                 NoticeCard(
                     "复述材料读取失败",
-                    "assets/feynman-prompt.json 缺失或格式不符。本页不拿占位数据凑一份材料。",
+                    "暂时无法读取这道题的复述材料，请稍后重试。",
                     Fail,
                 )
             }
@@ -133,8 +133,7 @@ fun FeynmanScreen(
             item {
                 NoticeCard(
                     "复述材料与报告对不上",
-                    "报告判的是 $reportTaskId，这页让你复述的是 ${prompt.taskId}。" +
-                        "两份数据不是同一次评测的产物，按纪律不显示——讲错题比不练更伤。请重新生成 assets/feynman-prompt.json。",
+                    "这份复述材料与当前报告不是同一道题，请返回报告重新打开复述。",
                     Fail,
                 )
             }
@@ -470,7 +469,7 @@ private fun SourceCard(prompt: FeynmanPrompt) {
         Text(prompt.sourceNote, style = TMicro)
         Spacer(Modifier.height(4.dp))
         Text(
-            "${prompt.taskId} · ${prompt.submissionId ?: "无提交号"} · ${prompt.taskTitle}",
+            prompt.taskTitle,
             style = TMicro,
             color = Ink3,
         )
@@ -570,15 +569,18 @@ private fun copyPayload(
     ticks: Map<String, Boolean>,
 ): String {
     val sb = StringBuilder()
-    sb.append("费曼复述 · ").append(prompt.taskId).append('\n')
+    sb.append("费曼复述 · ").append(prompt.taskTitle).append('\n')
     prompt.questions.forEachIndexed { index, q ->
         sb.append(index + 1).append(") ").append(q.text).append('\n')
     }
     sb.append("\n我的复述：\n").append(text.trim().ifEmpty { "（还没写）" }).append('\n')
     if (prompt.checks.isNotEmpty()) {
         sb.append("\n本次没过的断言：\n")
+        val titles = prompt.gaps.flatMap { gap ->
+            gap.failedAssertions.zip(gap.failedTitles)
+        }.toMap()
         prompt.checks.forEach { check ->
-            sb.append("- ").append(check.assertionId)
+            sb.append("- ").append(titles[check.assertionId] ?: "未通过的判据")
             check.diffs.forEach { d ->
                 sb.append("；").append(d.field).append(" 期望 ").append(d.expected)
                     .append(" 实际 ").append(d.actual)

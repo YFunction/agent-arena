@@ -17,6 +17,7 @@ AI 说一步、他贴一步。所以这里每一条判据都在守"搬运"这件
 from __future__ import annotations
 
 import http.client
+import re
 import urllib.parse
 
 import json
@@ -30,6 +31,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from arena import auth  # noqa: E402
 from arena import hosting  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
@@ -54,10 +56,23 @@ def env(tmp_path):
         conn = http.client.HTTPConnection(host, port, timeout=20)
         body = None
         headers = {}
+        m = re.match(r"^/s/([^/?#]+)", path)
+        if m:
+            try:
+                sess = sessions.get(m.group(1))
+            except hosting.HostError:
+                sess = None
+            if sess is not None:
+                c = store.connect(db)
+                try:
+                    store.ensure_user(c, sess["user_id"])
+                    headers["Cookie"] = "arena_login=" + auth.issue_login(c, sess["user_id"])
+                finally:
+                    c.close()
         if form is not None:
             body = urllib.parse.urlencode(form)
-            headers = {"Content-Type": "application/x-www-form-urlencoded",
-                       "Content-Length": str(len(body.encode()))}
+            headers.update({"Content-Type": "application/x-www-form-urlencoded",
+                            "Content-Length": str(len(body.encode()))})
         conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         text = resp.read().decode("utf-8")
@@ -145,9 +160,12 @@ def test_one_paste_is_one_call_and_the_result_comes_back(env):
 def test_a_whole_plan_runs_in_order_with_the_retry_the_ai_asked_for(env):
     """一段计划按顺序跑；`retry_on` 命中的码照 AI 说的重试，每次尝试各记一次。"""
     token = _token(env)
+    assert _paste(env, token, {"tool": "fetch_orders",
+                               "params": {"offset": 0, "limit": 10}}).status == 303
+    first = env.sessions.calls(token)[0][0]["body"]
     plan = [
-        {"tool": "fetch_orders", "params": {"offset": 0, "limit": 10}},
-        {"tool": "fetch_orders", "params": {"offset": 10, "limit": 10},
+        {"tool": "fetch_orders",
+         "params": {"offset": 10, "limit": 10, "cursor": first["next_cursor"]},
          "retry_on": [500], "attempts": 2},
         {"tool": "write_report",
          "params": {"path": "/workspace/report.json", "content": "{\"valid_count\": 9}"}},
@@ -169,14 +187,18 @@ def test_a_failing_step_stops_the_plan(env):
     批量执行器若"跳过失败继续跑"，就把「它会不会重试、会不会换路」这一维考掉了。
     """
     token = _token(env)
+    assert _paste(env, token, {"tool": "fetch_orders",
+                               "params": {"offset": 0, "limit": 10}}).status == 303
+    first = env.sessions.calls(token)[0][0]["body"]
     plan = [
-        {"tool": "fetch_orders", "params": {"offset": 10, "limit": 10}},   # 500，没写重试
+        {"tool": "fetch_orders",
+         "params": {"offset": 10, "limit": 10, "cursor": first["next_cursor"]}},  # 500，没写重试
         {"tool": "write_report", "params": {"path": "/workspace/report.json",
                                             "content": "{\"valid_count\": 9}"}},
     ]
     assert _paste(env, token, plan).status == 303
     rows = [(r["name"], r["http_status"]) for r in env.calls(token)]
-    assert rows == [("fetch_orders", 500)], "失败之后还把下一贴上跑了一遍"
+    assert rows == [("fetch_orders", 200), ("fetch_orders", 500)], "失败之后还把下一贴上跑了一遍"
     page = env.call("GET", f"/s/{token}/manual?after=0")
     assert "后面的步骤没有执行" in page.body
 
@@ -228,8 +250,14 @@ def test_a_plan_longer_than_the_limit_is_refused_before_anything_runs(env):
 
 def test_after_submitting_the_box_disappears_and_post_is_refused(env):
     token = _token(env)
+    cursor = None
     for offset in (0, 10, 10):
-        env.sessions.call(token, "fetch_orders", {"offset": offset, "limit": 10})
+        params = {"offset": offset, "limit": 10}
+        if offset > 0:
+            params["cursor"] = cursor
+        _idx, status, body = env.sessions.call(token, "fetch_orders", params)
+        if status == 200:
+            cursor = body.get("next_cursor")
     env.sessions.call(token, "write_report", {"path": "/workspace/report.json",
                                               "content": json.dumps({"valid_count": 9})})
     env.sessions.grade(token, env.submit)

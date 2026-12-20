@@ -32,7 +32,8 @@ Android 端不出网；判分侧只有 judge 双判开启时才调模型 API（`
 1. `README.md`（项目是什么、环境怎么装）
 2. `HANDOFF.md`（完整上下文，很长，先看开头的状态订正）
 3. `docs/BACKLOG.md` + `docs/ROADMAP.md`（口径与优先级的真相源）
-4. 本文件 §3–§7（硬口径、已否决项、已知坑）
+4. `docs/COLLABORATION.md` §7–§8（验收清单 + AI 代码质量要求）
+5. 本文件 §3–§7（硬口径、已否决项、已知坑）
 
 ## 2. 分层与数据流
 
@@ -238,3 +239,4 @@ git rev-list --count HEAD
 | 测试证据档案 | `docs/test-evidence/INDEX.md` |
 | 历轮外评与处置 | `docs/external-review-*.md`（disposition 是结论，question 是输入） |
 | 架构自包含说明 | `docs/architecture-for-review.md` |
+| 外部 Agent 接入协议 | `docs/agent-integration.md`（`/agent/*`、`sdk/`、`examples/agent_template.py`） |

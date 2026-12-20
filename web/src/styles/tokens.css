@@ -1,19 +1,19 @@
 :root {
   --color-bg-primary: #ffffff;
-  --color-bg-secondary: #f5f5f7;
+  --color-bg-secondary: #edf2f7;
   --color-bg-elevated: #ffffff;
-  --color-bg-glass: rgba(255, 255, 255, 0.78);
-  --color-bg-subtle: rgba(0, 0, 0, 0.03);
+  --color-bg-glass: rgba(248, 250, 253, .9);
+  --color-bg-subtle: rgba(18, 26, 44, .05);
 
-  --color-text-primary: #1d1d1f;
-  --color-text-secondary: #6e6e73;
-  --color-text-tertiary: #86868b;
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #3e4c5f;
+  --color-text-tertiary: #526176;
   --color-text-inverse: #ffffff;
 
-  --color-accent: #0071e3;
-  --color-accent-hover: #0077ed;
-  --color-accent-active: #0066cc;
-  --color-accent-soft: rgba(0, 113, 227, 0.1);
+  --color-accent: #363766;
+  --color-accent-hover: #282a54;
+  --color-accent-active: #1b1d44;
+  --color-accent-soft: #e9e9f5;
 
   --color-status-pass: #188363;
   --color-status-pass-bg: rgba(24, 131, 99, 0.09);
@@ -21,11 +21,99 @@
   --color-status-fail-bg: rgba(204, 65, 72, 0.09);
   --color-status-warn: #a66a19;
   --color-status-warn-bg: rgba(166, 106, 25, 0.1);
+  /* 四态四档：blocked 与 unscored 各有语义位，不能落到 warn / neutral。 */
+  --color-status-blocked: #334155;
+  --color-status-blocked-bg: #eef2f7;
+  --color-status-unscored: #4b5563;
+  --color-status-unscored-bg: #f3f4f6;
 
-  --color-border-hairline: rgba(0, 0, 0, 0.08);
+  /* 语义扩展（P2 去字面量化新增，值取迁移前原值，零视觉变化） */
+  --color-success: #059669;            /* 成功（保存成功等） */
+  --color-danger: #d32f2f;             /* 危险/错误（调用失败等） */
+  --color-info: #2563eb;               /* 信息蓝（任务卡默认强调） */
+  --color-info-bg: #eff6ff;
+  --color-info-glow: rgba(59, 130, 246, .11);
+  --color-success-glow: rgba(16, 185, 129, .1);
+  --color-code-bg: #1e1e1e;            /* 代码块（深色，天然适配深色主题） */
+  --color-code-text: #d4d4d4;
+  --overlay-scrim: rgba(0, 0, 0, 0.28); /* 模态遮罩 */
+
+  /* 表面 / 玻璃层 */
+  --color-bg-input: #f8faff;
+  --color-bg-glass-white: rgba(255, 255, 255, 0.84);
+  --color-bg-glass-panel: #fbfcffed;
+  --color-bg-elevated-translucent: #ffffffb8;
+  --color-bg-glass-chip: rgba(255, 255, 255, 0.66);
+  --color-bg-glass-button: rgba(255, 255, 255, 0.72);
+  --color-bg-footer-link: #ffffffbf;
+  --color-bg-action: #f8fafc;
+  --color-bg-action-hover: #f1f5f9;
+  --color-bg-action-quiet: #f4f5fa;
+  --color-bg-hover-soft: #f3f4fb;
+  --color-bg-media: #eef2f8;
+  --color-bg-callout: #eef0fb;
+  --color-bg-selected: #e7e7fb;
+  --color-bg-card-grad: #f4f7fc;
+  --color-bg-notice: #fff8e8;
+  --color-bg-body-glow: #fdfdff;
+
+  /* 边框 / 发丝线细分 */
+  --color-border-soft: #d7dfea;
+  --color-border-nav: #dbe1ea;
+  --color-border-list: #dbe1eb;
+  --color-border-control: #e2e8f0;
+  --color-border-action: #e1e5f0;
+  --color-border-callout: #cfd4ea;
+  --color-border-notice: #ead8a8;
+  --color-border-media: #3543660f;
+  --color-border-chip: rgba(0, 0, 0, 0.1);
+  --color-border-glass: rgba(226, 232, 240, .9);
+  --color-border-dot: #cbd5e1;
+
+  /* 文字细分 */
+  --color-text-muted: #64748b;
+  --color-text-quiet: #94a3b8;
+  --color-text-strong: #1e293b;
+  --color-text-dot-idle: #a2a2a8;
+  --color-text-on-dark-soft: #d9def5;
+  --color-text-on-dark: #f0f1ff;
+
+  /* 徽章四色（任务卡角标） */
+  --color-badge-info-border: #bfdbfe;
+  --color-badge-info: #1d4ed8;
+  --color-badge-pass-border: #a7f3d0;
+  --color-badge-pass-bg: #ecfdf5;
+  --color-badge-pass: #047857;
+  --color-badge-warn-border: #fde68a;
+  --color-badge-warn-bg: #fffbeb;
+  --color-badge-warn: #b45309;
+  --color-badge-next-border: #ddd6fe;
+  --color-badge-next-bg: #f5f3ff;
+  --color-badge-next: #6d28d9;
+
+  /* 任务卡强调色（review / next） */
+  --color-deck-review: #d97706;
+  --color-deck-review-glow: rgba(245, 158, 11, .1);
+  --color-deck-next: #7c3aed;
+  --color-deck-next-glow: rgba(139, 92, 246, .1);
+
+  /* 报告英雄卡（深紫渐变；P3 全站深色后由磷光接管） */
+  --report-hero-border: #3d426a;
+  --report-hero-glow: #4a4e80;
+  --report-hero-bg-from: #252849;
+  --report-hero-bg-to: #15192f;
+  --report-hero-shadow: #15193280;
+  --report-hero-texture: #c8ccff21;
+
+  /* 品牌标识 */
+  --brand-mark-from: #555786;
+  --brand-mark-to: #252647;
+  --brand-shadow: #26254e26;
+
+  --color-border-hairline: rgba(18, 26, 44, .11);
   --color-border-subtle: rgba(0, 0, 0, 0.05);
 
-  --font-sans: -apple-system, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --text-display: clamp(2.25rem, 4vw, 3.25rem);
@@ -64,13 +152,19 @@
   --nav-height: 56px;
 
   --radius-sm: 12px;
-  --radius-card: 20px;
+  --radius-card: 22px;
   --radius-card-lg: 24px;
   --radius-pill: 980px;
 
-  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.03), 0 4px 24px rgba(0, 0, 0, 0.06);
+  --shadow-card: 0 10px 30px -8px #1723491c, 0 2px 6px -1px #1723490a;
   --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.08);
   --shadow-modal: 0 12px 48px rgba(0, 0, 0, 0.14);
+  /* P2 迁移补充（分层阴影，值取原字面量） */
+  --shadow-card-sm: 0 2px 8px rgba(54, 55, 102, 0.08);
+  --shadow-nav: 0 15px 32px -13px #1a284833, 0 2px 6px #1a28480b;
+  --shadow-bottom-nav: 0 10px 34px rgba(31, 47, 70, 0.12), 0 1px 3px rgba(31, 47, 70, 0.05);
+  --shadow-deck: 0 20px 45px -15px rgba(15, 23, 42, .12), 0 4px 12px -2px rgba(15, 23, 42, .05);
+  --shadow-deck-incoming: 0 24px 50px -12px rgba(15, 23, 42, .22), 0 6px 16px -2px rgba(15, 23, 42, .08);
   --blur-nav: blur(20px) saturate(180%);
 
   --ease-apple: cubic-bezier(0.4, 0, 0.2, 1);

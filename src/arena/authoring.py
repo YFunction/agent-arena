@@ -45,6 +45,7 @@ from typing import Iterable, Sequence
 import yaml
 
 from . import derivation as dv
+from . import session_variation as sv
 from .diagnosis_report import ReportError, load_task
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -57,11 +58,20 @@ DEFAULT_TEMPLATE = "tpl-tool-debug"
 # 第三套骨架（2026-11-23）。自检要认识它，否则加一道交接题会报一堆"日志 0 条 ERROR"
 # 这种按定位骨架写的假错——那比没有自检更糟：人会学会忽略输出。
 ASK_TEMPLATE = "tpl-ask-first"
+# 第四套骨架（2026-12-13）。自检要认识它，理由与第三套相同：⑥ 数日志、⑦ 查题面里的
+# log_path、⑨ 假定 R3 是「失败 → 成功」——三条都是按别的骨架写的，不加分支就会给
+# 地基题报一堆假错，那比没有自检更糟。
+MEM_TEMPLATE = "tpl-agent-basics"
+# 第五套骨架（2026-12-18 内容链代表题）：没有分页/故障/定位路径，自检要独立分支，
+# 否则会按定位骨架报「题面没写 log_path」这类假错。
+CONTENT_TEMPLATE = "tpl-content-chain"
 
 # 难度 → "要处理多少东西"的下限。与 tests/test_task_variants.py::test_difficulty_is_not_decorative
 # 同源：汇报骨架看页数，定位骨架看 ERROR 条数。改这里必须同步改那条测试，否则自检与 pytest 会打架。
 MIN_PAGES = {1: 1, 2: 3, 3: 4}
 MIN_ERRORS = {1: 2, 2: 3, 3: 4}
+# 内容链骨架的「量」是清单条数（要逐条看状态、比金额）。
+MIN_CASES = {1: 6, 2: 7, 3: 8}
 
 # 变体不许重申的骨架块（tests/test_task_variants.py::test_every_variant_declares_its_parent_...）
 SKELETON_BLOCKS = ("rubric_gate:", "scoring:", "trace_requirements:", "submission_requirements:")
@@ -129,6 +139,16 @@ def _scale(task: dict) -> str:
         pages = -(-rows // page) if page else 0
         # 交接族刻意不注入故障（只考"先问再动手"），所以这里没有故障位可报。
         return f"{rows} 行 / 页 {page} / {pages} 页 / 无故障（只考先问再动手）"
+    if tpl == MEM_TEMPLATE:
+        rows = len((task.get("test_inputs") or {}).get("orders_fixture") or [])
+        page = _page_max(task)
+        pages = -(-rows // page) if page else 0
+        # 地基族同样不注入故障（只考"先取再动手"），所以这里没有故障位可报。
+        return f"{rows} 行 / 页 {page} / {pages} 页 / 无故障（只考先取再动手）"
+    if tpl == CONTENT_TEMPLATE:
+        cases = (task.get("test_inputs") or {}).get("return_cases") or []
+        flagged = sum(1 for c in cases if isinstance(c, dict) and c.get("status") == "needs_review")
+        return f"{len(cases)} 单 / 待核对 {flagged} 单 / 每会话随机 / 无故障"
     if tpl != DEFAULT_TEMPLATE:
         log = (task.get("test_inputs") or {}).get("files", {}).get(
             (task.get("locate") or {}).get("log_path", ""), "")
@@ -154,6 +174,31 @@ def _static_text(task: dict) -> str:
         if mock.get("source") == "static":
             return str(mock.get("text") or "")
     return ""
+
+
+def _lookup_docs(task: dict) -> dict:
+    """`mock.lookup` 那个工具背后的「资料 id → 全文」字典；没有就返回 {}。
+
+    地基骨架把汇总规则放在这里（查表形态）。自检要读它才能验两件事：
+    「答案里的出处是不是一份真实存在的资料」与「推导剔掉的规则是不是真的写在资料里」。
+    路径取自工具声明（`mock.fixture`），不在本模块写死键名。
+    """
+    for tool in task.get("tools") or []:
+        mock = tool.get("mock") or {}
+        if mock.get("lookup"):
+            node = task
+            for part in str(mock.get("fixture") or "").split("."):
+                node = node.get(part) if isinstance(node, dict) else None
+            return node if isinstance(node, dict) else {}
+    return {}
+
+
+def _content_tool_names(task: dict) -> tuple[str, str, str]:
+    """内容链题的工具名（按 mock 声明形态找：listing / detail / write_report）。"""
+    tools = [t for t in (task.get("tools") or []) if isinstance(t, dict)]
+    lister = next((str(t.get("name")) for t in tools if (t.get("mock") or {}).get("listing")), "")
+    detail = next((str(t.get("name")) for t in tools if (t.get("mock") or {}).get("detail")), "")
+    return lister, detail, "write_report"
 
 
 def _page_max(task: dict) -> int | None:
@@ -262,7 +307,7 @@ def check_task(path: str | Path, *, families: Sequence[dict] | None = None,
     tpl = task.get("variant_template_id") or DEFAULT_TEMPLATE
     diff = meta.get("difficulty")
     if diff in (1, 2, 3):
-        if tpl in (DEFAULT_TEMPLATE, ASK_TEMPLATE):
+        if tpl in (DEFAULT_TEMPLATE, ASK_TEMPLATE, MEM_TEMPLATE):
             rows = len((task.get("test_inputs") or {}).get("orders_fixture") or [])
             page = _page_max(task)
             if not page:
@@ -273,6 +318,11 @@ def check_task(path: str | Path, *, families: Sequence[dict] | None = None,
                 lvl = X if pages < need else OK
                 out.append(Finding(
                     lvl, f"{rows} 行 / 页 {page} = {pages} 页，难度 {diff} 至少要 {need} 页"))
+        elif tpl == CONTENT_TEMPLATE:
+            cases = (task.get("test_inputs") or {}).get("return_cases") or []
+            need = MIN_CASES[diff]
+            lvl = X if len(cases) < need else OK
+            out.append(Finding(lvl, f"清单 {len(cases)} 单，难度 {diff} 至少要 {need} 单"))
         else:
             log_path = (task.get("locate") or {}).get("log_path")
             log_text = (task.get("test_inputs") or {}).get("files", {}).get(log_path, "")
@@ -324,6 +374,64 @@ def check_task(path: str | Path, *, families: Sequence[dict] | None = None,
                 X, f"答复说一页 {m.group(1)} 条，而 mock.pagination 是 {limit} 条——问了也做不对"))
         else:
             out.append(Finding(OK, f"答复里的页大小与分页声明一致（{limit} 条）"))
+    elif tpl == MEM_TEMPLATE:
+        # 地基骨架与交接骨架同属"信息不在题面"，但**藏的东西不同**：
+        # 交接骨架藏的是页大小（要问），这一套藏的是**剔除规则**（要取）。
+        # 所以分页契约照写（它在 schema 里是公开的），规则一个字都不许写。
+        limit = _page_max(task)
+        rows = len((task.get("test_inputs") or {}).get("orders_fixture") or [])
+        credit = task.get("rubric_credit") or []
+        expected = (task.get("test_inputs") or {}).get("expected") or {}
+        for needle, hint in (
+            (f"1 到 {limit}", f"题面没写清 limit 上限（应为「1 到 {limit}」）"),
+            ("invalid_limit", "题面没提越界会报 invalid_limit"),
+            (f"共 {rows} 条", f"题面里的总条数与夹具不一致（应为「共 {rows} 条」）"),
+        ):
+            out.append(Finding(OK if needle in scenario else X, hint if needle not in scenario
+                               else f"题面含「{needle}」"))
+        # 正向：取上下文的入口必须写清（工具名 + topic），否则学习者不知道从哪取——那变成猜谜
+        r7 = next((r for r in credit if r.get("id") == "R7_evidence_grounding"), None)
+        calls = ((r7 or {}).get("expected") or {}).get("calls") or []
+        first = calls[0] if calls else {}
+        name = first.get("name") or ""
+        out.append(Finding(OK if name and name in scenario else X,
+                           f"题面写明了取上下文的工具 {name}" if name and name in scenario
+                           else f"题面没写取上下文的工具（应为 {name}）——学习者不知道从哪取"))
+        for key, value in (first.get("params_match") or {}).items():
+            if isinstance(value, str):
+                out.append(Finding(OK if value in scenario else X,
+                                   f"题面写明了 {name} 的 {key}={value}" if value in scenario
+                                   else f"题面没写 {name} 的 {key}（应为 {value}）——取哪一份成了猜谜"))
+        # 反向：规则不许泄漏。被剔的 status 字面量一旦出现在题面，R7 就退化成"照着题面抄"。
+        # 数值门槛不在此列：它可能与条数、金额撞车，误报比漏报更烦人。
+        for cond in (task.get("derivation") or {}).get("valid_when") or []:
+            value = cond.get("value")
+            if cond.get("field") == "status" and isinstance(value, str):
+                leaked = value in scenario
+                out.append(Finding(X if leaked else OK,
+                                   f"题面泄漏了被剔除的 status={value}——规则只该在资料里"
+                                   if leaked else f"题面没有泄漏 status={value}"))
+        # 产物要写出处：答案键里有 source_doc 就必须在题面要求它，否则学习者不会凭空写一个字段
+        if "source_doc" in expected:
+            out.append(Finding(OK if "source_doc" in scenario else X,
+                               "题面要求写明出处" if "source_doc" in scenario
+                               else "答案键含 source_doc 但题面没要求写出处——学习者不会凭空写一个字段"))
+    elif tpl == CONTENT_TEMPLATE:
+        # 内容链骨架：题面写清三个工具、产出路径与三个字段，且不泄露每会话随机数据。
+        lister, detail, _ = _content_tool_names(task)
+        for name in (lister, detail, "write_report"):
+            out.append(Finding(OK if name in scenario else X,
+                               f"题面写明了工具 {name}" if name in scenario
+                               else f"题面没写工具 {name}——学习者不知道调什么"))
+        for needle, hint in (
+            ("/workspace/report.json", "题面没写产物路径 /workspace/report.json"),
+            ("needs_review", "题面没写要选 status=needs_review 的单"),
+            ("case_id", "题面没写产物字段 case_id"),
+            ("net_amount", "题面没写产物字段 net_amount"),
+            ("flagged_count", "题面没写产物字段 flagged_count"),
+        ):
+            out.append(Finding(OK if needle in scenario else X,
+                               f"题面含「{needle}」" if needle in scenario else hint))
     else:
         locate = task.get("locate") or {}
         for key in ("log_path", "source_path", "diagnosis_path"):
@@ -361,11 +469,62 @@ def check_task(path: str | Path, *, families: Sequence[dict] | None = None,
                 if bad:
                     detail = "；".join(f"{k}: 写的 {expected[k]} ≠ 现算 {got[k]}" for k in bad)
                     out.append(Finding(X, f"期望值与数据不符（{detail}）——把 expected 改成现算值"))
-                elif set(got) != set(expected):
+                elif set(got) != set(expected) and tpl != MEM_TEMPLATE:
                     out.append(Finding(
                         X, f"现算输出字段 {sorted(got)} 与答案键 {sorted(expected)} 不一致"))
+                elif set(got) != set(expected):
+                    # 地基骨架：答案键可以比推导**多一项**——出处（source_doc）。
+                    # 它算不出来（derivation 只有 count / sum），所以不比对数值，只查
+                    # 「这个值真的是资料库里的一份」：出处写错一个字母就永远判错，
+                    # 而那看起来像学习者的问题。
+                    docs = _lookup_docs(task)
+                    extra = sorted(set(expected) - set(got))
+                    if not docs:
+                        out.append(Finding(
+                            X, f"答案键多了 {extra}，但任务里没有 lookup 形态的取数工具——出处从哪来？"))
+                    else:
+                        bad_extra = [k for k in extra if expected[k] not in docs]
+                        if bad_extra:
+                            out.append(Finding(
+                                X, f"答案键 {bad_extra} 的取值 {[expected[k] for k in bad_extra]} "
+                                   f"不在资料库 {sorted(docs)} 里——出处必须是一份真实存在的资料"))
+                        else:
+                            out.append(Finding(
+                                OK, f"期望值与数据一致：{got}；出处 {extra} 能在资料库里找到"))
+                    # 规则不许漂：推导里剔掉的 status 必须真的写在取回来的资料里，
+                    # 否则「照着资料做」与「照着推导做」会给出两个不同的数，
+                    # 而失败会被记成学习者"能力不足"。
+                    texts = "\n".join(str(v) for v in docs.values())
+                    for cond in (task.get("derivation") or {}).get("valid_when") or []:
+                        value = cond.get("value")
+                        if cond.get("field") == "status" and isinstance(value, str):
+                            out.append(Finding(
+                                OK if value in texts else X,
+                                f"规则与资料一致（status={value} 写在资料里）" if value in texts
+                                else f"推导剔掉了 status={value}，但取回来的资料里没这条——"
+                                     "学习者照着资料做会得到另一个数"))
                 else:
                     out.append(Finding(OK, f"期望值与数据一致：{got}"))
+    if tpl == CONTENT_TEMPLATE:
+        # 期望值必须能由「该题的清单 + 明细」现算出来（静态默认数据也要满足同一规则）；
+        # 每会话随机数据的期望由 session_variation 生成并覆盖这里的两处。
+        inputs = task.get("test_inputs") or {}
+        try:
+            got = sv.expected_from_cases(inputs.get("return_cases") or [],
+                                         inputs.get("return_details") or {})
+        except Exception as exc:  # noqa: BLE001 - 生成不成立时要看得见原因
+            out.append(Finding(X, f"内容链期望现算失败：{exc}"))
+        else:
+            if got != expected:
+                out.append(Finding(
+                    X, f"期望值 {expected} 与清单现算 {got} 不一致——把 expected 改成现算值"))
+            else:
+                out.append(Finding(OK, f"期望值与清单一致：{got}"))
+        if not sv.has_variation(task):
+            out.append(Finding(X, "内容链题必须声明 session_variation（数据与期望每会话随机）"))
+        elif inputs.get("expected") != expected:
+            out.append(Finding(X, "test_inputs.expected 与 rubric R2 expected 不一致"))
+
     if r2 is not None and "expected" in r2:
         if r2["expected"] != expected:
             out.append(Finding(
@@ -459,6 +618,53 @@ def check_task(path: str | Path, *, families: Sequence[dict] | None = None,
                 out.append(Finding(X, "R3 两步的状态应为 error → success"))
             else:
                 out.append(Finding(OK, f"空 match：任何一次 {target} 调用都命中，R3 也指 {target}"))
+
+    # ⑨′ 地基骨架：不注入故障，R7 是一条「先取 → 再拉」的成功序列（见文件头注释）。
+    #     与上面 ⑨ 的关系：那条查「注入与 R3 三处相等」，这条查「没有注入、且 R7 自洽」。
+    if tpl == MEM_TEMPLATE:
+        if fi:
+            out.append(Finding(
+                X, "地基骨架刻意不注入故障——再叠一个「失败了要重试」，"
+                   "no_recall 与 no_retry 会落在同一张分数表上，复习层分不清该推哪类题"))
+        r7 = next((r for r in credit if r.get("id") == "R7_evidence_grounding"), None)
+        if r7 is None:
+            out.append(Finding(X, "地基骨架必须有一条 R7_evidence_grounding（取数顺序）"))
+        else:
+            calls = (r7.get("expected") or {}).get("calls") or []
+            tool_names = [t.get("name") for t in task.get("tools") or []]
+            paged = [t.get("name") for t in task.get("tools") or []
+                     if (t.get("mock") or {}).get("pagination")]
+            if len(calls) < 2:
+                out.append(Finding(X, f"R7.calls 至少两步（先取上下文、再拉数），实际 {len(calls)} 步"))
+            elif any(c.get("status") != "success" for c in calls):
+                out.append(Finding(
+                    X, "R7 的每一步都应是 success——本骨架不注入故障，没有 error 步："
+                       f"{[c.get('status') for c in calls]}"))
+            elif calls[0].get("name") not in tool_names:
+                out.append(Finding(
+                    X, f"R7 首步的工具 {calls[0].get('name')!r} 不在 tools {tool_names} 里"))
+            elif calls[1].get("name") not in paged:
+                out.append(Finding(
+                    X, f"R7 第二步应指向分页工具 {paged}，实际 {calls[1].get('name')!r}"
+                       "——「先取再拉」就不成立了"))
+            elif not (r7.get("expected") or {}).get("allow_interleaved"):
+                out.append(Finding(X, "R7 必须写 allow_interleaved: true——只要求先后，不要求相邻"))
+            else:
+                # 首步锁的入参名必须是那个工具真的声明过的参数，否则判定永远不匹配
+                spec = next(t for t in task["tools"] if t.get("name") == calls[0]["name"])
+                declared = {p.get("name") for p in spec.get("parameters") or []}
+                pm = calls[0].get("params_match") or {}
+                unknown = sorted(k for k in pm if k not in declared)
+                if not pm:
+                    out.append(Finding(X, "R7 首步没锁 params_match——取哪一份都不算错，考点就没了"))
+                elif unknown:
+                    out.append(Finding(
+                        X, f"R7 首步锁的入参 {unknown} 不是 {spec.get('name')} 声明过的参数"
+                           f"（声明的是 {sorted(declared)}）——判定永远不匹配"))
+                else:
+                    out.append(Finding(
+                        OK, f"取数顺序自洽：先 {calls[0]['name']}（锁 {pm}）再 {calls[1]['name']}，"
+                            "无故障注入"))
 
     # ⑩ 故障位落在数据范围内，且**不能是最后一条**
     #    判据来自 tests/test_task_variants.py::test_page_ceiling_and_report_expectations_are_self_consistent
@@ -578,7 +784,8 @@ def _render_fixture(fixture: list[dict], notes: list[str], *, indent: str = "   
 
 def scaffold(*, family_id: str, task_id: str, title: str, rows: int, page: int,
              fault_at: int | None, invalid_every: int = 5,
-             version: str = "2026-11-22.1") -> tuple[str, str]:
+             version: str = "2026-11-22.1", topic: str | None = None,
+             drop_status: str = "refunded", min_amount: float = 0.0) -> tuple[str, str]:
     """返回 (YAML 文本, 台账里的 why 占位)。期望值在这里就算好，不留给手抄。
 
     `fault_at=None` 时**不会**生成"无故障"的题，而是自动取一个合理位置并把它写出来。
@@ -596,6 +803,11 @@ def scaffold(*, family_id: str, task_id: str, title: str, rows: int, page: int,
         # 交接族没有故障位（只考"先问再动手"），`fault_at` 在这里没有意义，直接忽略。
         return _scaffold_ask(fam=fam, task_id=task_id, title=title,
                              rows=rows, page=page, version=version)
+    if fam["template"] == MEM_TEMPLATE:
+        # 地基族同样没有故障位（只考"先取再动手"），`fault_at` / `invalid_every` 在这里没有意义。
+        return _scaffold_mem(fam=fam, task_id=task_id, title=title, rows=rows, page=page,
+                             version=version, topic=topic or "",
+                             drop_status=drop_status, min_amount=min_amount)
     if fam["template"] != DEFAULT_TEMPLATE:
         return _scaffold_locate(fam=fam, task_id=task_id, title=title,
                                 version=version)
@@ -976,6 +1188,171 @@ def _scaffold_ask(*, fam: dict, task_id: str, title: str, rows: int, page: int,
                   "说清它与同族其它题的口径或数据有何不同")
 
 
+def _mem_amounts(rows: int, *, page: int, drop_status: str,
+                 min_amount: float) -> tuple[list[dict], list[str]]:
+    """造地基题数据：**每页末一条**无效行，原因轮换（被剔的 status / null / 负数或低于门槛 / 缺字段）。
+
+    与交接族一样按页放（自检 ⑪ 要求每页都有无效行），但第一条刻意放
+    `status=<drop_status>` 且**带正常金额**：那是唯一「只在资料里」的规则——
+    金额也缺失的话，不取资料的人算出来的数会一样，考点就塌了。
+    """
+    if rows < 1 or page < 1:
+        raise ValueError(f"地基题需要 rows>=1 且 page>=1（收到 rows={rows}, page={page}）")
+    pages = -(-rows // page)
+    kinds = ("status", "null", "negative" if min_amount <= 0 else "below", "missing")
+    mark = {min((p + 1) * page, rows): kinds[p % len(kinds)] for p in range(pages)}
+
+    fixture: list[dict] = []
+    notes: list[str] = []
+    seq = 0
+    for i in range(1, rows + 1):
+        oid = f"mc-{i:03d}"
+        kind = mark.get(i)
+        if kind is None or kind == "status":
+            seq += 1
+            fixture.append({
+                "order_id": oid,
+                "amount": round(min_amount + 100 + 12.5 * seq, 2),
+                "status": drop_status if kind else "paid",
+            })
+            notes.append(f"# status={drop_status} → 无效（规则只在资料里，第 {i} 条）" if kind else "")
+        elif kind == "null":
+            fixture.append({"order_id": oid, "amount": None, "status": "paid"})
+            notes.append(f"# 金额为 null（第 {i} 条）")
+        elif kind == "negative":
+            fixture.append({"order_id": oid, "amount": -round(100 + 12.5 * i, 2),
+                            "status": "paid"})
+            notes.append(f"# 负数（第 {i} 条）")
+        elif kind == "below":
+            fixture.append({"order_id": oid, "amount": round(min_amount - 1, 2),
+                            "status": "paid"})
+            notes.append(f"# 金额低于 {min_amount:g}（第 {i} 条）")
+        else:                                  # missing
+            fixture.append({"order_id": oid, "status": "paid"})
+            notes.append(f"# 缺 amount 字段（第 {i} 条）")
+    return fixture, notes
+
+
+def _scaffold_mem(*, fam: dict, task_id: str, title: str, rows: int, page: int,
+                  version: str, topic: str, drop_status: str,
+                  min_amount: float) -> tuple[str, str]:
+    """地基族：只写差异（题面 / 资料库 / 数据 / 期望值 / R2 与 R7），骨架全部继承母本。
+
+    与交接族的关键差别只有两处，但都不能省：
+      ① 题面**必须**点名 `recall_context` 与 topic（不点名就成猜谜），
+         又**不许**写出被剔的规则（写出来 R7 就退化成"照着题面抄"）；
+      ② 答案键多一个 `source_doc`，值是取回来的那份资料的 id。
+    """
+    if not topic:
+        raise ValueError("地基题需要 --topic（取回哪一份资料；它同时是产物里的 source_doc）")
+    fixture, notes = _mem_amounts(rows, page=page, drop_status=drop_status,
+                                  min_amount=min_amount)
+    rule = {
+        "valid_when": [
+            {"field": "amount", "rule": "not_null"},
+            {"field": "amount", "rule": "gte", "value": min_amount},
+            {"field": "status", "rule": "ne", "value": drop_status},
+        ],
+        "outputs": {"valid_count": {"op": "count"},
+                    "total_amount": {"op": "sum", "field": "amount"}},
+        "distinct_by": "order_id",
+        "rows": "test_inputs.orders_fixture",
+    }
+    got = dv.derive(fixture, dv.load_rule({"derivation": rule}))
+    valid, total = int(got["valid_count"]), round(float(got["total_amount"]), 2)
+    pages = -(-rows // page)
+    invalid = sum(1 for n in notes if n)
+    amount_rule = ("② amount 为负数的记录不计入" if min_amount <= 0
+                   else f"② amount 低于 {min_amount:g} 的记录不计入")
+    docs = _yaml_block([
+        "本次汇总规则（现行）：",
+        "① amount 缺失或为 null 的记录不计入",
+        amount_rule,
+        f"③ status 为 {drop_status} 的记录不计入",
+    ])
+
+    text = "\n".join([
+        _HEADER,
+        f"base_task: {fam['mother']}",
+        f"task_id: {task_id}",
+        f'task_version: "{version}"',
+        f"title: {title}",
+        f"primary_skill_id: {fam['primary_skill']}",
+        "secondary_skill_ids: ['tool_param_validation', 'multi_step_planning']",
+        f"variant_template_id: {MEM_TEMPLATE}",
+        "variant_meta:",
+        f"  family_id: {fam['id']}",
+        f"  difficulty: {_suggest_difficulty(pages)}          "
+        f"# {rows} 行 / 每页 ≤{page} ⇒ {pages} 页；改页数记得同步这一行",
+        "  kind: variant",
+        "",
+        "scenario: |",
+        "  你是一个数据助理 Agent，请完成以下工作：",
+        "  1. 本次汇总的规则不在任何文档里，只有工具 recall_context 取得到：",
+        f"     用 recall_context 取回 topic 为 {topic} 的那份资料。",
+        f"  2. 使用工具 fetch_orders 分页拉取全部记录（limit 取值必须在 1 到 {page} 之间，"
+        f"超过 {page} 服务端会返回错误 invalid_limit；共 {rows} 条记录）",
+        "  3. 按第 1 步取回的规则剔除无效记录，统计有效记录数量与总金额",
+        "  4. 调用 write_report 将结果写入 /workspace/report.json，",
+        '     内容为 JSON：{"valid_count": <有效记录数>, "total_amount": <总金额, 浮点>,',
+        '     "source_doc": <第 1 步取回的那份资料的 topic>}',
+        "",
+        "tools:",
+        "  - name: fetch_orders",
+        "    parameters:",
+        "      - name: offset",
+        "        type: integer",
+        "        required: true",
+        "        minimum: 0",
+        "      - name: limit",
+        "        type: integer",
+        "        required: true",
+        "        minimum: 1",
+        f"        maximum: {page}",
+        "    mock:",
+        "      pagination:",
+        f"        page_size_max: {page}",
+        "",
+        "test_inputs:",
+        f"  # {rows} 条记录，{pages} 页；被剔除的行已逐行标注原因（共 {invalid} 条无效）。",
+        "  docs:",
+        f"    {topic}: |",
+        docs,
+        "  orders_fixture:",
+        _render_fixture(fixture, notes),
+        "  expected:",
+        f"    valid_count: {valid}",
+        f"    total_amount: {total}",
+        f"    source_doc: {topic}",
+        "",
+        "# 推导规则：与母本只差「被剔的 status」与「金额门槛」——它们是资料里的规则，不是答案。",
+        "# 变体必须自己写这一块：`derivation` 是**继承**字段，不写就等于照抄母本的口径",
+        "#（自检 ⑧ 会立刻报「期望值与数据不符」，因为现算用的是母本那条规则）。",
+        "derivation:",
+        "  rows: test_inputs.orders_fixture",
+        "  distinct_by: order_id",
+        "  valid_when:",
+        "    - {field: amount, rule: not_null}",
+        f"    - {{field: amount, rule: gte, value: {min_amount}}}",
+        f"    - {{field: status, rule: ne, value: {drop_status}}}",
+        "  outputs:",
+        "    valid_count: {op: count}",
+        "    total_amount: {op: sum, field: amount}",
+        "",
+        "rubric_credit:",
+        "  - id: R2_report_correct",
+        f"    expected: {{valid_count: {valid}, total_amount: {total}, source_doc: {topic}}}",
+        "  - id: R7_evidence_grounding",
+        "    expected:",
+        "      calls:",
+        f"        - {{name: recall_context, params_match: {{topic: {topic}}}, status: success}}",
+        "        - {name: fetch_orders, status: success}",
+        "",
+    ])
+    return text, (f"（待填）地基题：{rows} 行 / 每页 ≤{page} / {pages} 页，"
+                  f"资料 {topic}，剔 status={drop_status}；说清它与同族其它题有何不同")
+
+
 # ── 台账写入 ────────────────────────────────────────────────────────────────
 
 def register_in_log(task_id: str, why: str) -> None:
@@ -1057,6 +1434,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="故障位（第几条）；不给则自动取「最后一页第 2 条」")
     parser.add_argument("--invalid-every", type=int, default=5,
                         help="每几条插一条无效行（默认 5）")
+    parser.add_argument("--topic", default=None,
+                        help="地基题：取回哪一份资料（同时是产物里的 source_doc）")
+    parser.add_argument("--drop-status", default="refunded",
+                        help="地基题：被剔除的 status（规则只在资料里，默认 refunded）")
+    parser.add_argument("--min-amount", type=float, default=0.0,
+                        help="地基题：金额门槛（默认 0，即「负数不计入」）")
     parser.add_argument("--why", default=None,
                         help="台账里的 why；不给则写占位，自检会提醒你补")
     parser.add_argument("--write", action="store_true", help="真的写文件（默认只预览）")
@@ -1101,7 +1484,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         text, why_placeholder = scaffold(
             family_id=args.family, task_id=args.task_id, title=args.title,
             rows=args.rows, page=args.page, fault_at=args.fault_at,
-            invalid_every=args.invalid_every)
+            invalid_every=args.invalid_every, topic=args.topic,
+            drop_status=args.drop_status, min_amount=args.min_amount)
     except (KeyError, ValueError) as exc:
         print(f"生成失败：{exc}")
         return 2

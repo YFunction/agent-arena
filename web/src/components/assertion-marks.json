@@ -1,0 +1,62 @@
+{
+  "_why": "四态标记的唯一真相源。React 组件（AssertionMark.tsx）与验证脚本（scripts/verify_verdict_marks.py）读同一份数字，任何一方改了另一方立刻跟着变。标记本身不带色相：形状 / 填充 / 边框 / 记号四道通道承载语义，inkVar 只有一个，所以换肤、灰度打印、丢背景色都不会改变四态的相对关系。",
+  "_grammar": "实心=判了，空心=没判；圆=判了，方=没判。unscored 连闭合轮廓都不画，只画四个角——框还没画完，所以没有结论。",
+  "_why_corners": "2026-12-09 实测：unscored 原来用虚线方框时，与 fail（空心圆+✗）在 16px 下最弱（0.2994），因为两者都是「空心轮廓 + 中间一个小记号」，圆和方在 16px 只差四个角。改成四角后全局最弱升到 0.3757。",
+  "viewBox": 24,
+  "inkVar": "--mark-ink",
+  "shape": {
+    "circle": { "cx": 12, "cy": 12, "r": 9.5 },
+    "square": { "x": 2.0, "y": 2.0, "size": 20 }
+  },
+  "states": {
+    "pass": {
+      "label": "通过",
+      "shape": "circle",
+      "fill": "full",
+      "border": "none",
+      "glyph": "check",
+      "glyphMode": "cutout",
+      "strokeWidth": 2.4,
+      "polylines": [[[7.6, 12.4], [10.6, 15.4], [16.4, 8.6]]]
+    },
+    "fail": {
+      "label": "未通过",
+      "shape": "circle",
+      "fill": "none",
+      "border": "solid",
+      "glyph": "cross",
+      "glyphMode": "ink",
+      "strokeWidth": 2.2,
+      "polylines": [[[8.6, 8.6], [15.4, 15.4]], [[15.4, 8.6], [8.6, 15.4]]]
+    },
+    "blocked": {
+      "label": "没跑完",
+      "shape": "square",
+      "fill": "half",
+      "border": "solid",
+      "glyph": "bang",
+      "glyphMode": "ink",
+      "strokeWidth": 2.2,
+      "polylines": [[[17.5, 7.4], [17.5, 13.4]], [[17.5, 16.7], [17.5, 17.1]]]
+    },
+    "unscored": {
+      "label": "证据不足",
+      "shape": "square",
+      "fill": "none",
+      "border": "corners",
+      "glyph": "question",
+      "glyphMode": "ink",
+      "strokeWidth": 2.4,
+      "borderPolylines": [
+        [[2.0, 8.2], [2.0, 2.0], [8.2, 2.0]],
+        [[15.8, 2.0], [22.0, 2.0], [22.0, 8.2]],
+        [[22.0, 15.8], [22.0, 22.0], [15.8, 22.0]],
+        [[8.2, 22.0], [2.0, 22.0], [2.0, 15.8]]
+      ],
+      "polylines": [
+        [[9.4, 10.2], [10.2, 8.4], [12, 7.8], [13.8, 8.4], [14.6, 10.2], [13.8, 11.9], [12, 13.2], [12, 14.8]],
+        [[12, 17.2], [12, 17.6]]
+      ]
+    }
+  }
+}

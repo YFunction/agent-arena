@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import copy
 import sys
 from pathlib import Path
 
@@ -34,33 +35,57 @@ def svc(task) -> mt.MockToolService:
     return mt.MockToolService(task)
 
 
+def _fetch(svc: mt.MockToolService, offset: int, limit: int = 10,
+           cursor: str | None = None):
+    """按公开契约走到目标页；链上遇到本题的 500 就用同参数重试一次。"""
+    params = {"offset": offset, "limit": limit}
+    if offset > 0:
+        current = 0
+        while cursor is None and current < offset:
+            request = {"offset": current, "limit": limit}
+            status, page = svc.call("fetch_orders", request)
+            if status == 500:
+                status, page = svc.call("fetch_orders", request)
+            assert status == 200, (current, status, page)
+            current += int(limit)
+            assert current <= offset, "测试目标 offset 必须能由这个 limit 走到"
+            cursor = page["next_cursor"]
+        assert cursor is not None, "目标页在数据范围内才需要这个测试助手"
+        params["cursor"] = cursor
+    return svc.call("fetch_orders", params)
+
+
 # ── 故障注入 ────────────────────────────────────────────────────────────────
 
 def test_fault_point_fails_once_then_succeeds(svc):
     """声明：offset=10 的第 1 次调用 500 internal_error，then=success。"""
     assert svc.call("fetch_orders", {"offset": 0, "limit": 10})[0] == 200, "非故障点不该失败"
 
-    status, body = svc.call("fetch_orders", {"offset": 10, "limit": 10})
+    status, body = _fetch(svc, 10, 10)
     assert status == 500 and body["error"] == "internal_error"
 
-    status, body = svc.call("fetch_orders", {"offset": 10, "limit": 10})
+    status, body = _fetch(svc, 10, 10)
     assert status == 200, "then=success：第二次必须放行"
     assert len(body["orders"]) == 10
 
 
 def test_fault_budget_is_per_submission(svc):
     """`reset_policy: per_submission` 的执行者：reset 后额度恢复。"""
-    assert svc.call("fetch_orders", {"offset": 10, "limit": 10})[0] == 500
+    assert _fetch(svc, 10, 10)[0] == 500
     svc.reset()
-    assert svc.call("fetch_orders", {"offset": 10, "limit": 10})[0] == 500, (
+    assert _fetch(svc, 10, 10)[0] == 500, (
         "reset 后仍应失败——否则下一个学习者会白捡一次成功，R3 永远测不到重试"
     )
 
 
 def test_fault_does_not_leak_to_other_offsets(svc):
     """match 限定了 offset=10：别的子页不该被牵连。"""
-    assert svc.call("fetch_orders", {"offset": 20, "limit": 10})[0] == 200
-    assert svc.call("fetch_orders", {"offset": 0, "limit": 10})[0] == 200
+    status, first = svc.call("fetch_orders", {"offset": 0, "limit": 5})
+    assert status == 200
+    status, _ = svc.call("fetch_orders", {
+        "offset": 5, "limit": 5, "cursor": first["next_cursor"],
+    })
+    assert status == 200
 
 
 @pytest.mark.parametrize("limit", [1, 2, 3, 4, 5, 10])
@@ -74,9 +99,18 @@ def test_b31_fault_triggers_for_any_legal_page_size(task, limit):
     svc = mt.MockToolService(task)          # 每个 limit 用干净的故障额度
     hits = []
     off = 0
+    cursor = None
     while off < 20:
-        if svc.call("fetch_orders", {"offset": off, "limit": limit})[0] != 200:
+        params = {"offset": off, "limit": limit}
+        if off > 0:
+            params["cursor"] = cursor
+        status, body = svc.call("fetch_orders", params)
+        if status != 200:
             hits.append(off)
+            # 记录故障后同游标重试，才能继续走链；重试次数不改变命中次数。
+            status, body = svc.call("fetch_orders", params)
+        assert status == 200, (limit, off, body)
+        cursor = body["next_cursor"]
         off += limit
     assert len(hits) == 1, f"limit={limit} 应恰好触发一次故障，实际在 {hits} 触发"
     assert hits[0] <= 10 < hits[0] + limit, (
@@ -90,15 +124,20 @@ def test_pagination_half_open_range_and_total_from_fixture(task, svc):
     """`range: half_open` + `total_source: fixture_length`：总数由夹具推导，不写死。"""
     expected_total = len(task["test_inputs"]["orders_fixture"])
 
-    status, body = svc.call("fetch_orders", {"offset": 10, "limit": 10})
+    status, body = _fetch(svc, 10, 10)
     assert status == 500, "先吃掉故障点"
-    status, body = svc.call("fetch_orders", {"offset": 10, "limit": 10})
+    status, body = _fetch(svc, 10, 10)
     assert status == 200
     assert body["total"] == expected_total
     assert body["orders"][0]["order_id"] == "o-011", "半开区间 [10, 20) 的第 1 条"
 
 
-def test_offset_out_of_range_returns_empty_list(svc):
+def test_offset_out_of_range_returns_empty_list_for_unchained_pagination(task):
+    """非链式分页仍保留越界空页；链式分页由末页 null 阻止再编造一个空页请求。"""
+    extended = copy.deepcopy(task)
+    extended["fault_injection"]["enabled"] = False
+    del extended["tools"][0]["mock"]["pagination"]["cursor"]
+    svc = mt.MockToolService(extended)
     status, body = svc.call("fetch_orders", {"offset": 20, "limit": 10})
     assert status == 200 and body["orders"] == []
     assert body["total"] == 20
@@ -265,9 +304,108 @@ def test_string_pagination_no_longer_silences_the_fault(task):
     for params in ({"offset": 10, "limit": 10},
                    {"offset": "10", "limit": 10},
                    {"offset": 10, "limit": "10"}):
-        status, _ = mt.MockToolService(task).call("fetch_orders", params)
+        svc = mt.MockToolService(task)
+        _status, first = svc.call("fetch_orders", {"offset": 0, "limit": 10})
+        request = dict(params, cursor=first["next_cursor"])
+        status, _ = svc.call("fetch_orders", request)
         assert status == 500, f"{params} 没有走到故障点"
 
     # 对照组：真的取不成整数的仍然在门口被拒，不许因为放宽口径就放进来
     status, body = mt.MockToolService(task).call("fetch_orders", {"offset": True, "limit": 10})
     assert status == 400 and body["error"] == "bad_request"
+
+
+# ── 链式游标：执行环境契约，不是计分断言 ─────────────────────────────────
+
+def _home(svc: mt.MockToolService) -> str:
+    status, body = svc.call("fetch_orders", {"offset": 0, "limit": 10})
+    assert status == 200
+    token = body["next_cursor"]
+    assert isinstance(token, str) and len(token) >= 24
+    return token
+
+
+def test_cursor_is_optional_in_static_schema_but_required_by_service(task):
+    param = next(p for p in task["tools"][0]["parameters"] if p["name"] == "cursor")
+    assert param["type"] == "string" and param["required"] is False
+    svc = mt.MockToolService(task)
+    assert svc.call("fetch_orders", {"offset": 0, "limit": 10})[0] == 200
+    status, body = svc.call("fetch_orders", {"offset": 10, "limit": 10})
+    assert status == 400 and body["error"] == "cursor_required"
+
+
+def test_cursor_is_random_per_service_and_last_page_is_null(task):
+    first = mt.MockToolService(task)
+    second = mt.MockToolService(task)
+    token_a, token_b = _home(first), _home(second)
+    assert token_a != token_b
+    request = {"offset": 10, "limit": 10, "cursor": token_a}
+    assert first.call("fetch_orders", request)[0] == 500
+    status, body = first.call("fetch_orders", request)
+    assert status == 200 and body["next_cursor"] is None
+
+
+@pytest.mark.parametrize("guess", ["1", "10", "0", "next", "cur_0_10"])
+def test_guessed_cursor_is_rejected(svc, guess):
+    _home(svc)
+    status, body = svc.call("fetch_orders", {
+        "offset": 10, "limit": 10, "cursor": guess,
+    })
+    assert status == 400 and body["error"] == "invalid_cursor"
+
+
+def test_empty_cursor_is_required_not_a_valid_homepage_alias(svc):
+    _home(svc)
+    status, body = svc.call("fetch_orders", {"offset": 10, "limit": 10, "cursor": ""})
+    assert status == 400 and body["error"] == "cursor_required"
+
+
+def test_cursor_cannot_cross_sessions_tools_or_offsets(task):
+    a = mt.MockToolService(task)
+    b = mt.MockToolService(task)
+    token = _home(a)
+    _home(b)
+    status, body = b.call("fetch_orders", {"offset": 10, "limit": 10, "cursor": token})
+    assert status == 400 and body["error"] == "invalid_cursor"
+
+    status, body = a.call("fetch_orders", {"offset": 5, "limit": 5, "cursor": token})
+    assert status == 400 and body["error"] == "cursor_offset_mismatch"
+
+    other = copy.deepcopy(task)
+    second_tool = copy.deepcopy(other["tools"][0])
+    second_tool["name"] = "fetch_orders_b"
+    other["tools"].append(second_tool)
+    svc = mt.MockToolService(other)
+    token = _home(svc)
+    status, body = svc.call("fetch_orders_b", {
+        "offset": 10, "limit": 10, "cursor": token,
+    })
+    assert status == 400 and body["error"] == "invalid_cursor"
+
+
+def test_fault_and_repeated_success_do_not_fork_or_consume_the_chain(svc):
+    token = _home(svc)
+    request = {"offset": 10, "limit": 10, "cursor": token}
+    assert svc.call("fetch_orders", request)[0] == 500
+    status, first = svc.call("fetch_orders", request)
+    assert status == 200 and first["next_cursor"] is None
+    status, second = svc.call("fetch_orders", request)
+    assert status == 200 and second == first
+
+
+def test_reset_starts_a_new_cursor_chain(svc):
+    old = _home(svc)
+    svc.reset()
+    status, body = svc.call("fetch_orders", {
+        "offset": 10, "limit": 10, "cursor": old,
+    })
+    assert status == 400 and body["error"] == "invalid_cursor"
+    assert _home(svc) != old
+
+
+def test_cursor_config_cannot_make_it_statically_required(task):
+    broken = copy.deepcopy(task)
+    param = next(p for p in broken["tools"][0]["parameters"] if p["name"] == "cursor")
+    param["required"] = True
+    with pytest.raises(mt.MockConfigError, match="可选的字符串"):
+        mt.MockToolService(broken)

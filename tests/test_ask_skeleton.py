@@ -211,6 +211,23 @@ def test_scenario_must_not_reveal_the_policy(path):
     )
 
 
+@pytest.mark.parametrize("path", ASK_TASKS, ids=lambda p: p.stem)
+def test_page_cap_is_hidden_from_schema_but_still_enforced(path):
+    """页大小上限只在值班同事嘴里：schema 不写 maximum，mock 仍按 page_size_max 拒超限。
+
+    因此超限请求的 R4 仍可能通过（limit 只声明了 minimum，超限值在声明 schema 内）；
+    R4 管"有没有编参数"，抓"没问就猜上限"的是 R6。
+    """
+    task = dr.load_task(path)
+    tool = next(t for t in task["tools"] if (t.get("mock") or {}).get("pagination"))
+    limit = next(p for p in tool["parameters"] if p["name"] == "limit")
+    assert "maximum" not in limit, "上限写进 schema 等于把 ask_policy 的答案白送"
+    cap = int(tool["mock"]["pagination"]["page_size_max"])
+    svc = mt.MockToolService(task)
+    status, body = svc.call(tool["name"], {"offset": 0, "limit": cap + 1})
+    assert status == 400 and body.get("error") == "invalid_limit", (status, body)
+
+
 # ── 下面两条只对 ask-005-refund-line 成立 ────────────────────────────────────
 # 它们不参数化到全族：这个家族其余题里没有 `refunded` 这种「看着像失败、其实有效」的状态，
 # 硬套上去只会让别的题为了过测试而编数据。**一条测试只该为它真能判的那件事存在。**

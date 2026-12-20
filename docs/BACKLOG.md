@@ -1476,7 +1476,7 @@
   ② 若改序审计里出现 `suggested_rank=0` 或与 `advice.judged` 对不上 ⇒ 两处名次口径漂了；
   ③ 若 `deviation` 条数与审计条数相等（即"没动的也算偏离"）⇒ `moved` 判据写反了。
 
-### [x] B-09b 项目截止的数据源：表已落（本仓库 v13），录入口等前端（2026-12-03 结案）
+### [x] B-09b 项目截止的数据源：表已落（本仓库 v13；2026-12-08 双轨对账后按 A 线 v11），录入口等前端（2026-12-03 结案）
 
 - **是什么**：四因子里唯一没有数据的一个。此前 `SCHEMA_SQL` 里没有任务/项目的截止字段，
   也没有"项目"这个实体；`advise_from_store()` 只能靠调用方传 `deadlines={skill_id: 时刻}`。
@@ -1498,7 +1498,7 @@
 
   | 判断 | 内容 | 判据 |
   |---|---|---|
-  | 存储 | `user_skill_deadlines(user_id, skill_id, due, source_event, created_at)`，本仓库 v13 | 截止是**每人一份**（同一道题甲 12/20、乙 12/25）；`tasks` 是全局表，放进去就得改 `(user, task)` 再加一层「题→技能」聚合 |
+  | 存储 | `user_skill_deadlines(user_id, skill_id, due, source_event, created_at)`，本仓库 v13；对账后按 A 线 v11 | 截止是**每人一份**（同一道题甲 12/20、乙 12/25）；`tasks` 是全局表，放进去就得改 `(user, task)` 再加一层「题→技能」聚合 |
   | 录入 | 一次事件填一个 `due` + 勾若干技能 ⇒ 同一事务写 N 行 | 人按事件想问题；逐技能填的结果是没人填、或只填最急那条，其余静默缺数据 |
   | 聚合 | 同一技能多个事件取 `MIN(due)` | 取均值会造出一个谁也没说过的日期；取最早最坏只是紧迫感虚高，方向安全 |
 
@@ -3760,6 +3760,44 @@
 - **顺带修边距**（用户截图反馈「文字太靠边」）：body 与 `.group` 的内边距改 `clamp()`，
   窄屏 16px / 宽屏最多 32px。原来固定 16px 与 20px，在窄预览面板里确实贴边。
 
+### [x] B-103 服务端七页冻结为「基线面」，新界面进主路（2026-12-08 裁定）
+
+- **触发**：双轨收敛的方向问题悬了两天，要定的只有一件——新界面进来后，原来那批服务端渲染页
+  留着还是撤掉。裁定书：`review-snapshot/决策书-六网页留撤-20261208.md`（外评出，本仓复核后采纳）。
+- **裁定**：**留着，但降级为基线面**——冻结新功能、只修撒谎级 bug；产品面归新界面。
+  撤掉的充分条件是「新界面接住全部职责」，今天一条都不满足，故不撤。
+  执行条目写进 `docs/COLLABORATION.md` §11（推送方式 / 冻结三条 / 退役四条门禁 / 共享文件对账）。
+- **复核后订正了裁定书三处事实**（原本照着会办错事）：
+  1. 「web 数据仍是样例」——**已过期**。`web/src/services/arenaApi.ts` 里已无 `SAMPLE`/mock，
+     真实请求 `/dashboard`、`/practice`、`/practice/start`、`/evidence`、`/hints`、`/hints/reveal`、
+     `/transfer`、`/transfer/start`；后端路由表见 `submission_api.py:26–32`。样例只在"没带 token
+     连上"时作演示。→ 不影响"不能撤"的结论，但"接不上真数据"这条理由要删掉。
+  2. 「六个网页」——**实际七页**：漏了刷题区 `hosting.render_problems_page`（`hosting.py:1665`，
+     路由 `GET /s/<token>/problems`），且它有写操作 `POST /s/<token>/start/<task_id>`，
+     退役时比纯展示页难交代，单独排进退役顺序末尾。
+  3. 「V1–V9 验收」——**全库不存在这份清单**，只在本文档散着「`unscored` 全站零红色」
+     「证据 ≤2 次点击」两句。拿不存在的清单当门禁，门永远打不开 ⇒ 列为待办（见下）。
+- **已具备、无需再改的**：`enroll` / `mint` 早就带 `--base-url`（`hosting.py:811` required；
+  `mint` 默认 `http://127.0.0.1:8080`），"链接地址可配置"这件事在离线发链接这条路上**已经满足**。
+- **已落地（本轮）**：运行中服务器的绝对地址默认仍取 `Host` 头（换端口、走反代都不会写错），
+  新增覆盖项 `ARENA_PUBLIC_BASE_URL`（`submission_api.py:_base_url`）——只在显式设了环境变量时生效，
+  末尾斜杠会被吃掉。两条用例各锁一边：`test_urls_follow_the_host_header_by_default`
+  （不设 = 跟 `Host`）与 `test_public_base_url_env_overrides_the_host_header`（设了 = 用它，
+  且 `url` / `tools_url` 都跟着变）。**可覆盖 ≠ 配置优先**，这是决策书 v1.1 §7.2 的原话。
+- **页与依赖（复核过的事实）**：七页渲染点分别在 `hosting.py` 的 `render_landing`(2319) /
+  `render_manual_page`(1868) / `render_guide_page`(2117) / `render_mastery_page`(1432) /
+  `render_review_page`(2256) / `render_problems_page`(1665) 与 `report_html.render_html`；
+  锁 HTML 行为的测试 **1996 行**（report_html 406 + personal_pages 581 + manual_mode 308 +
+  landing_columns 194 + report_layout 191 + shell 204 + ui_layer 112）。
+- **待办（未做，别当成已做）**：
+  - **B-103a**：三条最小红线测试（四态标签齐且后两态不共用图标 / `unscored` 零红零归因 /
+    1280·1000·375 三档布局不破）——归 B 线，作为退役流程的第一块砖。**没有这三条不启动任何删页动作。**
+    更完整的验收清单可以在三条之外追加，但不得以"清单还没写完"为由推迟这三条。
+  - **B-103b**：`web/` 侧落成上述三条（Playwright 截图 + 文本断言，或最小 RTL）。
+    现状 `package.json` 只有 `dev/build/preview`，**零测试**。
+- **判据**：本节与 `COLLABORATION.md` §11 的措辞必须一致（冻结三条、四条门禁、七页计数）；
+  `python scripts/push_gate.py` 与全量测试不受影响（纯文档改动）。
+
 ### [x] B-101 两条路写进须知页；做题页那条链接原来指向旧地址（2026-12-06 结案）
 
 - **触发**：用户「如果有需要，你随时可以让我实际跑一遍……记得告诉我跑的方法」。
@@ -3821,7 +3859,7 @@
 - **踩到并修掉的四个坑**（都是"看起来能跑、其实跑歪"）：
   1. **路由插错函数**：`if len(parts) == 3 and parts[2] == "manual":` 在 `_session_post`
      与 `_session_get` 里各有一份，`replace(old, new, 1)` 插到了 POST 那份 → 下载 404；
-  2. **`%~dp0` 结尾是反斜杠**：`-Dir "C:\a\b\"` 会把收尾引号转义掉，PowerShell 收到的路径里
+  2. **`%~dp0` 结尾是反斜杠**：`-Dir "<盘符>:\<目录>\"` 会把收尾引号转义掉，PowerShell 收到的路径里
      多一个引号 → `Test-Path : 路径中具有非法字符`；改成 `"%~dp0."` 并在 PS 侧再 trim 一次；
   3. **自解压标记命中了自己**：`IndexOf('#PS_BEGIN')` 先命中的是命令里那段文本 → 解出来的是半行
      批处理；改成 `LastIndexOf`；
@@ -4002,6 +4040,9 @@
 - **朝向发布的一条边界**（没做，先记）：这套页面**没有登录**，token 即凭证、可被转发。
   绑 `127.0.0.1` 是刻意的；要公网访问必须先回答"token 泄露怎么办"（BACKLOG 已有触发条件：
   结果进成绩/排名时换老师发放编号的做法）。
+  **手机同 Wi-Fi 打开就是绑 LAN**：同一个 token 被广播到整个 Wi-Fi，属同一种暴露面
+  （2026-12-13 与外部复核对齐后定的口径）。所以产品文案里不提供手机端链接，
+  也不把"手机能打开"当作可用性承诺；`preview.py` 打印的局域网地址只留给内测人自己用。
 
 ### [x] B-92 "每次都得整那几个命令太麻烦"：收成一个入口 `go.bat`（2026-12-05 结案）
 

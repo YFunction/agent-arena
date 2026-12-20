@@ -72,11 +72,15 @@ class _Client:
 
     def __init__(self, host: str, port: int):
         self.host, self.port = host, port
+        # 自检用管理口令走"人的页面"（A 方案起这些页面要登录；维护者口令可免 cookie）
+        self.admin_token: str | None = None
 
     def request(self, method: str, path: str, body: Any = None,
                 headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], str]:
         payload = None
         head = dict(headers or {})
+        if self.admin_token and "X-Admin-Token" not in head:
+            head["X-Admin-Token"] = self.admin_token
         if body is not None:
             payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
             head.setdefault("Content-Type", "application/json")
@@ -147,7 +151,9 @@ def run(host: str, port: int, admin_token: str = ADMIN,
     """对着一个**已经在跑**的服务走完整条路。返回走通的每一步；走不通就抛 `SmokeFailed`。"""
     steps: list[Step] = []
     try:
-        _walk(_Client(host, port), admin_token, task_id, steps)
+        client = _Client(host, port)
+        client.admin_token = admin_token
+        _walk(client, admin_token, task_id, steps)
     except AssertionError as exc:
         # 断言散在各个小工具里（状态码、红线），它们不该各自知道"已经走了几步"。
         # 在这里一次性带上进度：失败时最要紧的是**走到哪了**，不是这行断言怎么写的。
@@ -224,16 +230,21 @@ def _walk(client: _Client, admin_token: str, task_id: str, steps: list[Step]) ->
     if rows != 10:
         fail(title, f"第一页应有 10 条，实际 {rows} 条")
     ok(title, f"{rows} 条，total={(payload or {}).get('total')}")
+    cursor = (payload or {}).get("next_cursor")
+    if not cursor:
+        fail(title, "第一页没有返回 next_cursor，无法按链式契约翻页")
 
     title = "踩到故障：500 原样回放"
     status, _payload, body = client.json(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     _expect_status(title, 500, status, body)
     ok(title, "状态码没被吞成 200——这一页就是考点")
 
     title = "重试同一页：200"
     status, payload, body = client.json(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     _expect_status(title, 200, status, body)
     ok(title, f"{len((payload or {}).get('orders') or [])} 条（故障只用掉一次额度）")
 

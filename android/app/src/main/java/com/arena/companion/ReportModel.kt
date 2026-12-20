@@ -7,8 +7,8 @@ import org.json.JSONObject
 /**
  * 报告数据模型 + 解析。
  *
- * 全部字段都来自 `assets/sample-report.json`（本机评测管线对夹具 raw-fake-retry
- * 真跑出来的产物）。这里不做任何"美化补数"：JSON 没有的字段就是 null，
+ * 字段来自 `assets/sample-report.json` 或 `sample-report-unscored.json`，
+ * 分别由评测管线和无法连接报告生成。这里不做任何"美化补数"：JSON 没有的字段就是 null，
  * 页面负责不显示，而不是编一个好看的默认值。
  */
 
@@ -68,6 +68,7 @@ data class Report(
     val gaps: List<Gap>,
     val assertions: List<AssertionRow>,
     val processMissing: Boolean,
+    val countsTowardMastery: Boolean,
     /**
      * 评测管线写下的判定说明（`notes`）。这些句子是**判定的一部分**，不是装饰：
      * 例如「本次不计能力分、不计入掌握度，**不视为能力不足**」——缺了它，
@@ -79,8 +80,8 @@ data class Report(
     val lost: Double get() = (totalWeight - weightedSum).coerceAtLeast(0.0)
 }
 
-fun loadSampleReport(ctx: Context): Report? = try {
-    val text = ctx.assets.open("sample-report.json").bufferedReader().use { it.readText() }
+fun loadSampleReport(ctx: Context, assetName: String = "sample-report.json"): Report? = try {
+    val text = ctx.assets.open(assetName).bufferedReader().use { it.readText() }
     parseReport(text)
 } catch (e: Exception) {
     null
@@ -89,39 +90,39 @@ fun loadSampleReport(ctx: Context): Report? = try {
 fun parseReport(text: String): Report {
     val root = JSONObject(text)
     val score = root.getJSONObject("score")
-    // 中文展示名由报告下发（词表是唯一真相源）。这里只做「查表 + 查不到回退 id」，
+    // 中文展示名由报告下发（词表是唯一真相源）。缺名时显示无数据，
     // 绝不自己写一份 id → 中文的映射：那会变成第二处真相源，改词表时不同步。
     val labels = root.optJSONObject("display_labels")
     val skillLabels = labels?.optJSONObject("skills").toMap()
     val patternLabels = labels?.optJSONObject("patterns").toMap()
-    // 差异行字段的中文名（valid_count → 有效条数）。旧报告没有这张表，
-    // 回退到字段原名即可——宁可露出一处英文，也不在页面里另存一份映射。
+    // 差异行字段的中文名（valid_count → 有效条数）。旧报告没有这张表时
+    // 显示无数据，不在页面里另存一份映射，也不暴露机器字段名。
     val fieldLabels = labels?.optJSONObject("fields").toMap()
 
     val byState = mutableListOf<Pair<String, Int>>()
-    score.optJSONObject("by_state")?.let { obj ->
+    score.getJSONObject("by_state").let { obj ->
         // 固定顺序：判定口径的顺序不能随 JSON 键序漂移
         listOf("pass", "fail", "blocked", "unscored").forEach { k ->
-            if (obj.has(k)) byState.add(k to obj.optInt(k))
+            byState.add(k to obj.getInt(k))
         }
     }
 
-    val gapsJson = root.optJSONArray("skill_gaps") ?: JSONArray()
+    val gapsJson = root.getJSONArray("skill_gaps")
     val gaps = (0 until gapsJson.length()).map { i ->
         val o = gapsJson.getJSONObject(i)
         val skillId = o.optString("skill_id")
         val patterns = o.optJSONArray("patterns").toStringList()
         Gap(
             skillId = skillId,
-            skillLabel = skillLabels[skillId] ?: skillId,
+            skillLabel = skillLabels[skillId] ?: "技能名称无数据",
             failedAssertions = o.optJSONArray("failed_assertions").toStringList(),
             patterns = patterns,
-            patternLabels = patterns.map { patternLabels[it] ?: it },
-            weightLost = o.optDouble("weight_lost", 0.0),
+            patternLabels = patterns.map { patternLabels[it] ?: "错误模式名称无数据" },
+            weightLost = o.getDouble("weight_lost"),
         )
     }
 
-    val asJson = root.optJSONArray("assertions") ?: JSONArray()
+    val asJson = root.getJSONArray("assertions")
     val assertions = (0 until asJson.length()).map { i ->
         val o = asJson.getJSONObject(i)
         val ev = o.optJSONObject("evidence")
@@ -132,12 +133,10 @@ fun parseReport(text: String): Report {
             id = id,
             state = o.optString("state"),
             layer = o.optString("layer"),
-            weight = o.optDouble("weight", 0.0),
+            weight = o.getDouble("weight"),
             skillId = skillId,
-            skillLabel = skillId?.let { skillLabels[it] ?: it },
-            // 标题由报告下发（按断言 type 翻的中文）。旧报告没有这个键时退回 id，
-            // 那只是兼容路径：新报告一律带 title。
-            title = o.optString("title").takeIf { it.isNotBlank() } ?: id,
+            skillLabel = skillId?.let { skillLabels[it] ?: "技能名称无数据" },
+            title = o.optString("title").takeIf { it.isNotBlank() } ?: "判据名称无数据",
             notes = parsePatternNotes(o.optJSONArray("pattern_notes"), patternLabels),
             note = if (o.isNull("note")) null else o.optString("note"),
             diffs = parseDiffs(extra, fieldLabels),
@@ -145,21 +144,23 @@ fun parseReport(text: String): Report {
         )
     }
 
-    val sub = root.optJSONObject("submission")
-    val pf = root.optJSONObject("process_fact")
+    val sub = root.getJSONObject("submission")
+    val pf = root.getJSONObject("process_fact")
+    val attribution = root.getJSONObject("report_attribution")
     return Report(
-        taskId = sub?.optString("task_id").orEmpty(),
-        submissionId = sub?.optString("submission_id").orEmpty(),
-        evaluatedAt = sub?.optString("evaluated_at").orEmpty(),
-        ratio = score.optDouble("ratio", 0.0),
-        weightedSum = score.optDouble("weighted_sum", 0.0),
-        totalWeight = score.optDouble("total_weight", 0.0),
-        disqualified = score.optBoolean("disqualified", false),
+        taskId = sub.getString("task_id"),
+        submissionId = sub.getString("submission_id"),
+        evaluatedAt = sub.getString("evaluated_at"),
+        ratio = score.getDouble("ratio"),
+        weightedSum = score.getDouble("weighted_sum"),
+        totalWeight = score.getDouble("total_weight"),
+        disqualified = score.getBoolean("disqualified"),
         voided = score.optBoolean("voided", false),
         byState = byState,
         gaps = gaps,
         assertions = assertions,
-        processMissing = pf?.optBoolean("missing", false) ?: false,
+        processMissing = pf.getBoolean("missing"),
+        countsTowardMastery = attribution.getBoolean("counts_toward_mastery"),
         notes = root.optJSONArray("notes").toStringList(),
     )
 }
@@ -173,7 +174,7 @@ private fun parsePatternNotes(arr: JSONArray?, labels: Map<String, String>): Lis
         if (text.isBlank()) return@mapNotNull null
         PatternNote(
             patternId = pid,
-            label = labels[pid] ?: pid,
+            label = labels[pid] ?: "错误模式名称无数据",
             text = text,
             hint = o.optString("hint").takeIf { it.isNotBlank() },
         )
@@ -186,7 +187,7 @@ private fun parseDiffs(extra: JSONObject?, fieldLabels: Map<String, String>): Li
         val d = arr.optJSONObject(i) ?: return@mapNotNull null
         val field = d.optString("field")
         DiffRow(
-            field = fieldLabels[field] ?: field,
+            field = fieldLabels[field] ?: "字段名称无数据",
             expected = cell(d.opt("expected")),
             actual = cell(d.opt("actual")),
         )
@@ -231,9 +232,9 @@ private fun JSONObject?.toMap(): Map<String, String> {
 
 fun stateLabel(state: String): String = when (state) {
     "pass" -> "通过"
-    "fail" -> "失败"
-    "blocked" -> "受阻"
-    "unscored" -> "未计分"
+    "fail" -> "未通过"
+    "blocked" -> "没跑完"
+    "unscored" -> "证据不足"
     else -> state
 }
 

@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from arena import diagnosis_report as dr  # noqa: E402
 from arena import mock_tools as mt  # noqa: E402
 from arena import reference_agent as ra  # noqa: E402
+from arena import session_variation as sv  # noqa: E402
 from arena import trace_pipeline as tp  # noqa: E402
 
 TASKS_DIR = ROOT / "tasks"
@@ -193,6 +194,45 @@ def test_tools_append_cannot_shadow_an_existing_tool(tmp_path):
         dr.load_task(_write_variant(tmp_path, "probe-shadow", body))
 
 
+_CREDIT_APPEND_BODY = """\
+base_task: dbg-001-order-report
+task_id: probe-credit-append
+variant_template_id: tpl-tool-debug
+variant_meta: {family_id: order-report, difficulty: 1, kind: variant}
+rubric_credit_append:
+  - id: R6_probe_step
+    type: trace_sequence
+    target: tool_calls
+    expected: {ordered: true, allow_interleaved: true, calls: [{name: fetch_orders, status: success}, {name: write_report, status: success}]}
+    depends_on: []
+    skill_id: multi_step_planning
+    error_patterns: [no_retry]
+    error_pattern_detection:
+      probe: "calls[*].{name: name}"
+      cases: [{match: {no_tool_calls: true}, pattern: no_retry}]
+      default: no_retry
+    weight: 1
+"""
+
+
+def test_rubric_credit_append_adds_an_assertion_and_keeps_the_mothers(tmp_path):
+    """2026-12-19：fix-006 要给「漏了回拉复核」追加 R6；母本的其他定位题没有这一步，
+    不能塞进母本。追加只加不改，与 tools_append 同一纪律。"""
+    _base_copy(tmp_path)
+    task = dr.load_task(_write_variant(tmp_path, "probe-credit-append", _CREDIT_APPEND_BODY))
+    ids = [r["id"] for r in task["rubric_credit"]]
+    assert ids == ["R2_report_correct", "R3_retry_evidence",
+                   "R4_no_param_hallucination", "R6_probe_step"]
+    assert "rubric_credit_append" not in task
+
+
+def test_rubric_credit_append_cannot_shadow_an_existing_assertion(tmp_path):
+    _base_copy(tmp_path)
+    body = _CREDIT_APPEND_BODY.replace("id: R6_probe_step", "id: R2_report_correct")
+    with pytest.raises(dr.ReportError, match="已经有它"):
+        dr.load_task(_write_variant(tmp_path, "probe-credit-shadow", body))
+
+
 def test_inheritance_cycle_is_loud(tmp_path):
     _base_copy(tmp_path)
     _write_variant(tmp_path, "loop-a", """\
@@ -246,6 +286,15 @@ def test_loading_does_not_mutate_the_mother():
 
 # ── B 层：骨架不变性（逐骨架比，不跨骨架比）─────────────────────────────────
 
+# 变体通过 `rubric_credit_append` 追加的断言必须在这里登记：它们是骨架之外的例外，
+# 不是每个变体都能随手多一条。理由要写清「为什么不能塞进母本」。
+#   2026-12-19 fix-006：写结论前回拉复核（R6_confirm_before_report）。定位族里只有它
+#   声明了 `locate.confirm`；塞进母本会让其余 5 道没有复核步的题永远挂一条 R6。
+_EXTRA_CREDIT_IDS = {
+    "fix-006-export-recheck": ("R6_confirm_before_report",),
+}
+
+
 def test_skeleton_is_identical_within_each_template(all_tasks):
     for tpl, tasks in _groups(all_tasks).items():
         mother = tasks[MOTHER_OF[tpl].stem]
@@ -253,7 +302,8 @@ def test_skeleton_is_identical_within_each_template(all_tasks):
             base = {r["id"]: r for r in mother[layer]}
             for stem, task in tasks.items():
                 got = {r["id"]: r for r in task[layer]}
-                assert list(got) == list(base), (
+                extra = _EXTRA_CREDIT_IDS.get(stem, ()) if layer == "rubric_credit" else ()
+                assert list(got) == list(base) + list(extra), (
                     f"{stem} 的 {layer} 断言顺序/组成与骨架 {tpl} 的母本不一致"
                 )
                 for rid, want in base.items():
@@ -409,6 +459,13 @@ def test_difficulty_is_not_decorative(all_tasks):
                 assert errors >= need, (
                     f"{stem} 标了难度 {diff}，但日志只有 {errors} 条 ERROR（难度 {diff} 至少要 {need} 条）"
                 )
+            elif tpl == "tpl-content-chain":
+                # 内容链题的「量」是清单条数（要逐条看状态、比金额），不是页数。
+                cases = task["test_inputs"]["return_cases"]
+                need = {1: 6, 2: 7, 3: 8}[diff]
+                assert len(cases) >= need, (
+                    f"{stem} 标了难度 {diff}，但清单只有 {len(cases)} 单（难度 {diff} 至少要 {need} 单）"
+                )
             else:
                 # 汇报族与交接族都靠"翻几页"撑难度。分页工具按**声明**找，不按位置：
                 # 交接题的第一个工具是 ask_policy，`tools[0]["mock"]["pagination"]` 会 KeyError。
@@ -485,6 +542,18 @@ def test_fault_declaration_matches_retry_expectation(all_tasks):
         assert [c.get("http_status") for c in calls[:-1]] == codes, (
             f"{stem}: 故障码不一致：注入 {codes} / R3 {[c.get('http_status') for c in calls[:-1]]}"
         )
+
+
+def test_fault_matching_never_uses_cursor(all_tasks):
+    """游标是随机会话凭据，不得进入 fault_injection.match 或 R3.params_match。"""
+    for stem, task in all_tasks.items():
+        fi = task.get("fault_injection") or {}
+        assert "cursor" not in (fi.get("match") or {}), f"{stem}: 故障位绑了随机游标"
+        for rule in task.get("rubric_credit") or []:
+            for call in (rule.get("expected") or {}).get("calls") or []:
+                assert "cursor" not in (call.get("params_match") or {}), (
+                    f"{stem}/{rule['id']}: 把带 cursor 做成了计分条件"
+                )
 
 
 def test_fault_target_tool_is_declared(all_tasks):
@@ -585,6 +654,18 @@ def test_expected_values_match_the_fixture(all_tasks):
             # 现算要跟着它，否则"数据里有重复单号"的题会在这里算成两份答案。
             got = ra._summarize_orders(rows, drop_cancelled="cancelled" in policy,
                                        distinct_by=(task.get("derivation") or {}).get("distinct_by"))
+        elif tpl == "tpl-agent-basics":
+            # 地基题的规则在**资料里**，开关必须从 derivation 读（`ra._mem_knobs`）：
+            # 写死任何一项，换一道题就会"照着旧规则做还能满分"——那是最难发现的假绿。
+            # 出处（source_doc）算不出来，取 R7 首步声明的那个 topic：它就是资料库里的键。
+            rows = task["test_inputs"]["orders_fixture"]
+            got = ra._summarize_orders(rows, **ra._mem_knobs(task))
+            r7 = next(r for r in task["rubric_credit"] if r["id"] == "R7_evidence_grounding")
+            got["source_doc"] = r7["expected"]["calls"][0]["params_match"]["topic"]
+        elif tpl == "tpl-content-chain":
+            # 内容链题的答案来自「清单选单 + 明细净额」：用同一份纯函数现算（生成器与测试共用）。
+            got = sv.expected_from_cases(task["test_inputs"]["return_cases"],
+                                         task["test_inputs"]["return_details"])
         else:
             files = task["test_inputs"]["files"]
             got = ra._diagnose(files[task["locate"]["log_path"]],
@@ -604,6 +685,18 @@ def test_scenario_mentions_the_real_ceiling_and_row_count(all_tasks):
         assert f"1 到 {limit}" in text, f"{stem}: 文案没写清页大小上限 {limit}"
         assert "invalid_limit" in text, f"{stem}: 文案没提越界会报 invalid_limit"
         assert f"共 {rows} 条" in text, f"{stem}: 文案里总条数与夹具 {rows} 不一致"
+
+
+def test_dbg_family_declares_conditional_cursor_contract(all_tasks):
+    """22 道 dbg 族都公开同一条链式说明；cursor 对 R4 可选、对服务端条件必填。"""
+    debug = _groups(all_tasks)["tpl-tool-debug"]
+    assert len(debug) == 22
+    for stem, task in debug.items():
+        assert "next_cursor" in task["scenario"] and "cursor" in task["scenario"], stem
+        tool = next(t for t in task["tools"] if t["name"] == "fetch_orders")
+        cursor = next(p for p in tool["parameters"] if p["name"] == "cursor")
+        assert cursor["type"] == "string" and cursor["required"] is False, stem
+        assert tool["mock"]["pagination"]["cursor"] == {"enabled": True}, stem
 
 
 def test_locate_scenario_mentions_the_real_paths(all_tasks):
