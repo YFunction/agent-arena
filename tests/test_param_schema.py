@@ -532,25 +532,34 @@ def test_coverage_all_with_single_target_tool_is_a_vacuous_declaration():
         ae.evaluate_param_schema(s, None)
 
 
-def test_coverage_mode_has_exactly_one_consumer_and_it_is_the_multi_target_task():
-    """白名单只有一行：`fix-006`（2026-11-29，B-24 的第一道双目标题）。其余 30 道都没有。
+def test_coverage_mode_all_has_no_task_consumer_after_fix_006_moved_to_r6():
+    """`coverage_mode: all` 现在没有真题消费者（2026-12-19 起），执行器语义仍由上面 6b 的合成用例守着。
 
-    订正（2026-11-28 外评）：**不是「30 道题全是单目标」**——26 道声明一个目标工具，
-    交接族 4 道（`ask-001`…`ask-004`）声明两个（`[ask_policy, fetch_orders]`，靠 `base_task` 继承）。
-    它们仍然没写这个键：那两个工具各有专门断言在管（R6 管有没有问、R2 管数据对不对），
-    在它们上面写 `all` 只会多扣一次分，不多区分一类人。
+    此前唯一消费者是 fix-006（2026-11-29，B-24）：少调 check_export_status ⇒ R4 判
+    unscored、不归因。线上反馈（董科宏账号的 fix-006 只拿 0.75）暴露了毛病——学习者
+    只看到「4 项通过、1 项未评分」，没有失败原因也不知道下一步。现在漏复核由专门断言
+    R6_confirm_before_report 判 fail（skipped_confirm + 人话），R4 退回默认 any 只管调过的
+    入参；同一件事不再同时被两条断言扣分。
 
-    再有人写这个键，这条会红——**不是禁止，是要求在这里登记一行**，并顺便回答
-    「为什么这道题的这一步不能被 R2/R3/R1 代判」。答不上来，它就是影子断言。
+    再有人写这个键，这条会红——**不是禁止，是要求在这里登记一行**，并回答
+    「为什么这道题的这一步不能交给一条专门的断言判 fail」。
     """
-    declared = sorted(p.stem for p in (ROOT / "tasks").glob("*.yaml")
-                      if "coverage_mode" in p.read_text(encoding="utf-8"))
-    assert declared == ["fix-006-export-recheck"]
+    declared = []
+    for path in sorted((ROOT / "tasks").glob("*.yaml")):
+        loaded = dr.load_task(path)
+        for layer in ("rubric_gate", "rubric_credit"):
+            for rule in loaded.get(layer) or []:
+                exp = rule.get("expected")
+                if isinstance(exp, dict) and "coverage_mode" in exp:
+                    declared.append(path.stem)
+    assert declared == []
 
     task = dr.load_task(ROOT / "tasks" / "fix-006-export-recheck.yaml")
     r4 = next(r for r in task["rubric_credit"] if r["id"].startswith("R4"))
-    assert r4["expected"]["coverage_mode"] == "all"
-    assert len(r4["expected"]["target_tools"]) == 2, "all 至少要两个工具，否则是空声明"
+    assert "coverage_mode" not in r4["expected"], "漏规定动作不再靠 R4 覆盖面判"
+    assert r4["expected"]["target_tools"] == ["read_file", "check_export_status"]
+    r6 = next(r for r in task["rubric_credit"] if r["id"] == "R6_confirm_before_report")
+    assert r6["error_patterns"] == ["skipped_confirm"]
 
 
 # ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from arena import auth  # noqa: E402
 from arena import diagnosis_report as dr  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
@@ -105,7 +106,7 @@ def _payload(raw: dict, **over) -> dict:
     sub = raw["submission"]
     body = {
         "task_id": sub["task_id"],
-        "task_version": "2026-11-13.1",
+        "task_version": "2026-12-17.1",
         "user_id": "u-test",
         "agent_id": sub["agent_id"],
         "submission_id": sub["submission_id"],
@@ -144,7 +145,7 @@ def _internal_report(raw: dict) -> dict:
     （B-21），所以对照组也补上，否则比出来的是「夹具比客户端旧」，不是口径分歧。
     """
     task = dr.load_task(TASK_PATH)
-    submission = dict(raw["submission"], task_version="2026-11-13.1")
+    submission = dict(raw["submission"], task_version="2026-12-17.1")
     built = tp.recompute_all(
         tp.assemble_raw(submission, task, trace=raw.get("trace"),
                         artifacts=raw.get("artifacts")),
@@ -607,7 +608,8 @@ def test_task_endpoint_gives_the_prompt_a_learner_needs(live):
     assert body["title"] and body["scenario"], "题面与标题是选题/做题的前提"
     assert [t["name"] for t in body["tools"]] == ["fetch_orders", "write_report"]
     params = body["tools"][0]["parameters"]
-    assert {p["name"] for p in params} == {"offset", "limit"}
+    assert {p["name"] for p in params} == {"offset", "limit", "cursor"}
+    assert next(p for p in params if p["name"] == "cursor")["required"] is False
     assert body["difficulty"] == 1 and body["levels_total"] >= 1
 
 
@@ -615,6 +617,14 @@ def test_unknown_task_is_a_404_with_the_code(live):
     status, body = live.call("GET", "/tasks/no-such-task")
     assert status == 404
     assert body["error"]["code"] == "unknown_task"
+
+
+def test_tasks_endpoints_require_login_or_admin(live):
+    """全库题面接口不能匿名列出；带登录 cookie 或管理口令才给。"""
+    for path in ("/tasks", "/tasks/dbg-001-order-report"):
+        status, body = live.anonymous("GET", path)
+        assert status == 401, (path, status, body)
+        assert body["error"]["code"] == "login_required"
 
 
 def _get_html(live, path: str, *, anonymous: bool = False) -> tuple[int, str, str]:
@@ -712,11 +722,41 @@ def _hosted_server(tmp_path, *, max_calls: int, name: str):
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
 
+    _cookies: dict[str, str] = {}
+
+    def _cookie_for(token: str) -> str | None:
+        """A 方案（2026-12-17）：/s/<token>/... 人的页面要本人登录 cookie。
+        夹具按 token 现登一个；工具与 prompt.txt 豁免，加了也不影响。"""
+        if token in _cookies:
+            return _cookies[token]
+        c = store.connect(db)
+        try:
+            row = c.execute("SELECT user_id FROM sessions WHERE token = ?", (token,)).fetchone()
+            if row is None:
+                return None
+            store.ensure_user(c, str(row["user_id"]))
+            value = "arena_login=" + auth.issue_login(c, str(row["user_id"]))
+            _cookies[token] = value
+            return value
+        finally:
+            c.close()
+
+    def _with_login_cookie(path: str, hdrs: dict) -> dict:
+        if "Cookie" in hdrs:
+            return hdrs
+        m = re.match(r"^/s/([^/?#]+)", path)
+        if m:
+            ck = _cookie_for(m.group(1))
+            if ck:
+                hdrs["Cookie"] = ck
+        return hdrs
+
     def call(method: str, path: str, body=None, headers: dict | None = None):
         conn = http.client.HTTPConnection(host, port, timeout=20)
         data = json.dumps(body).encode() if body is not None else None
         hdrs = {"Content-Type": "application/json"}
         hdrs.update(headers or {})
+        _with_login_cookie(path, hdrs)
         conn.request(method, path, body=data, headers=hdrs)
         resp = conn.getresponse()
         payload = resp.read().decode("utf-8")
@@ -733,8 +773,8 @@ def _hosted_server(tmp_path, *, max_calls: int, name: str):
         """浏览器表单：`application/x-www-form-urlencoded`，与页面上的 `<form>` 一致。"""
         conn = http.client.HTTPConnection(host, port, timeout=20)
         data = urlencode(fields).encode("utf-8")
-        conn.request(method, path, body=data,
-                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        hdrs = _with_login_cookie(path, {"Content-Type": "application/x-www-form-urlencoded"})
+        conn.request(method, path, body=data, headers=hdrs)
         resp = conn.getresponse()
         payload = resp.read().decode("utf-8")
         location = resp.getheader("Location")
@@ -769,6 +809,165 @@ def _open(hosted, task_id: str = "dbg-001-order-report") -> dict:
     return body
 
 
+def _agent_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_agent_manifest_requires_bearer_header_only(roomy):
+    session = _open(roomy)["session"]
+    token = session["token"]
+    status, body = roomy.json_call("GET", "/agent/manifest")
+    assert status == 401 and body["error"]["code"] == "agent_auth_required"
+    status, body = roomy.json_call("GET", f"/agent/manifest?token={token}")
+    assert status == 401 and body["error"]["code"] == "agent_auth_required"
+    status, body = roomy.json_call("GET", "/agent/manifest",
+                                   headers={"Authorization": "Bearer nope"})
+    assert status == 401 and body["error"]["code"] == "agent_auth_invalid"
+
+    status, manifest = roomy.json_call("GET", "/agent/manifest",
+                                       headers=_agent_headers(token))
+    assert status == 200
+    assert manifest["contract_version"] == "arena-agent-1"
+    assert manifest["task"]["task_id"] == "dbg-001-order-report"
+    assert manifest["limits"] == {"max_calls": 10, "invoke_timeout_seconds": 60,
+                                  "platform_retry": 0}
+    assert manifest["submission"]["artifact_tool"] == "write_report"
+    assert {tool["name"] for tool in manifest["tools"]} == {"fetch_orders", "write_report"}
+    assert token not in json.dumps(manifest)
+
+
+def test_agent_tools_use_bearer_and_status_tracks_ledger_and_artifact(roomy):
+    token = _open(roomy)["session"]["token"]
+    headers = _agent_headers(token)
+
+    # 没带令牌不能调；旧路径仍然工作（兼容），新路径只认 Authorization 头。
+    status, body = roomy.json_call("POST", "/agent/tools/fetch_orders",
+                                   {"offset": 0, "limit": 10})
+    assert status == 401 and body["error"]["code"] == "agent_auth_required"
+
+    status, first = roomy.json_call("POST", "/agent/tools/fetch_orders",
+                                    {"offset": 0, "limit": 10}, headers=headers)
+    assert status == 200 and first["next_cursor"]
+    # 500 原样透传：这是考点，不能吞成 200 也不能自动重试。
+    status, second = roomy.json_call(
+        "POST", "/agent/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": first["next_cursor"]}, headers=headers,
+    )
+    assert status == 500
+    # 4xx 也原样透传（参数越界由 Agent 自己发现并纠正）。
+    status, bad = roomy.json_call("POST", "/agent/tools/fetch_orders",
+                                  {"offset": 0, "limit": 11}, headers=headers)
+    assert status == 400 and bad["error"] == "invalid_limit"
+
+    status, before = roomy.json_call("GET", "/agent/status", headers=headers)
+    assert status == 200
+    assert before["used"] == 3 and before["max_calls"] == 10
+    assert before["errors_recorded"] == 2 and before["artifacts"] == []
+    assert before["submitted"] is False
+
+    content = json.dumps({"valid_count": 17, "total_amount": 1837.99})
+    status, written = roomy.json_call(
+        "POST", "/agent/tools/write_report",
+        {"path": "/workspace/report.json", "content": content}, headers=headers,
+    )
+    assert status == 200 and written["bytes"] == len(content.encode("utf-8"))
+    status, after = roomy.json_call("GET", "/agent/status", headers=headers)
+    assert status == 200 and after["used"] == 4
+    assert after["artifacts"] == [{
+        "path": "/workspace/report.json",
+        "bytes": len(content.encode("utf-8")),
+        "sha256": __import__("hashlib").sha256(content.encode("utf-8")).hexdigest(),
+    }]
+
+
+def test_session_rejects_tool_calls_after_submission(roomy):
+    token = _open(roomy)["session"]["token"]
+    headers = _agent_headers(token)
+    roomy.json_call("POST", "/agent/tools/fetch_orders",
+                    {"offset": 0, "limit": 10}, headers=headers)
+    status, submitted = roomy.json_call("POST", f"/s/{token}/submit", {})
+    assert status == 201 and submitted["submission_id"]
+
+    status, body = roomy.json_call(
+        "POST", "/agent/tools/write_report",
+        {"path": "/workspace/report.json", "content": "{}"}, headers=headers,
+    )
+    assert status == 409 and body["error"]["code"] == "session_submitted"
+    # 旧路径同样拦住，避免绕过。
+    status, body = roomy.json_call(
+        "POST", f"/s/{token}/tools/write_report",
+        {"path": "/workspace/report.json", "content": "{}"},
+    )
+    assert status == 409 and body["error"]["code"] == "session_submitted"
+    status, state = roomy.json_call("GET", "/agent/status", headers=headers)
+    assert status == 200 and state["submitted"] is True
+    assert state["used"] == 1 and state["artifacts"] == []
+
+
+def test_thin_client_round_trip_over_real_server(roomy):
+    sys.path.insert(0, str(ROOT))
+    from sdk import ArenaAgentClient
+
+    token = _open(roomy)["session"]["token"]
+    client = ArenaAgentClient(f"http://{roomy.host}:{roomy.port}", token)
+    manifest = client.manifest()
+    assert manifest["task"]["task_id"] == "dbg-001-order-report"
+    assert manifest["submission"]["artifact_tool"] == "write_report"
+
+    status, body = client.call_tool("fetch_orders", {"offset": 0, "limit": 10})
+    assert status == 200 and len(body["orders"]) == 10
+    status, body = client.call_tool("fetch_orders", {"offset": 0, "limit": 11})
+    assert status == 400 and body["error"] == "invalid_limit"
+    status, body = client.upload_artifact(
+        "/workspace/report.json", '{"valid_count": 17, "total_amount": 1837.99}')
+    assert status == 200
+    state = client.status()
+    assert state["used"] == 3 and state["submitted"] is False
+    assert state["artifacts"][0]["path"] == "/workspace/report.json"
+
+
+def test_workbench_state_shows_only_public_task_and_recorded_calls(roomy):
+    token = _open(roomy)["session"]["token"]
+    status, state = roomy.json_call("GET", f"/s/{token}/workbench")
+    assert status == 200
+    assert state["task"]["task_id"] == "dbg-001-order-report"
+    assert state["session"]["used"] == 0 and state["calls"] == []
+    assert not ({"rubric_gate", "rubric_credit", "test_inputs", "fault_injection"} & set(state["task"]))
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    _, state = roomy.json_call("GET", f"/s/{token}/workbench")
+    assert state["session"]["used"] == 1
+    assert state["calls"][0]["name"] == "fetch_orders"
+
+
+def test_catalog_start_reuses_open_session_and_keeps_learner(roomy):
+    token = _open(roomy)["session"]["token"]
+    status, catalog = roomy.json_call("GET", f"/s/{token}/catalog")
+    assert status == 200 and catalog["stats"]["total"] > 0
+    status, first = roomy.json_call("POST", f"/s/{token}/catalog/start", {"task_id": "dbg-002-invoice-report"})
+    assert status == 201 and not first["reused"]
+    status, second = roomy.json_call("POST", f"/s/{token}/catalog/start", {"task_id": "dbg-002-invoice-report"})
+    assert status == 200 and second["session"]["token"] == first["session"]["token"]
+    assert second["session"]["user_id"] == _open_user(roomy, token)
+
+
+def _open_user(roomy, token):
+    return roomy.json_call("GET", f"/s/{token}/dashboard")[1]["learner"]["user_id"]
+
+
+def test_json_recall_roundtrip_requires_a_submitted_session(roomy):
+    token = _open(roomy)["session"]["token"]
+    status, body = roomy.json_call("GET", f"/s/{token}/recall")
+    assert status == 409 and body["error"]["code"] == "nothing_to_grade"
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, submitted = roomy.json_call("POST", f"/s/{token}/submit", {})
+    assert status == 201 and submitted["submission_id"]
+    status, body = roomy.json_call("GET", f"/s/{token}/recall")
+    assert status == 200 and body["questions"] and body["recall"] is None
+    status, saved = roomy.json_call("POST", f"/s/{token}/recall", {"text": "我先检查分页，发现第二页失败后重试。"})
+    assert status == 200 and saved["recall"]["text"] == "我先检查分页，发现第二页失败后重试。"
+    assert roomy.json_call("GET", f"/s/{token}/recall")[1]["recall"]["text"] == saved["recall"]["text"]
+
+
 def test_opening_a_session_needs_the_admin_token(hosted):
     """没有口令就不该能开会话——这条路由能消耗服务器资源，默认必须是关的。"""
     status, body = hosted.json_call("POST", "/sessions", {"task_id": "dbg-001-order-report"})
@@ -777,6 +976,32 @@ def test_opening_a_session_needs_the_admin_token(hosted):
     status, body = hosted.json_call("POST", "/sessions", {"task_id": "dbg-001-order-report"},
                                     {"X-Admin-Token": "wrong"})
     assert status == 403
+
+
+def test_urls_follow_the_host_header_by_default(roomy, monkeypatch):
+    """默认路径：绝对地址跟着 `Host` 头走。
+
+    这不是"随便挑一个实现"——写死 `127.0.0.1` 会让托管后的页面把链接写错（换端口、
+    走反代都会错）。所以默认值有判据锁着：**服务地址来自请求，不来自配置**。
+    """
+    monkeypatch.delenv("ARENA_PUBLIC_BASE_URL", raising=False)
+    body = _open(roomy)
+    token = body["session"]["token"]
+    assert re.match(r"^http://127\.0\.0\.1:\d+/s/[A-Za-z0-9_-]+$", body["url"]), body["url"]
+    assert body["url"].endswith(f"/s/{token}")
+
+
+def test_public_base_url_env_overrides_the_host_header(roomy, monkeypatch):
+    """覆盖项：服务挂在反代后面、或将来把链接指到新界面时，绝对地址得能改。
+
+    **可覆盖 ≠ 配置优先**。它只在显式设了环境变量时生效，且末尾斜杠要吃掉——
+    否则拼出来是 `https://x//s/<token>`，链接点开 404。
+    """
+    monkeypatch.setenv("ARENA_PUBLIC_BASE_URL", "https://arena.example.edu/")
+    body = _open(roomy)
+    token = body["session"]["token"]
+    assert body["url"] == f"https://arena.example.edu/s/{token}"
+    assert body["tools_url"] == f"https://arena.example.edu/s/{token}/tools/"
 
 
 def test_hosting_is_off_unless_the_server_was_started_with_a_token(tmp_path):
@@ -829,11 +1054,14 @@ def test_tool_calls_pass_the_real_status_through(roomy):
     status, body = roomy.json_call(
         "POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
     assert status == 200 and body["orders"], "第一页应该拿到数据"
+    cursor = body["next_cursor"]
     status, _body = roomy.json_call(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     assert status == 500, "第一次翻到第 2 页要失败，这是题面写明的考点"
     status, body = roomy.json_call(
-        "POST", f"/s/{token}/tools/fetch_orders", {"offset": 10, "limit": 10})
+        "POST", f"/s/{token}/tools/fetch_orders",
+        {"offset": 10, "limit": 10, "cursor": cursor})
     assert status == 200 and body["orders"]
 
 
@@ -891,7 +1119,11 @@ def test_submitting_an_empty_session_says_so_in_html(hosted):
 
 
 def test_a_bad_token_is_404_on_every_session_path(roomy):
-    """扫路径的请求一律 404，连"这个链接存在但你没权限"都不透露。"""
+    """扫路径的请求一律 404，连"这个链接存在但你没权限"都不透露。
+
+    `/s/<token>/app` 不在这张清单里：它是静态工作台入口，故意不校验 token，
+    好让作废链接也能打开页面并由前端显示「会话已失效」；它不读任何会话数据。
+    """
     for path in ("/s/" + "a" * 43, "/s/" + "a" * 43 + "/submit",
                  "/s/" + "a" * 43 + "/tools/fetch_orders"):
         status, page, _loc, _ctype = roomy.call("GET" if "tools" not in path else "POST",
@@ -983,6 +1215,82 @@ def test_transfer_uses_an_unseen_peer_and_pins_it_after_start(roomy):
     assert result["score_ratio"] < 1.0
 
 
+def _history_report(ratio=0.75, *, voided=False, enters=True, counts=True):
+    return {
+        "submission_id": f"sub-{ratio}-{voided}-{enters}-{counts}",
+        "task_id": "dbg-001-order-report",
+        "created_at": "2026-12-18T08:00:00Z",
+        "report": {
+            "score": {"ratio": ratio, "voided": voided},
+            "verification": {
+                "level": "verified" if enters else "reference",
+                "enters_mastery": enters,
+            },
+            "report_attribution": {"counts_toward_mastery": counts},
+        },
+    }
+
+
+def test_history_cells_keep_only_credible_results_and_cap_newest():
+    kept = _history_report(0.75)
+    reports = [
+        kept,
+        _history_report(1.0, voided=True),
+        _history_report(1.0, enters=False),
+        _history_report(1.0, counts=False),
+    ]
+    cells = api._history_cells(reports, lambda task_id: f"标题-{task_id}")
+    assert [cell["submission_id"] for cell in cells] == [kept["submission_id"]]
+    assert cells[0]["title"] == "标题-dbg-001-order-report"
+    capped = api._history_cells([_history_report(i / 10) for i in range(5)], lambda _: "题", limit=3)
+    assert [cell["score_ratio"] for cell in capped] == [0.2, 0.3, 0.4]
+
+
+def test_dashboard_history_lists_recent_credible_submissions(roomy):
+    opened = _open(roomy)
+    token = opened["session"]["token"]
+    status, dash = roomy.json_call("GET", f"/s/{token}/dashboard")
+    assert status == 200 and dash["history"] == []
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    status, submitted = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status == 201
+    status, dash = roomy.json_call("GET", f"/s/{token}/dashboard")
+    assert status == 200 and len(dash["history"]) == 1
+    cell = dash["history"][0]
+    assert cell["submission_id"] == submitted["submission_id"]
+    assert cell["task_id"] == "dbg-001-order-report"
+    assert cell["title"] == "订单数据核对报告（调试向）"
+    assert 0.0 <= cell["score_ratio"] <= 1.0
+
+
+def test_dashboard_trained_tasks_counts_all_tasks_not_just_recent_ten(roomy):
+    """首页「练过的题」按账号全量去重：练过 12 道题不能被 10 条 recent_sessions 截成 10。"""
+    origin = _open(roomy)["session"]
+    token = origin["token"]
+    extra_ids = [
+        "dbg-002-invoice-report", "dbg-003-purchase-report", "dbg-004-sensor-batch",
+        "dbg-005-return-credit", "dbg-006-stock-diff-audit", "dbg-007-first-fault",
+        "dbg-008-tight-deadline", "prm-001-page-ceiling-5", "prm-002-ceiling-5-long",
+        "prm-003-page-ceiling-4", "prm-004-return-batch-6",
+    ]
+    conn = store.connect(roomy.db)
+    try:
+        for index, task_id in enumerate(extra_ids):
+            conn.execute(
+                "INSERT INTO sessions (token, task_id, user_id, max_calls, created_at) "
+                "VALUES (?, ?, ?, 120, ?)",
+                (f"extra-token-{index:02d}-xxxxxxxxxxxxxxxxxxxxxxxxxxx", task_id,
+                 origin["user_id"], f"2026-12-19T10:00:{index:02d}+00:00"),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    status, dash = roomy.json_call("GET", f"/s/{token}/dashboard")
+    assert status == 200
+    assert len(dash["recent_sessions"]) == 10, "recent_sessions 仍只取最近 10 条"
+    assert dash["trained_tasks"] == 12, "全量去重：原始 1 道 + 新增 11 道"
+
+
 def test_dashboard_uses_only_the_token_owners_real_records(roomy):
     learner_a = _open(roomy)["session"]
     learner_b = _open(roomy)["session"]
@@ -990,6 +1298,8 @@ def test_dashboard_uses_only_the_token_owners_real_records(roomy):
     status, before = roomy.json_call("GET", f"/s/{token_b}/dashboard")
     assert status == 200
     assert before["latest_submission"] is None and before["skill_states"] == []
+    assert before["current_task"]["task_id"] == learner_b["task_id"]
+    assert before["current_task"]["title"] == "订单数据核对报告（调试向）"
     assert {row["token"] for row in before["recent_sessions"]} == {token_b}
     roomy.json_call("POST", f"/s/{token_a}/tools/fetch_orders", {"offset": 0, "limit": 10})
     status, _submitted = roomy.json_call("POST", f"/s/{token_a}/submit")
@@ -1096,17 +1406,25 @@ def test_practice_review_only_starts_own_due_item_and_does_not_mark_done(roomy):
 
 # ── 8. 交完卷要排期（B-55） ──────────────────────────────────────────────────
 
-def test_a_submission_leaves_review_items_in_the_database(live):
-    """真实提交路径上必须排期。
+def test_a_submission_leaves_review_items_in_the_database(roomy):
+    """真实提交路径上必须排期（走托管做题页：平台账本 ⇒ 已核验判定才计入）。
 
     以前 `save_schedule()` 只有两个 walk 脚本在调——复习页能显示，但那是打包时烘好的
     `reminder.json`；一个真学生做完题，库里一条复习项都没有。这条盯的就是那个断点。
-    """
-    status, report = live.call("POST", "/submissions", _payload(_fixture("raw-fake-retry")))
-    assert status == 201
-    user_id = "u-test"          # `_payload()` 里写死的提交人；报告里不带 user_id（schema 不装它）
 
-    conn = store.connect(live.db)
+    2026-12-16 起自报入口（POST /submissions）的判定只是「参考结果」，不驱动掌握度与
+    复习排期；所以这里走托管会话完成一次真实交卷（只拉首页 + 交错答案 ⇒ 0.25）。
+    """
+    token = _open(roomy)["session"]["token"]
+    user_id = _open_user(roomy, token)
+    roomy.json_call("POST", f"/s/{token}/tools/fetch_orders", {"offset": 0, "limit": 10})
+    roomy.json_call("POST", f"/s/{token}/tools/write_report",
+                    {"path": "/workspace/report.json",
+                     "content": '{"valid_count": 9, "total_amount": 861.24}'})
+    status, report = roomy.json_call("POST", f"/s/{token}/submit")
+    assert status in (200, 201), report
+
+    conn = store.connect(roomy.db)
     try:
         items = store.list_review_items(conn, user_id, status="pending")
         cards = store.load_fsrs_cards(conn, user_id)
@@ -1115,6 +1433,15 @@ def test_a_submission_leaves_review_items_in_the_database(live):
     assert cards, "连 FSRS 卡都没写"
     assert items, "这道题只拿了 0.25，却没有任何复习项"
     assert all(item["source_submission_id"] for item in items), "复习项没记来源提交"
+
+
+def test_http_submission_cannot_self_declare_session_ledger(live):
+    """外部提交方不能自报 provenance=session_ledger（那等于自己宣布「已核验」）。"""
+    body = _payload(_fixture("raw-perfect")) | {"provenance": "session_ledger"}
+    status, resp = live.call("POST", "/submissions", body)
+    assert status == 400
+    assert resp["error"]["code"] == "invalid_field"
+    assert "session_ledger" in resp["error"]["message"]
 
 
 def test_a_perfect_submission_schedules_cards_but_no_review_items(live):
@@ -1268,3 +1595,22 @@ def test_the_nudge_is_computed_from_the_database_not_from_a_flag(roomy):
 
     _status, page, _loc, _ctype = roomy.call("GET", f"/s/{token}")
     assert "还差一步" not in page
+
+
+def test_prompt_txt_and_the_page_carry_the_same_session_address(roomy):
+    """下载的那段提示词必须带 `/s/<token>`，且与页面上显示的地址一致。
+
+    这条链接的身份就在这一段里：首版只拼了 `base_url`，地址少一段，
+    助手会把调用打到 `/tools/`（404）或者别人的会话上——而页面看着一切正常。
+    所以判据不是"文件能下载"，是"文件里的地址和页面上的地址是同一个、且能打到这个会话"。
+    """
+    token = _open(roomy)["session"]["token"]
+    status, text, _loc, ctype = roomy.call("GET", f"/s/{token}/prompt.txt")
+
+    assert status == 200, status
+    assert "text/plain" in ctype, ctype
+    assert text.startswith("用下面这些工具完成这道题")
+    assert f"/s/{token}/tools/" in text, "提示词里的工具地址缺了会话段，助手照着调会 404"
+
+    _status, page, _loc, _ctype = roomy.call("GET", f"/s/{token}")
+    assert f"/s/{token}/tools/" in page, "做题页上显示的地址与下载文件里的不是同一个"

@@ -20,7 +20,12 @@
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | POST | `/sessions` | 开一条做题链接（要 `X-Admin-Token`） |
+| GET·POST | `/login` | 登录页（账号 + 口令；成功后设 cookie 303 到自己的 `/s/<token>/app`） |
+| GET·POST | `/logout` | 退出登录（删服务端登录会话并清 cookie） |
+| GET·POST | `/password` | 登录后修改密码（改完踢下线其他设备） |
+| GET | `/` · `/app/` | 登录过送自己的工作台；没登录送登录页（`web/dist` 存在时托管） |
 | GET | `/s/{token}` | 学习者那一页（题面 / 交卷入口 / 复习项 / 和上次比） |
+| GET | `/s/{token}/app` | 这一条会话的 React 工作台入口（页面从地址栏读 token） |
 | GET | `/s/{token}/practice` | 下一档任务与本人今日复习项（JSON） |
 | POST | `/s/{token}/practice/start` | 领取下一档或复习任务，幂等返回子会话 |
 | GET | `/s/{token}/evidence` | 已交卷报告的断言与工具调用证据地图（JSON） |
@@ -29,6 +34,7 @@
 | GET | `/s/{token}/dashboard` | 本人真实提交、掌握度快照与复习队列（JSON） |
 | GET·POST | `/s/{token}/hints[/reveal]` | 作者提示可用状态与逐级领取 |
 | GET | `/admin/tasks/quality?task_id=...` | 当前版本任务质量聚合（要 `X-Admin-Token`） |
+| GET | `/tasks` · `/tasks/{id}` | 题库公开题面（要登录 cookie 或 `X-Admin-Token`；匿名 401） |
 | POST | `/s/{token}/tools/{name}` | 代调一次工具，状态码原样回放 |
 | GET·POST | `/s/{token}/submit` | 交卷；浏览器 GET 走 303 到 `/s/{token}/report` |
 | GET | `/s/{token}/report` | **报告的正规入口**（token 就是凭证） |
@@ -131,56 +137,87 @@ HTTP 端点**不跑 judge**：它花钱、依赖网络，而且模型不可用�
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import mimetypes
 import secrets
 import socket
 import subprocess
 import sys
 import uuid
+# `import os` 排在这里而不是按字母序塞进上面那串：本文件第 129 行附近（`mimetypes`）是
+# B 线 PR 也在改的同一段 import 头，两处相邻会在合并时制造一处纯格式冲突。
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 try:  # 作为包被 import
+    from . import agent_contract
     from . import assertion_evaluator as ae
+    from . import auth
     from . import authoring
     from . import diagnosis_report as dr
     from . import evidence_map
+    from . import feynman
     from . import judge_pipeline as jp
     from . import hosting
     from . import hints
     from . import llm_judge as lj
+    from . import login_page
     from . import report_html
     from . import scheduler as sch
+    from . import session_variation as sv
     from . import store
     from . import training
     from . import transfer
     from . import trace_pipeline as tp
+    from . import ui
 except ImportError:  # 作为独立脚本运行
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import agent_contract  # type: ignore[no-redef]
     import assertion_evaluator as ae  # type: ignore[no-redef]
+    import auth  # type: ignore[no-redef]
     import authoring  # type: ignore[no-redef]
     import diagnosis_report as dr  # type: ignore[no-redef]
     import evidence_map  # type: ignore[no-redef]
+    import feynman  # type: ignore[no-redef]
     import hosting  # type: ignore[no-redef]
     import hints  # type: ignore[no-redef]
     import report_html  # type: ignore[no-redef]
     import scheduler as sch  # type: ignore[no-redef]
+    import session_variation as sv  # type: ignore[no-redef]
     import judge_pipeline as jp  # type: ignore[no-redef]
     import llm_judge as lj  # type: ignore[no-redef]
+    import login_page  # type: ignore[no-redef]
     import store  # type: ignore[no-redef]
     import training  # type: ignore[no-redef]
     import transfer  # type: ignore[no-redef]
     import trace_pipeline as tp  # type: ignore[no-redef]
+    import ui  # type: ignore[no-redef]
 
 ROOT = Path(__file__).resolve().parents[2]
 TASKS_DIR = ROOT / "tasks"
+# React 前端的产物目录。存在就由本服务顺带托管，前端因此可以直接用同源相对
+# 地址（`/s/...`）访问接口，不再需要 Vite 代理或另起第二个端口。
+WEB_DIST = ROOT / "web" / "dist"
 MAX_BODY_BYTES = 8 * 1024 * 1024  # 8 MiB：一份 trace 远小于此，超了就是有人在打我们
 PROBE_TIMEOUT = 1.5
 UNREACHABLE_REASON = "agent_endpoint_unreachable"
+ANDROID_WEB_ORIGIN = "https://appassets.androidplatform.net"
+
+
+def _cors_origins() -> set[str]:
+    """Android 内置页面默认可跨源；其他前端来源由部署者逐个声明。"""
+    configured = os.environ.get("ARENA_CORS_ORIGINS", "")
+    return {ANDROID_WEB_ORIGIN} | {
+        origin.strip().rstrip("/") for origin in configured.split(",")
+        if origin.strip() and origin.strip() != "*"
+    }
 
 
 class SubmissionError(Exception):
@@ -300,8 +337,6 @@ def _empty_session_page(token: str, message: str) -> str:
     这一步是浏览器里点的，返回 JSON 等于让人对着 `{"error": ...}` 猜。
     """
     import html as _html
-
-    from . import ui
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -447,6 +482,8 @@ class Prepared:
     artifacts: dict | None
     process_note: str | None
     endpoint_url: str | None
+    # 仅声明了 `session_variation` 的任务会带上：平台托管会话的种子（已用于生成 prep.task）。
+    session_context: dict | None = None
 
 
 def _str_field(payload: dict, key: str, *, required: bool = True,
@@ -513,6 +550,14 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
             "invalid_field", "process_note 必须是字符串",
             details={"field": "process_note", "got": type(process_note).__name__},
         )
+    # 缺省**不写** provenance：与内部链路（夹具直算）的报告逐字段相等，API 只是一层薄协议；
+    # 报告页把缺省按 self_report 保守标注。托管做题页会显式传 session_ledger。
+    provenance = payload.get("provenance")
+    if provenance is not None and provenance not in ("self_report", "session_ledger"):
+        raise SubmissionError(
+            "invalid_field", "provenance 只能是 self_report 或 session_ledger",
+            details={"field": "provenance", "got": type(provenance).__name__},
+        )
 
     submission_id = _str_field(payload, "submission_id", required=False, max_len=128)
     if submission_id is None:
@@ -520,6 +565,44 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
 
     evaluated_at = _str_field(payload, "evaluated_at", required=False, max_len=64)
     git_hash = _str_field(payload, "task_git_hash", required=False, max_len=64) or repo_head()
+
+    # 每会话随机数据（session_variation）：只有平台托管会话（provenance=session_ledger）
+    # 能带 session_context.seed；拿到后把 task 换成该会话的变体，期望随之现算。
+    # 自报入口不带种子打随机题 → 422（不拿静态占位数据静默判分）。
+    session_context = payload.get("session_context")
+    used_context: dict | None = None
+    if session_context is not None:
+        if not isinstance(session_context, dict):
+            raise SubmissionError(
+                "invalid_field", "session_context 必须是对象",
+                details={"field": "session_context", "got": type(session_context).__name__},
+            )
+        if provenance != "session_ledger":
+            raise SubmissionError(
+                "invalid_field",
+                "session_context 只能随平台账本提交（provenance=session_ledger）",
+                details={"field": "session_context"},
+            )
+        if not sv.has_variation(task):
+            raise SubmissionError(
+                "invalid_field", "这道题没有声明 session_variation，不接受 session_context",
+                details={"field": "session_context"},
+            )
+        seed = session_context.get("seed")
+        if not isinstance(seed, str) or not seed.strip() or len(seed) > 128:
+            raise SubmissionError(
+                "invalid_field", "session_context.seed 必须是非空字符串（≤128 字符）",
+                details={"field": "session_context.seed"},
+            )
+        task = sv.build_variant(task, seed.strip())
+        used_context = {"seed": seed.strip()}
+    elif sv.has_variation(task):
+        raise SubmissionError(
+            "session_ledger_required",
+            "这道题的数据与期望每会话随机，请从托管做题页交卷（自报入口不接受该题）",
+            details={"task_id": task_id},
+            status=422,
+        )
 
     submission: dict[str, Any] = {
         "submission_id": submission_id,
@@ -529,6 +612,10 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
         "agent_id": agent_id,
         "evaluated_at": evaluated_at or now or _utcnow(),
     }
+    # 2026-12-16：调用记录的来源。只有显式给了才写——托管做题页传 session_ledger；
+    # 其余自带 trace 的入口缺省不写，报告页按「自报（未对账）」保守标注。
+    if provenance is not None:
+        submission["provenance"] = provenance
     invoke = payload.get("invoke")
     if invoke is not None:
         if not isinstance(invoke, dict):
@@ -543,7 +630,7 @@ def prepare(payload: Any, registry: TaskRegistry, *, now: str | None = None) -> 
     return Prepared(
         task=task, submission=submission, user_id=user_id,
         trace=trace, artifacts=artifacts, process_note=process_note,
-        endpoint_url=endpoint_url,
+        endpoint_url=endpoint_url, session_context=used_context,
     )
 
 
@@ -726,6 +813,42 @@ def _schedule_after_submission(conn, report: dict, prep) -> None:
 
 # ── HTTP 层 ──────────────────────────────────────────────────────────────────
 
+HISTORY_LIMIT = 60
+
+
+def _history_cells(reports: list[dict], title_of, *, limit: int = HISTORY_LIMIT) -> list[dict]:
+    """首页战绩的格子：一格 = 一条**可信的**有效交卷（按时间升序，只留最近 limit 条）。
+
+    三种结果不进战绩：作废（不算数）、参考结果（verification 不入掌握度）、
+    不计掌握度的提交（缺过程等）。它们的分数不是能力证据，画进热力图会误导。
+    """
+    out: list[dict] = []
+    for item in reports:
+        report = item.get("report") or {}
+        score = report.get("score") or {}
+        if score.get("voided"):
+            continue
+        verification = report.get("verification")
+        if isinstance(verification, dict) and verification.get("enters_mastery") is False:
+            continue
+        attribution = report.get("report_attribution")
+        if isinstance(attribution, dict) and attribution.get("counts_toward_mastery") is False:
+            continue
+        try:
+            ratio = float(score.get("ratio", 0.0))
+        except (TypeError, ValueError):
+            ratio = 0.0
+        task_id = str(item.get("task_id") or "")
+        out.append({
+            "submission_id": item.get("submission_id"),
+            "task_id": task_id,
+            "title": title_of(task_id),
+            "created_at": item.get("created_at"),
+            "score_ratio": max(0.0, min(1.0, ratio)),
+        })
+    return out[-limit:] if limit > 0 else out
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "ArenaSubmission/0.1"
     protocol_version = "HTTP/1.1"
@@ -751,10 +874,16 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _redirect(self, location: str, status: int = 303) -> None:
-        """303：交完卷用 GET 去取报告页，浏览器地址栏停在报告上，刷新不会重复交卷。"""
+    def _redirect(self, location: str, status: int = 303,
+                  headers: dict[str, str] | None = None) -> None:
+        """303：交完卷用 GET 去取报告页，浏览器地址栏停在报告上，刷新不会重复交卷。
+
+        `headers` 给登录/退出的 `Set-Cookie` 用；其余调用不传，行为不变。
+        """
         self.send_response(status)
         self.send_header("Location", location)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -778,6 +907,111 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    # -- 静态前端（web/dist） ------------------------------------------------
+
+    def _web_root(self) -> Path | None:
+        """构建产物存在才托管；不存在时 `/` 给一段构建说明，而不是假装 404。"""
+        raw = self.ctx.get("web_root")
+        if not raw:
+            return None
+        root = Path(raw)
+        return root if (root / "index.html").is_file() else None
+
+    def _send_web_missing(self) -> None:
+        self._send_html(503, f"""<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>前端还没有构建</title>
+<style>{ui.TOKENS}body{{font-family:var(--font);max-width:640px;margin:48px auto;
+padding:0 20px;line-height:var(--lh);color:var(--ink);background:var(--bg)}}
+code,pre{{background:var(--code-bg);border-radius:var(--radius-sm)}}
+pre{{padding:14px 16px;overflow:auto}}</style></head><body>
+<h1>前端还没有构建</h1>
+<p>这个地址要读取 React 前端的构建产物。在仓库根目录执行：</p>
+<pre>cd web
+npm ci
+npm run build</pre>
+<p>然后刷新本页。后端接口和 <code>/s/&lt;token&gt;</code> 做题页不受影响。</p>
+</body></html>""")
+
+    def _try_static(self, relative: str, *, fallback_index: bool = False) -> bool:
+        """只从 `web_root` 里取文件；路径逃逸与不存在的资源都返回 False。
+
+        `fallback_index` 只给无扩展名的前端路由用；有扩展名却找不到时必须 404，
+        否则浏览器会把 HTML 当 JS 执行，报一个看不懂的语法错误。
+        """
+        root = self._web_root()
+        if root is None:
+            return False
+        rel = unquote(relative).replace("\\", "/").lstrip("/")
+        if "\x00" in rel:
+            return False
+        target = (root / rel).resolve()
+        try:
+            target.relative_to(root.resolve())
+        except ValueError:
+            return False
+        if target.is_dir():
+            target = target / "index.html"
+        if not target.is_file():
+            if fallback_index and not Path(rel).suffix:
+                target = root / "index.html"
+            else:
+                return False
+        data = target.read_bytes()
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        suffix = target.suffix.lower()
+        if suffix in (".js", ".mjs"):
+            content_type = "application/javascript; charset=utf-8"
+        elif suffix == ".css":
+            content_type = "text/css; charset=utf-8"
+        elif suffix == ".html":
+            content_type = "text/html; charset=utf-8"
+        elif suffix == ".json":
+            content_type = "application/json; charset=utf-8"
+        elif suffix == ".svg":
+            content_type = "image/svg+xml"
+        elif suffix == ".webp":
+            content_type = "image/webp"
+        elif suffix == ".woff2":
+            content_type = "font/woff2"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if target.name == "index.html":
+            self.send_header("Cache-Control", "no-store")
+        elif rel.startswith("assets/"):
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            self.send_header("Cache-Control", "public, max-age=3600")
+        self.end_headers()
+        self.wfile.write(data)
+        return True
+
+    def _send_app(self, path: str) -> None:
+        if path == "/app":
+            self._redirect("/app/", status=302)
+            return
+        rel = path[len("/app/"):] if path.startswith("/app/") else ""
+        if not self._try_static(rel, fallback_index=not Path(rel).suffix):
+            if self._web_root() is None:
+                self._send_web_missing()
+            else:
+                raise SubmissionError("not_found", f"前端资源不存在：{rel}", status=404)
+
+    def end_headers(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler 的钩子
+        """同源页面无需 CORS；仅允许 Android WebView 和显式配置的前端来源。"""
+        origin = self.headers.get("Origin")
+        self.send_header("Vary", "Origin")
+        if origin in _cors_origins():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers", "Content-Type, Authorization, X-Admin-Token"
+            )
+        super().end_headers()
 
     def _read_json(self) -> Any:
         raw_len = self.headers.get("Content-Length")
@@ -826,6 +1060,216 @@ class _Handler(BaseHTTPRequestHandler):
         except UnicodeDecodeError as exc:
             raise SubmissionError("bad_form", "表单不是 UTF-8", status=400) from exc
         return {key: values[0] for key, values in pairs.items() if values}
+
+    # -- 登录页（2026-12-17）：账号口令 → HttpOnly cookie → 这个人的工作台 --
+
+    def _cookie_token(self) -> str | None:
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None
+        jar = SimpleCookie()
+        try:
+            jar.load(raw)
+        except CookieError:
+            return None
+        morsel = jar.get(auth.LOGIN_COOKIE)
+        return morsel.value if morsel is not None and morsel.value else None
+
+    def _cookie_user_id(self) -> str | None:
+        token = self._cookie_token()
+        if not token:
+            return None
+        conn = self.ctx["conn_factory"]()
+        try:
+            return auth.resolve_login(conn, token)
+        finally:
+            conn.close()
+
+    def _home_token_for(self, user_id: str) -> str | None:
+        """把登录用户换成他的工作台链接：最近一次交卷所在的会话（没交过卷取最近一条），都没有就用默认题补开一条。"""
+        conn = self.ctx["conn_factory"]()
+        try:
+            token = auth.existing_home_token(conn, user_id)
+        finally:
+            conn.close()
+        if token:
+            return token
+        sessions = self.ctx.get("sessions")
+        if sessions is None:
+            return None
+        ids = self.ctx["registry"].ids()
+        if not ids:
+            return None
+        default_task = "dbg-001-order-report" if "dbg-001-order-report" in ids else ids[0]
+        return sessions.create(default_task, user_id=user_id)["token"]
+
+    # 人的页面必须本人登录（2026-12-17 A 方案）：`/s/<token>/...` 除 AI 端点外都要
+    # 登录 cookie，且账号必须是这条会话的主人。只有 `/tools/<name>` 与 `prompt.txt`
+    # 保持"token 即凭证"——前者是 AI 调工具的唯一入口，后者是贴给 AI 的说明文本。
+    _BROWSER_GET_PAGES = frozenset({"app", "problems", "progress", "review", "guide",
+                                    "report", "manual", "submit"})
+
+    def _is_browser_get(self, parts: list[str]) -> bool:
+        if len(parts) == 2:
+            return True
+        if len(parts) == 3 and parts[2] in self._BROWSER_GET_PAGES:
+            return True
+        if len(parts) == 4 and parts[2] == "manual" and parts[3] == "runner.bat":
+            return True
+        if len(parts) == 5 and parts[2] == "review" and parts[4] == "done":
+            return True
+        return False
+
+    def _gate_owner(self, session: dict, *, browser: bool) -> bool:
+        """检查登录 cookie 是否为会话主人；不通过时写响应并返回 False。
+
+        - 没登录：浏览器页面 303 `/login`；JSON 接口 401 `login_required`。
+        - 登录了但不是本人：浏览器页面 303 `/`（回自己的工作台）；接口 403 `not_your_session`。
+        """
+        if self._admin_ok():
+            return True          # 管理口令（助教抽查 / smoke 自检）不看登录 cookie
+        cookie_user = self._cookie_user_id()
+        if cookie_user is None:
+            if browser:
+                self._redirect("/login")
+                return False
+            raise SubmissionError("login_required", "先登录再访问：/login", status=401)
+        if cookie_user != session["user_id"]:
+            if browser:
+                self._redirect("/")
+                return False
+            raise SubmissionError("not_your_session", "这不是你的会话", status=403)
+        return True
+
+    def _require_login_or_admin(self) -> None:
+        """题库公开题面接口只给已登录的人或带管理口令的维护者；匿名不再能列全库。"""
+        if self._admin_ok():
+            return
+        if self._cookie_user_id() is None:
+            raise SubmissionError("login_required", "先登录再访问：/login", status=401)
+
+    def _entry_route(self) -> None:
+        """`/` 与裸 `/app`：登录过送到这个人的工作台，没登录送到登录页。"""
+        user_id = self._cookie_user_id()
+        if user_id:
+            token = self._home_token_for(user_id)
+            if token:
+                self._redirect(f"/s/{token}/app")
+                return
+        self._redirect("/login")
+
+    def _send_login(self, status: int = 200, *, error: str | None = None,
+                    notice: str | None = None, username: str = "") -> None:
+        conn = self.ctx["conn_factory"]()
+        try:
+            has = auth.has_accounts(conn)
+        finally:
+            conn.close()
+        self._send_html(status, login_page.render(
+            error=error, notice=notice, username=username, has_accounts=has,
+        ))
+
+    def _login_throttle(self) -> auth.LoginThrottle:
+        throttle = self.ctx.get("login_throttle")
+        if throttle is None:
+            throttle = auth.LoginThrottle()
+            self.ctx["login_throttle"] = throttle
+        return throttle
+
+    def _handle_login(self) -> None:
+        form = self._read_form()
+        username = (form.get("username") or "").strip()
+        password = form.get("password") or ""
+        ip = self.client_address[0] if self.client_address else ""
+        throttle = self._login_throttle()
+        key = f"{ip}|{username.lower()}"
+        wait = throttle.retry_after(key)
+        if wait > 0:
+            minutes = max(1, (wait + 59) // 60)
+            self._send_html(429, login_page.render(
+                error=f"试错次数太多，请 {minutes} 分钟后再试。", username=username,
+            ))
+            return
+        conn = self.ctx["conn_factory"]()
+        try:
+            user_id = auth.authenticate(conn, username, password)
+            if user_id is None:
+                throttle.record_failure(key)
+                self._send_login(401, error="用户名或密码不对。", username=username)
+                return
+            throttle.reset(key)
+            login_token = auth.issue_login(conn, user_id)
+        finally:
+            conn.close()
+        home = self._home_token_for(user_id)
+        if not home:
+            self._send_login(503, error="这台服务器还没开托管会话，暂时不能登录。",
+                             username=username)
+            return
+        self._redirect(f"/s/{home}/app",
+                       headers={"Set-Cookie": auth.cookie_header(login_token)})
+
+    def _handle_logout(self) -> None:
+        token = self._cookie_token()
+        if token:
+            conn = self.ctx["conn_factory"]()
+            try:
+                auth.revoke_login(conn, token)
+            finally:
+                conn.close()
+        self._redirect("/login", headers={"Set-Cookie": auth.clear_cookie_header()})
+
+    def _send_password_page(self, status: int = 200, *, error: str | None = None,
+                            notice: str | None = None) -> None:
+        user_id = self._cookie_user_id()
+        if not user_id:
+            self._redirect("/login")
+            return
+        conn = self.ctx["conn_factory"]()
+        try:
+            account = auth.get_account_by_user(conn, user_id)
+        finally:
+            conn.close()
+        if account is None:
+            self._redirect("/login")
+            return
+        self._send_html(status, login_page.render_password(
+            username=str(account["username"]), error=error, notice=notice,
+        ))
+
+    def _handle_password_change(self) -> None:
+        user_id = self._cookie_user_id()
+        if not user_id:
+            self._redirect("/login")
+            return
+        form = self._read_form()
+        old_password = form.get("old_password") or ""
+        new_password = form.get("new_password") or ""
+        confirm = form.get("confirm_password") or ""
+        conn = self.ctx["conn_factory"]()
+        try:
+            account = auth.get_account_by_user(conn, user_id)
+            if account is None:
+                self._redirect("/login")
+                return
+            username = str(account["username"])
+            if auth.authenticate(conn, username, old_password) != user_id:
+                self._send_password_page(400, error="当前密码不对。")
+                return
+            if new_password != confirm:
+                self._send_password_page(400, error="两次输入的新密码不一样。")
+                return
+            try:
+                auth.set_password(conn, username, new_password)
+            except auth.AuthError as exc:
+                self._send_password_page(400, error=exc.message)
+                return
+            # 改密码会清掉该用户全部登录会话（安全），当前浏览器随即重新发一张
+            fresh = auth.issue_login(conn, user_id)
+        finally:
+            conn.close()
+        self._redirect("/password?changed=1",
+                       headers={"Set-Cookie": auth.cookie_header(fresh)})
 
     def _guard(self, fn) -> None:
         """统一错误出口。**只有这里能写响应**，避免一条请求写两次响应。"""
@@ -911,8 +1355,19 @@ class _Handler(BaseHTTPRequestHandler):
             conn.close()
 
     def _base_url(self) -> str:
-        """给页面拼绝对地址。用 `Host` 头——它由请求方给，但只影响他自己看到的链接，
-        不会改变服务行为；反过来写死 `127.0.0.1` 则会让托管后的页面把地址写错。"""
+        """给页面拼绝对地址。
+
+        默认用 `Host` 头——它由请求方给，但只影响他自己看到的链接，不会改变服务行为；
+        反过来写死 `127.0.0.1` 则会让托管后的页面把地址写错。**换端口、走反代都不会错**，
+        这一点靠的正是"跟着请求走"，所以默认值不能改。
+
+        `ARENA_PUBLIC_BASE_URL` 是**覆盖项**（B-103 / 决策书 v1.1 §7.2）：只有服务挂在
+        与学生实际访问地址不一致的位置时才设它——反代改了域名、或者将来把链接指到新界面。
+        不设时行为与以前逐字一致（`tests/test_submission_api.py` 两条用例各锁一边）。
+        """
+        override = os.environ.get("ARENA_PUBLIC_BASE_URL", "").strip()
+        if override:
+            return override.rstrip("/")
         host = self.headers.get("Host")
         if not host:
             h, port = self.server.server_address[:2]
@@ -1108,11 +1563,38 @@ class _Handler(BaseHTTPRequestHandler):
                           "WHERE user_id = ? ORDER BY created_at DESC, token DESC LIMIT 10",
                           (session["user_id"],),
                       )]
+            # 首页「练过的题」按账号全量去重，不能用 recent_sessions（只取最近 10 条）：
+            # 交过 37 道的人会被显示成 10 道。
+            trained_tasks = int(conn.execute(
+                "SELECT COUNT(DISTINCT task_id) FROM sessions WHERE user_id = ?",
+                (session["user_id"],),
+            ).fetchone()[0])
             review = hosting.review_of(conn, session["user_id"])
+            reports = store.user_reports(conn, session["user_id"])
         finally:
             conn.close()
+        # 首页卡片的标题：未交卷时显示「当前这道题是哪道」，不再只写泛化的“继续当前题目”。
+        current_task = None
+        try:
+            task = self.ctx["registry"].get(session["task_id"])
+        except SubmissionError:
+            task = None
+        if task is not None:
+            current_task = {"task_id": task["task_id"],
+                            "title": task.get("title") or task["task_id"]}
+
+        def _title_of(task_id: str) -> str:
+            try:
+                task = self.ctx["registry"].get(task_id)
+            except SubmissionError:
+                return "题目已下架"
+            return task.get("title") or "未命名题目"
+
         return {"learner": {"user_id": session["user_id"]},
                 "latest_submission": latest_obj,
+                "current_task": current_task,
+                "history": _history_cells(reports, _title_of),
+                "trained_tasks": trained_tasks,
                 "skill_states": skills, "review": review, "recent_sessions": recent}
 
     def _hint_levels(self, session: dict) -> dict:
@@ -1228,17 +1710,32 @@ class _Handler(BaseHTTPRequestHandler):
             return False
         sessions = self._sessions()
         token = parts[1]
+        if len(parts) == 4 and parts[2] == "tools":
+            # AI 直连的唯一入口：仍只认 token，不看登录 cookie。
+            self._session_tool(sessions, token, parts[3])
+            return True
+        # 其余 /s/<token>/... 写操作都要求本人登录（2026-12-17 A 方案）。
+        try:
+            session = sessions.get(token)
+        except hosting.HostError as exc:
+            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        browser = len(parts) == 3 and parts[2] == "manual"
+        if not self._gate_owner(session, browser=browser):
+            return True
         if len(parts) == 4 and parts[2:] == ["practice", "start"]:
             self._start_practice(sessions, token)
+            return True
+        if len(parts) == 4 and parts[2:] == ["catalog", "start"]:
+            self._start_catalog_problem(sessions, token)
+            return True
+        if len(parts) == 3 and parts[2] == "recall":
+            self._save_recall_json(sessions, token)
             return True
         if len(parts) == 4 and parts[2:] == ["transfer", "start"]:
             self._start_transfer(sessions, token)
             return True
         if len(parts) == 4 and parts[2:] == ["hints", "reveal"]:
             self._reveal_hint(sessions, token)
-            return True
-        if len(parts) == 4 and parts[2] == "tools":
-            self._session_tool(sessions, token, parts[3])
             return True
         if len(parts) == 3 and parts[2] == "manual":
             self._manual_post(sessions, token)
@@ -1363,10 +1860,12 @@ class _Handler(BaseHTTPRequestHandler):
         `user_id` 沿用当前会话的：跨题累积（掌握度、复习、我的进度）全靠这个键，
         换成新编号等于"每道题一个人"。
         """
-        try:
-            session = sessions.get(token)
-        except hosting.HostError as exc:
-            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+        fresh, _created = self._choose_problem(sessions, token, task_id)
+        self._redirect(f"/s/{fresh['token']}")
+
+    def _choose_problem(self, sessions, token: str, task_id: str) -> tuple[dict, bool]:
+        session = sessions.get(token)
+        sessions.task(task_id)  # 未知题目必须先拒绝，不能用它查询或创建会话。
         user_id = session["user_id"]
         conn = self.ctx["conn_factory"]()
         try:
@@ -1379,13 +1878,65 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             conn.close()
         if row is not None:
-            self._redirect(f"/s/{row['token']}")       # 接着做：回原来那条
-            return
+            return sessions.get(str(row["token"])), False
+        return sessions.create(task_id, user_id=user_id), True
+
+    def _start_catalog_problem(self, sessions, token: str) -> None:
+        payload = self._read_json()
+        if not isinstance(payload, dict) or set(payload) != {"task_id"} or not isinstance(payload["task_id"], str) or not payload["task_id"]:
+            raise SubmissionError("bad_request", "只接受非空 task_id", status=400)
+        child, created = self._choose_problem(sessions, token, payload["task_id"])
+        self._send(201 if created else 200, {"session": child,
+                   "url": f"{self._base_url()}/s/{child['token']}",
+                   "reused": not created})
+
+    def _workbench_state(self, sessions, session: dict) -> dict:
+        conn = self.ctx["conn_factory"]()
         try:
-            fresh = sessions.create(task_id, user_id=user_id)
-        except hosting.HostError as exc:
-            raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
-        self._redirect(f"/s/{fresh['token']}")
+            calls = hosting.recent_calls_of(conn, session["token"])
+        finally:
+            conn.close()
+        return {"session": {key: session[key] for key in
+                            ("token", "task_id", "max_calls", "used", "submission_id")},
+                "task": public_task(sessions.task(session["task_id"]),
+                                    self.ctx["registry"].items()),
+                "calls": calls}
+
+    def _recall_state(self, sessions, session: dict) -> dict:
+        submission_id = session.get("submission_id")
+        if not submission_id:
+            raise SubmissionError("nothing_to_grade", "交卷后才能复述", status=409)
+        conn = self.ctx["conn_factory"]()
+        try:
+            report = store.effective_report(conn, str(submission_id))
+            saved = store.load_recall(conn, str(submission_id))
+        finally:
+            conn.close()
+        prompt = feynman.build_prompt(report, sessions.task(session["task_id"]))
+        return {"submission_id": submission_id, "questions": prompt["questions"],
+                "recall": saved}
+
+    def _save_recall_json(self, sessions, token: str) -> None:
+        session = sessions.get(token)
+        payload = self._read_json()
+        if not isinstance(payload, dict) or set(payload) != {"text"} or not isinstance(payload["text"], str):
+            raise SubmissionError("bad_request", "只接受 text 字符串", status=400)
+        text = payload["text"].strip()
+        if not text:
+            raise SubmissionError("bad_request", "请先写下复述内容", status=400)
+        if len(text) > store.RECALL_MAX_CHARS:
+            raise SubmissionError("recall_too_long", f"复述超过 {store.RECALL_MAX_CHARS} 字", status=413)
+        submission_id = session.get("submission_id")
+        if not submission_id:
+            raise SubmissionError("nothing_to_grade", "交卷后才能复述", status=409)
+        conn = self.ctx["conn_factory"]()
+        try:
+            saved = store.save_recall(conn, str(submission_id), user_id=session["user_id"], text=text)
+        except store.StoreError as exc:
+            raise SubmissionError("not_found", "没有这份报告", status=404) from exc
+        finally:
+            conn.close()
+        self._send(200, {"submission_id": submission_id, "recall": saved})
 
     def _save_session_recall(self, sessions, token: str) -> None:
         """收下这一份提交的复述原文，然后 303 回到报告页。
@@ -1431,18 +1982,72 @@ class _Handler(BaseHTTPRequestHandler):
             conn.close()
         self._redirect(f"/s/{token}/report?recall=saved")
 
-    def _session_tool(self, sessions, token: str, name: str) -> None:
-        """代调一次工具，**状态码原样回放**。
-
-        回放 500 不是"服务出错"，是这道题的考点：学习者要看到失败、决定要不要重试。
-        这里若把 500 吞成 200，整道题就白出了。
-        """
+    def _forward_tool_call(self, sessions, token: str, name: str) -> None:
         payload = self._read_json()
         try:
             _index, status, body = sessions.call(token, name, payload)
         except hosting.HostError as exc:
             raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
         self._send(status, body if isinstance(body, dict) else {"body": body})
+
+    def _session_tool(self, sessions, token: str, name: str) -> None:
+        """代调一次工具，**状态码原样回放**。
+
+        回放 500 不是"服务出错"，是这道题的考点：学习者要看到失败、决定要不要重试。
+        这里若把 500 吞成 200，整道题就白出了。
+        """
+        self._forward_tool_call(sessions, token, name)
+
+    # ── Agent 接入协议（2026-12-18）：令牌放 Authorization 头，不拼进 URL ──
+
+    def _agent_session(self, sessions) -> dict:
+        """只认 `Authorization: Bearer <会话令牌>`；不接受查询串里的 token。"""
+        header = str(self.headers.get("Authorization") or "")
+        scheme, _, raw = header.partition(" ")
+        token = raw.strip()
+        if scheme.lower() != "bearer" or not token:
+            raise SubmissionError(
+                "agent_auth_required",
+                "接入 Agent 的接口需要在 Authorization 头里放 Bearer <会话令牌>",
+                status=401,
+            )
+        try:
+            return sessions.get(token)
+        except hosting.HostError as exc:
+            raise SubmissionError("agent_auth_invalid", "会话令牌无效或已失效", status=401) from exc
+
+    def _agent_manifest(self, sessions) -> None:
+        session = self._agent_session(sessions)
+        task = sessions.task(session["task_id"])
+        public = public_task(task, self.ctx["registry"].items())
+        self._send(200, agent_contract.build_manifest(public, task, session))
+
+    def _agent_status(self, sessions) -> None:
+        session = self._agent_session(sessions)
+        calls, artifacts = sessions.calls(session["token"])
+        cells = []
+        for path, content in sorted(artifacts.items()):
+            raw = content.encode("utf-8")
+            cells.append({
+                "path": path,
+                "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            })
+        self._send(200, {
+            "task_id": session["task_id"],
+            "used": session["used"],
+            "max_calls": session["max_calls"],
+            "submitted": bool(session.get("submission_id")),
+            "submission_id": session.get("submission_id"),
+            "errors_recorded": sum(
+                1 for call in calls if not 200 <= int(call["http_status"]) < 300
+            ),
+            "artifacts": cells,
+        })
+
+    def _agent_tool(self, sessions, name: str) -> None:
+        session = self._agent_session(sessions)
+        self._forward_tool_call(sessions, session["token"], name)
 
     def _grade_session(self, sessions, token: str):
         try:
@@ -1459,18 +2064,62 @@ class _Handler(BaseHTTPRequestHandler):
         `/s/<token>/report` 是**报告的正规入口**：token 就是凭证，
         所以"知道 id 就能看"这条旧路没有存在的必要（旧路保留但要求凭证）。
         """
-        sessions = self._sessions()
         parts = [p for p in path.split("/") if p]
         if len(parts) < 2:
             raise SubmissionError("not_found", "缺会话编号", status=404)
+
+        sessions = self._sessions()
         token = parts[1]
+
+        if len(parts) == 3 and parts[2] == "app":
+            # React 工作台入口（2026-12-17 A 方案起）：必须先登录本人账号，
+            # 没登录去登录页、登录了别人回自己的工作台；会话本身不存在才 404。
+            cookie_user = self._cookie_user_id()
+            if not self._admin_ok():
+                if not cookie_user:
+                    self._redirect("/login")
+                    return
+                try:
+                    session = sessions.get(token)
+                except hosting.HostError as exc:
+                    raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
+                if session["user_id"] != cookie_user:
+                    self._redirect("/")
+                    return
+            if not self._try_static("", fallback_index=True):
+                self._send_web_missing()
+            return
+
         try:
             session = sessions.get(token)
         except hosting.HostError as exc:
             raise SubmissionError(exc.code, exc.message, status=exc.status) from exc
 
+        # `prompt.txt` 是给 AI 的说明文本，仍只认 token（与 /tools 同一条豁免）。
+        if not (len(parts) == 3 and parts[2] == "prompt.txt"):
+            if not self._gate_owner(session, browser=self._is_browser_get(parts)):
+                return
+
         if len(parts) == 3 and parts[2] == "practice":
             self._send(200, self._practice_offer(sessions, session))
+            return
+
+        if len(parts) == 3 and parts[2] == "workbench":
+            self._send(200, self._workbench_state(sessions, session))
+            return
+
+        if len(parts) == 3 and parts[2] == "catalog":
+            conn = self.ctx["conn_factory"]()
+            try:
+                catalog = hosting.problems_of(conn, session["user_id"],
+                                              catalog=self.ctx["registry"].items())
+            finally:
+                conn.close()
+            self._send(200, catalog)
+            return
+
+        if len(parts) == 3 and parts[2] == "recall":
+            self._send(200, self._recall_state(sessions, session))
             return
 
         if len(parts) == 3 and parts[2] == "evidence":
@@ -1531,6 +2180,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_download("arena-run.bat", body, "application/octet-stream")
             return
 
+        if len(parts) == 3 and parts[2] == "prompt.txt":
+            # 给"想复制给 AI"的人一条更省事的路：整段存成 .txt，双击打开全选即可。
+            # 内容与做题页那一块**同一个函数**（hosting.relay_text），不各拼一份。
+            # 文件名固定且是 ASCII：中文名在部分浏览器里会变成乱码或被截断。
+            body = hosting.relay_text(
+                public_task(self.ctx["registry"].get(session["task_id"]),
+                            self.ctx["registry"].items()),
+                # `_base_url()` 只有协议与主机；这条链接的身份在 `/s/<token>` 里，
+                # 漏掉它助手会把调用打到别人的（或 404 的）地址上。
+                f"{self._base_url().rstrip('/')}/s/{token}",
+            )
+            self._send_download("agent-arena-prompt.txt", body, "text/plain; charset=utf-8")
+            return
+
         if len(parts) == 3 and parts[2] == "manual":
             # 粘贴版（B-100）：学生替 AI 贴调用。GET 只渲染、不执行——
             # 执行在 POST，且 POST 完成后 303 回这里（刷新不会重复扣一次调用）。
@@ -1568,6 +2231,7 @@ class _Handler(BaseHTTPRequestHandler):
                 just_marked=parse_qs(urlsplit(self.path).query).get("marked") == ["1"],
                 others=others,
                 retell_pending=retell_pending,
+                app_url=(f"/s/{token}/app" if self._web_root() else None),
             )
             self._send_html(200, page)
             return
@@ -1588,16 +2252,54 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- 路由 --
 
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        """跨源预检。Android WebView（appassets 源）或填了局域网地址时，
+        `application/json` / `Authorization` 都会触发预检；没有这一条，POST 直接被拦。"""
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self) -> None:  # noqa: N802
         def run() -> None:
             path = self.path.split("?", 1)[0]
             if path == "/sessions":
                 self._open_session()
                 return
+            if path == "/login":
+                self._handle_login()
+                return
+            if path == "/logout":
+                self._handle_logout()
+                return
+            if path == "/password":
+                self._handle_password_change()
+                return
+            if path.startswith("/agent/tools/"):
+                name = unquote(path[len("/agent/tools/"):])
+                if not name or "/" in name:
+                    raise SubmissionError("not_found", f"没有这个路径：{self.path}", status=404)
+                self._agent_tool(self._sessions(), name)
+                return
             if self._session_post(path):
                 return
             if path == "/submissions":
                 payload = self._read_json()
+                if isinstance(payload, dict) and payload.get("provenance") == "session_ledger":
+                    # 平台账本只能由服务端托管做题页写入（hosting.grade 直接调 submit）：
+                    # 外部提交方自报 session_ledger 等于自己宣布「已核验」，必须拒绝
+                    raise SubmissionError(
+                        "invalid_field",
+                        "provenance=session_ledger 只能由平台托管做题页写入，提交方不能自报",
+                        details={"field": "provenance"},
+                    )
+                if isinstance(payload, dict) and payload.get("session_context") is not None:
+                    # 随机题的种子由服务端从库里读（hosting.grade）；外部自带种子等于
+                    # 自己挑一份对自己有利的数据来判分
+                    raise SubmissionError(
+                        "invalid_field",
+                        "session_context 只能由平台托管做题页写入，提交方不能自带",
+                        details={"field": "session_context"},
+                    )
                 report = submit(payload, registry=self.ctx["registry"],
                                 conn_factory=self.ctx["conn_factory"])
                 self._send(201, report)
@@ -1622,6 +2324,12 @@ class _Handler(BaseHTTPRequestHandler):
                     "tasks": self.ctx["registry"].ids(),
                 })
                 return
+            if path == "/agent/manifest":
+                self._agent_manifest(self._sessions())
+                return
+            if path == "/agent/status":
+                self._agent_status(self._sessions())
+                return
             if path == "/admin/tasks/quality":
                 task_id = (parse_qs(parts.query).get("task_id") or [""])[0]
                 if not task_id:
@@ -1629,18 +2337,35 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, self._task_quality(task_id))
                 return
             if path == "/tasks":
+                self._require_login_or_admin()
                 self._send(200, {"tasks": [
                     public_task(task, self.ctx["registry"].items())
                     for _tid, task in self.ctx["registry"].items()
                 ]})
                 return
             if path.startswith("/tasks/"):
+                self._require_login_or_admin()
                 task_id = path[len("/tasks/"):].strip("/")
                 if not task_id:
                     raise SubmissionError("bad_request", "缺 task_id", status=400)
                 self._send(200, public_task(
                     self.ctx["registry"].get(task_id), self.ctx["registry"].items()
                 ))
+                return
+            if path == "/login":
+                q = parse_qs(parts.query)
+                notice = "已退出登录。" if (q.get("out") or [""])[0] == "1" else None
+                self._send_login(200, notice=notice)
+                return
+            if path == "/logout":
+                self._handle_logout()
+                return
+            if path == "/password":
+                changed = (parse_qs(parts.query).get("changed") or [""])[0] == "1"
+                self._send_password_page(
+                    200,
+                    notice="密码已更新，其他设备上的登录已失效。" if changed else None,
+                )
                 return
             if path.startswith("/s/"):
                 self._session_get(path)
@@ -1663,6 +2388,29 @@ class _Handler(BaseHTTPRequestHandler):
                     return
 
                 self._send_report(rest, _parse_view(parts.query))
+                return
+            # 静态前端：`/` 与 `/app/...` 是工作台入口；其余路径仍按 API 优先。
+            # 放在所有 API 路由之后，避免 `/assets/...` 以外的新接口被静态匹配抢走。
+            if path in ("/", "/index.html"):
+                if self._web_root() is None:
+                    self._send_web_missing()
+                else:
+                    # 根路径是"登录后进哪个人"的入口，不是静态首页：
+                    # 有 cookie 送工作台，没有送登录页。
+                    self._entry_route()
+                return
+            if path == "/app" or path.startswith("/app/"):
+                # 前端静态入口也要求先登录：否则 `/app/?token=<旧token>` 能绕过
+                # `/s/<token>/app` 那道门（React 的 bootstrapSession 认 ?token=）。
+                if not self._cookie_user_id():
+                    self._redirect("/login")
+                    return
+                if path == "/app":
+                    self._entry_route()
+                else:
+                    self._send_app(path)
+                return
+            if self._try_static(path, fallback_index=False):
                 return
             raise SubmissionError("not_found", f"没有这个路径：{path}", status=404)
 
@@ -1878,12 +2626,16 @@ def make_server(db_path: str | Path, *, host: str = "127.0.0.1", port: int = 0,
                 tasks_dir: str | Path = TASKS_DIR, quiet: bool = False,
                 bootstrap_db: bool = True,
                 admin_token: str | None = None,
-                max_calls: int = hosting.DEFAULT_MAX_CALLS) -> ThreadingHTTPServer:
+                max_calls: int = hosting.DEFAULT_MAX_CALLS,
+                web_root: str | Path | None = WEB_DIST) -> ThreadingHTTPServer:
     """构造（但不启动）服务。`port=0` 由系统分配——测试据此拿真实端口，不猜。
 
     `admin_token` 决定**托管会话是否启用**：不给就没有 `/sessions` 这条路由（403），
     而不是给一个默认口令。默认关闭是刻意的——这条路由能开新会话，等于能消耗服务器资源，
     上线时忘了配口令比忘配数据库危险得多。
+
+    `web_root` 是 React 构建产物（默认 `web/dist`）。传 `None` 或目录里没有
+    `index.html` 时，`/` 会回一段构建说明，接口与做题页不受影响。
     """
     registry = TaskRegistry(tasks_dir)
     hint_catalog = hints.load_catalog(tasks_dir)
@@ -1909,18 +2661,27 @@ def make_server(db_path: str | Path, *, host: str = "127.0.0.1", port: int = 0,
         "sessions": sessions,
         "hints": hint_catalog,
         "admin_token": admin_token,
+        "web_root": str(web_root) if web_root else None,
+        "login_throttle": auth.LoginThrottle(),
     }
     return server
 
 
 def serve(db_path: str, *, host: str = "127.0.0.1", port: int = 8080,
           quiet: bool = False, admin_token: str | None = None,
-          max_calls: int = hosting.DEFAULT_MAX_CALLS) -> int:
+          max_calls: int = hosting.DEFAULT_MAX_CALLS,
+          web_root: str | Path | None = WEB_DIST) -> int:
     server = make_server(db_path, host=host, port=port, quiet=quiet,
-                         admin_token=admin_token, max_calls=max_calls)
+                         admin_token=admin_token, max_calls=max_calls,
+                         web_root=web_root)
     real_host, real_port = server.server_address[:2]
     print(f"listening on http://{real_host}:{real_port}  (db={db_path})")
     print(f"tasks: {server.ctx['registry'].ids()}")  # type: ignore[attr-defined]
+    web_ready = bool(web_root) and (Path(web_root) / "index.html").is_file()
+    if web_ready:
+        print(f"web UI:  http://{real_host}:{real_port}/")
+    else:
+        print("web UI:  未构建（cd web && npm ci && npm run build）")
     if admin_token:
         print(f"托管会话已开：每个会话最多 {max_calls} 次调用")
         print(f"  开一个：curl -X POST -H 'X-Admin-Token: <口令>' "
@@ -1948,9 +2709,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="开了它才启用托管会话（/sessions）。不给=不开，不是给默认口令")
     ap.add_argument("--max-calls", type=int, default=hosting.DEFAULT_MAX_CALLS,
                     help="每个会话最多允许多少次工具调用")
+    ap.add_argument("--web-dir", default=str(WEB_DIST),
+                    help="React 构建产物目录；默认 web/dist，不存在时 / 返回构建说明")
     args = ap.parse_args(argv)
     return serve(args.db, host=args.host, port=args.port, quiet=args.quiet,
-                 admin_token=args.admin_token, max_calls=args.max_calls)
+                 admin_token=args.admin_token, max_calls=args.max_calls,
+                 web_root=args.web_dir)
 
 
 if __name__ == "__main__":

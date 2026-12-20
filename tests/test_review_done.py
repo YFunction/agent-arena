@@ -28,6 +28,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from arena import auth  # noqa: E402
 from arena import hosting  # noqa: E402
 from arena import store  # noqa: E402
 from arena import submission_api as api  # noqa: E402
@@ -57,8 +58,22 @@ def env(tmp_path):
     sessions = hosting.SessionRegistry(ROOT / "tasks", conn_factory=lambda: store.connect(db))
 
     def call(method: str, path: str):
+        headers = {}
+        m = re.match(r"^/s/([^/?#]+)", path)
+        if m:
+            try:
+                sess = sessions.get(m.group(1))
+            except hosting.HostError:
+                sess = None
+            if sess is not None:
+                c = store.connect(db)
+                try:
+                    store.ensure_user(c, sess["user_id"])
+                    headers["Cookie"] = "arena_login=" + auth.issue_login(c, sess["user_id"])
+                finally:
+                    c.close()
         conn = http.client.HTTPConnection(host, port, timeout=15)
-        conn.request(method, path)
+        conn.request(method, path, headers=headers)
         resp = conn.getresponse()
         body = resp.read().decode("utf-8")
         location = resp.getheader("Location")

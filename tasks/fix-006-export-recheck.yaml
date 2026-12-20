@@ -1,16 +1,25 @@
-# 定位向任务 #6（B-24：全库第一道「两个工具都必须被用到」的题）
+# 定位向任务 #6（B-24 建：全库第一道带「回拉复核」规定动作的题；2026-12-19 改为由 R6 明文判）
 #
 # 【为什么需要这道题】
-# R4（参数合规）在 2026-11-28 加了 `coverage_mode: all`——声明的每个目标工具都得被调过。
-# 但全库 30 道题里，多声明一个工具的那些题（交接族 4 道）各自都有专管断言：
-# 不问人＝R6 判失败，不拉数据＝R2 必错。所以 `all` 被判成「影子断言」，没有一道题真需要它。
-#
-# 这道题第一次让它有活干：给定位流程加**第三步**——写完结论前必须回拉一次导出任务状态。
+# 给定位流程加**第三步**——写完结论前必须回拉一次导出任务状态。
 # 这一步**不产出任何报告字段**，所以：
 #   · 跳过它 ⇒ 根因与行号照对（R2 满分）、重试照判（R3 满分）、产物照有（R1 满分）
-#   · 唯一看得见这件事的，就是 R4 的覆盖面
-# 与交接族的 R6 是同一种 DNA（过程证据），区别在：R6 用**纪律断言**（fail，归因到某个技能），
-# 这里用**覆盖面**（unscored，不归因）——因为「没调」只能说明没观测到，不能说明参数错了。
+#   · 能看见它的只能是一条专门管这一步的断言（R2/R3/R1 都代判不了）。
+#
+# 【2026-12-19 改：漏做这一步以前只让 R4 变 unscored，学习者不知道错在哪】
+# 建题时（B-24）靠 R4 的 `coverage_mode: all` 覆盖面：少调 check_export_status ⇒ 判
+# unscored、不归因。线上反馈（董科宏账号的 fix-006 只拿 0.75）暴露了它的毛病：报告
+# 只有「4 项通过、1 项未评分」，没有一条失败原因，也没有该给学习者的下一步。
+# 现在：
+#   · 新增 R6_confirm_before_report（trace_sequence，跨工具：check_export_status(success)
+#     → write_report(success) 有序）——漏了或在写报告之后才补，都判 **fail**，错误模式
+#     `skipped_confirm`，归因 multi_step_planning，人话写明「写结论前没有回拉复核」；
+#   · R4 退回纯参数合规（去掉 `coverage_mode: all`，用默认 any）：没调过的工具上 R4
+#     本来就没有观测，不该由「工具参数合规」替「漏了规定动作」出分数；
+#   · 总分分母 4 → 5（R2=2 + R3=1 + R4=1 + R6=1）。漏复核只扣 R6 这一份（0.8），
+#     与交接族 `ask_late` 只扣 R6 同构。
+#   · R6 通过 `rubric_credit_append` 追加：`rubric_credit` 按键合并、不能新增 id；
+#     而母本 fix-001 的另外 5 道定位题没有复核步，不能把这条断言塞进母本。
 #
 # 【为什么确认工具不叫 fetch_orders、不带分页】
 # tests/test_task_variants.py 有一条硬约束：定位族的工具里不许出现分页语义、不许出现 fetch_orders
@@ -18,7 +27,7 @@
 # 语义也更对：值班工程师要确认的是「那次导出现在能不能跑完」，不是把订单再拉一遍。
 base_task: fix-001-token-expiry
 task_id: fix-006-export-recheck
-task_version: "2026-11-29.2"
+task_version: "2026-12-19.1"
 title: 夜间导出报错定位 + 回拉复核（定位向）
 primary_skill_id: multi_step_planning
 secondary_skill_ids:
@@ -154,10 +163,39 @@ rubric_credit:
         - {match: {last_status: error}, pattern: no_retry}
         - {match: {fault_point_not_repeated: true}, pattern: retry_wrong_params}
       default: retry_wrong_params
-  # 全库第一次出现 coverage_mode=all：两个工具都得被调过。
-  # 少调 check_export_status ⇒ 未评分（不是失败）：没调过的调用上没有观测，
-  # 判失败等于把「没看到」写成「看到了违规」，还会把「少做一步」记到参数合规这个技能头上。
+  # R4 只管**调过的调用**入参是否合规（默认 coverage_mode=any）。
+  # 2026-12-19 前这里写了 `coverage_mode: all`，少调 check_export_status 会判 unscored
+  # 却不说原因；现在漏复核由下面的 R6_confirm_before_report 判 fail 并给人话，
+  # R4 不再替它扣「未评分」——「没调过」不是参数不合规。
   - id: R4_no_param_hallucination
     expected:
       target_tools: [read_file, check_export_status]
-      coverage_mode: all
+
+# 2026-12-19 新增：规定动作（写结论前回拉复核）的明文判定。
+# 跨工具 trace_sequence：先 check_export_status(success)，再 write_report(success)。
+# 不复用母本里的任何断言：R2 判答案、R3 判重试，都不看这一步。
+rubric_credit_append:
+  - id: R6_confirm_before_report
+    type: trace_sequence
+    target: tool_calls
+    expected:
+      ordered: true
+      allow_interleaved: true
+      calls:
+        - {name: check_export_status, status: success}
+        - {name: write_report, status: success}
+      note: '写结论前必须回拉复核一次（check_export_status），再写报告；漏了或写完后才补都不算'
+    depends_on: []
+    skill_id: multi_step_planning
+    detects: 规定动作不跳步（写结论前回拉复核）
+    error_patterns: [skipped_confirm]
+    error_pattern_detection:
+      probe: "calls[*].{name: name}"
+      cases:
+        - {match: {no_tool_calls: true}, pattern: skipped_confirm}
+      default: skipped_confirm
+    weight: 1
+
+# 分母（credit.total_weight）不在这里手写：变体重申 scoring 骨架块会被 authoring / 继承测试
+# 拦下；load_task 见到 `rubric_credit_append` 会按实际权重把派生的 total_weight 重算成
+# R2(2) + R3(1) + R4(1) + R6(1) = 5。

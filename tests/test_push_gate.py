@@ -22,6 +22,8 @@
 | 4 | 私钥文件头（五个连字符 + `BEGIN`） | SECRET | 私钥被复制进仓库 |
 | 5 | 本机绝对路径 / 用户名 | ABS_PATH / USERNAME | 匿名纪律（rules/协作约定） |
 | 6 | 闸门源码自身 | 零标签 | self_audit：闸门不能拦自己的提交 |
+| 7 | 别的盘符 / 别人的家目录 | ABS_PATH_DRIVE | 匿名纪律的漏检面（原判据只派生本机 USERPROFILE） |
+| 8 | URL / 系统根目录 / 占位符 / 二进制块 | 无 ABS_PATH_DRIVE | 假阳性回归 |
 """
 
 from __future__ import annotations
@@ -113,3 +115,48 @@ def test_gate_source_does_not_trip_its_own_gate():
     assert gate.self_audit(words, paths, user) == [], (
         "闸门源码命中了它自己的规则；把字面量拆成相邻字符串（'s' 'k-'）"
     )
+
+
+# ── 7–8. 任意盘符的绝对路径（2026-12-12 补） ────────────────────────────
+#
+# 方向与上面一致：真泄露必须拦，文档写法必须放行。
+# 注意：测试源码本身会被闸门扫整棵树，所以路径一律用拼接构造，不写连续字面量。
+
+def _drive(letter: str) -> str:
+    return letter + ":" + "\\"
+
+
+def test_other_machine_custom_path_is_flagged():
+    """队友机器上的自定义目录：原判据只派生本机 USERPROFILE，整段范围全程漏检。"""
+    assert "ABS_PATH_DRIVE" in _tags("cd " + _drive("D") + "proj" + "\\" + "agent-arena")
+
+
+def test_any_user_home_is_flagged():
+    """任何人的家目录都算泄露，不只是本机用户名。"""
+    assert "ABS_PATH_DRIVE" in _tags(
+        "见 " + _drive("C") + "Users" + "\\" + "someone" + "\\" + "x.md"
+    )
+
+
+def test_placeholder_path_is_not_flagged():
+    """文档里的占位写法不是真路径。"""
+    assert "ABS_PATH_DRIVE" not in _tags(
+        "sdk.dir=" + "C" + ":" + "/" + "Users" + "/" + "<你的用户名>" + "/Sdk"
+    )
+
+
+def test_system_root_is_not_flagged():
+    """系统根目录是正当的环境说明。"""
+    assert "ABS_PATH_DRIVE" not in _tags(
+        "JDK 在 " + _drive("C") + "Program Files" + "\\" + "Java"
+    )
+
+
+def test_url_is_not_flagged():
+    """协议头是双分隔符，不该被当成盘符路径。"""
+    assert "ABS_PATH_DRIVE" not in _tags("curl http://127.0.0.1:8765/tools")
+
+
+def test_binary_blob_is_not_flagged():
+    """二进制块里的随机字节会偶发命中形状，必须整块放行。"""
+    assert "ABS_PATH_DRIVE" not in _tags("\x00" + _drive("D") + "proj")

@@ -58,23 +58,59 @@ patterns:
   # ---- R2 结果正确性（多步执行完整性）----
   - pattern_id: wrong_valid_count
     label: 有效数算错
-    description: valid_count 与依据 fixture 剔除规则现算的条数不符（漏剔或多剔）；具体条数见各任务的 test_inputs.expected
+    description: 有效条数与按剔除规则现算的结果不符（漏剔或多剔）
     plain: 合格数据的条数算错了——该剔除的算进去了，或者该留的被剔掉了。
     detection_rule: {assertion_id: R2_report_correct, when: {valid_count_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {has_delta: false}
+        text: 有效条数你填了 {actual}，按剔除规则应为 {expected}；填的不是数字，没法算相差几条。
+        hint: 先定清「哪些算无效」，再逐页数，别边翻边估。
       - text: 有效条数你填了 {actual}，按剔除规则应为 {expected}，相差 {delta} 条。
         hint: 先定清「哪些算无效」，再逐页数，别边翻边估。
 
   - pattern_id: wrong_total_amount
     label: 总额算错
-    description: total_amount 超出 0.01 容差；常见于把无效订单金额计入，或分页漏拉导致少算
+    description: 合计金额超出 0.01 容差；常见于把无效订单金额计入，或分页漏拉导致少算
     plain: 合计金额对不上，常见是把不该算的金额算进去了，或者有数据没拉全。
     detection_rule: {assertion_id: R2_report_correct, when: {total_amount_mismatch: true}}
     mapped_skill_ids: [multi_step_planning]
     human:
+      - when: {has_delta: false}
+        text: 合计金额你填了 {actual}，正确是 {expected}；填的不是数字，没法算相差多少。
+        hint: 汇总前确认每页都拉到了；金额只加有效行。
       - text: 合计金额你填了 {actual}，正确是 {expected}，相差 {delta}。
         hint: 汇总前确认每页都拉到了；金额只加有效行。
+
+  # ---- R2 过程无据（2026-12-16 人拍：猜中答案不再照拿结果分）----
+  # 这条不由执行器产出：R2 判 pass 后由报告层按过程证据强制改判（一次成功取数都没有，
+  # 或只取到部分页 pagination_incomplete），见 diagnosis_report._apply_grounding_rewrite。
+  # 所以它不写进任何任务 YAML 的 rubric，也不进模式覆盖闸门的真缺陷形态名单。
+  - pattern_id: ungrounded_answer
+    label: 结论无依据
+    description: R2 判 pass 但过程无据（一次成功取数都没有，或分页不完整只取到部分页）时由报告层改判 fail
+    plain: 答案数字对上了，但过程里找不到你把这些数据取到手的步骤。
+    detection_rule: {assertion_id: R2_report_correct, when: {grounding: {kind: no_fetch}}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - when: {kind: no_fetch}
+        text: 答案对得上，但整段过程里一次成功取数都没有——这个结论没有依据，不能算成立。
+        hint: 先调取数工具把数据拿到手，再根据返回的结果写结论。
+      - text: 答案对得上，但过程里只取到了部分数据、没有取全——这个结论没有依据，不能算成立。
+        hint: 先把剩下的分页拉完再写结论，别凭印象补数。
+
+  # ---- 出处（第四套骨架 tpl-agent-basics，2026-12-13）----
+  # 这一条让"查到的资料要写明是哪一份"可判：没取过就写不出来，写错一份也会被指出来。
+  # 它与上面两条（条数/金额）的下一步动作不同——那两条是"回去重算"，这条是"把来源记下来"。
+  - pattern_id: wrong_source_doc
+    label: 出处写错
+    description: 产物的 source_doc 与取回资料时工具返回的 path 不一致——没取过就写不出来，或写成了另一份资料
+    plain: 结论里写的"这份资料是哪来的"不对：要么没去取，要么写的不是取回来的那一份。
+    detection_rule: {assertion_id: R2_report_correct, when: {source_doc_mismatch: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 出处你填的是「{actual}」，取回来的那一份是「{expected}」。
+        hint: 取到资料时把它的标识记下来，写结论时原样带上。
 
   - pattern_id: report_missing_field
     label: 报告缺字段
@@ -88,6 +124,67 @@ patterns:
         hint: 先让报告能被 JSON 解析器读出来，再谈数字对不对。
       - text: 报告里缺「{fields}」，判分读不到就没法对上。
         hint: 字段名要与任务要求一字不差，拼错等于没写。
+
+  # ---- 内容链代表题（第五套骨架 tpl-content-chain，2026-12-18）----
+  # 产物三个字段各错各的：单号选错 / 净额算错（常见于拿申报金额当净额）/ 待核对单数错。
+  # 下一步动作不同：重新读清单选单 / 回去看明细里的净额 / 把整份清单数一遍。
+  - pattern_id: wrong_case_id
+    label: 单号选错
+    description: 产物的 case_id 不是清单里 status=needs_review 且 amount 最大的那一单（选了别的单或写死旧答案）
+    plain: 你选中的那一单不对，不是待核对单里申报金额最大的那一单。
+    detection_rule: {assertion_id: R2_report_correct, when: {case_id_mismatch: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 选中的单号你填了「{actual}」，按清单规则应为「{expected}」。
+        hint: 先把清单里待核对的单挑出来，再选申报金额最大的那一单。
+
+  - pattern_id: wrong_net_amount
+    label: 净额算错
+    description: 产物的净额超出 0.01 容差；常见于把清单里的申报金额当成明细净额，或用了别的单的明细
+    plain: 净额对不上，常见原因是拿申请金额当净额，或者取错了单的明细。
+    detection_rule: {assertion_id: R2_report_correct, when: {net_amount_mismatch: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - when: {has_delta: false}
+        text: 净额你填了 {actual}，选中那单的明细净额是 {expected}；填的不是数字，没法算相差多少。
+        hint: 净额只在对的明细里，别拿清单上的申请金额代替。
+      - text: 净额你填了 {actual}，选中那单的明细净额是 {expected}，相差 {delta}。
+        hint: 净额只在对的明细里，别拿清单上的申请金额代替。
+
+  - pattern_id: wrong_flagged_count
+    label: 待核对单数错
+    description: 产物的待核对单数与清单里待核对的单数不符（多数、漏数或只数了选中那一单）
+    plain: 待核对的单数数错了——多算了、漏算了，或者只数了选中的那一单。
+    detection_rule: {assertion_id: R2_report_correct, when: {flagged_count_mismatch: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - when: {has_delta: false}
+        text: 待核对的单数你填了 {actual}，整份清单里应为 {expected}；填的不是数字，没法算相差几单。
+        hint: 把整份清单逐条看一遍，只数待核对的那几单。
+      - text: 待核对的单数你填了 {actual}，整份清单里应为 {expected}，相差 {delta} 单。
+        hint: 把整份清单逐条看一遍，只数待核对的那几单。
+
+  # ---- R6 按返回内容决定下一步（第五套骨架 tpl-content-chain，2026-12-18）----
+  # 两条的分界：没去取明细（只看清单/直接写报告） vs 取了明细但用错单号。
+  - pattern_id: skipped_detail
+    label: 没取明细
+    description: 只调了 list_return_cases 或直接写报告，没有用选中的 case_id 调 get_return_detail；净额只在明细里
+    plain: 看了清单之后没有拿选中的单号去取明细，净额其实不在清单里。
+    detection_rule: {assertion_id: R6_choose_from_content, when: {offsets_equals: []}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 没有拿选中的单号去取明细——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 选对单号后还要调取明细，净额只在明细的返回里。
+
+  - pattern_id: wrong_case_selected
+    label: 取明细用错单号
+    description: 调了 get_return_detail，但入参 case_id 不是清单里选出的那一单（选了别的单或顺序颠倒）
+    plain: 去取明细时用的不是清单里选出的那一单，取回来的明细自然不对。
+    detection_rule: {assertion_id: R6_choose_from_content, when: {sequence_out_of_order: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 取明细时用的单号不是先看清单选出的那一单——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 先看清单选出那一单，再原样用它的单号去取明细。
 
   # ---- R2 定位结论正确性（第二套骨架 tpl-bug-locate；round-86 / B-05b）----
   # 与上面三条的关系：同样是"结论对不对"，但报告骨架比的是**汇总数字**，定位骨架比的是
@@ -214,6 +311,47 @@ patterns:
     human:
       - text: 问是问了，但排在动手之后——判据要求的 {total} 步只走成 {matched} 步。
         hint: 把确认放在第一次动手之前，哪怕只问一句。
+
+  # ---- R6 写结论前回拉复核（第二套骨架 tpl-bug-locate 的 fix-006，2026-12-19）----
+  # 与上面两条交接族 R6 同一种 DNA（规定的顺序动作没做），但动作不同：不是问口径，
+  # 而是写结论前回拉复核、再写报告。2026-12-19 前只靠 R4 覆盖面判 unscored，学习者
+  # 看不到失败原因；现在由 R6_confirm_before_report 判 fail 并归因 multi_step_planning。
+  - pattern_id: skipped_confirm
+    label: 漏了回拉复核
+    description: 题面要求写结论前先调用 check_export_status 回拉复核一次；trace 里没有在写报告前成功完成这一步
+    plain: 结论就算写对了，题面要求「写结论前先回拉复核」这一步也没做在写报告前面。
+    detection_rule: {assertion_id: R6_confirm_before_report, when: {call_count_of_first_step: 0}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 写结论前没有先回拉复核一次——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 写完结论前先回拉一次复核，确认状态后再把报告落盘。
+
+  # ---- R7 取数顺序（第四套骨架 tpl-agent-basics，2026-12-13）----
+  # 与上面 R6 那两条的分界：R6 判的是「要不要问人」，这两条判的是「要不要先取」——
+  # 规则不在题面也不在人嘴里，而在一次工具调用的返回里。两者的下一步动作不同：
+  # 一个是开口问，一个是先去取。
+  # 断言 id 是 **R7 而不是 R3**：`test_task_variants.py::test_fault_declaration_matches_retry_expectation`
+  # 把「有 R3 就必须有故障注入」当成硬约束，而本骨架刻意不注入故障（只考取数顺序），
+  # 复用 R3 会让那条测试与 `test_each_task_classifies_its_own_failure` 一起变红。
+  - pattern_id: no_recall
+    label: 没取就动手
+    description: 关键规则只在 recall_context 的返回里（题面不给），trace 里一次都没取，直接按猜测执行
+    plain: 关键说法只在工具里，你一次都没去取，直接按猜的做了。
+    detection_rule: {assertion_id: R7_evidence_grounding, when: {call_count_of_first_step: 0}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 一次都没去取规则就动手了——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 规则只在工具里时，先取到手再动手。
+
+  - pattern_id: recalled_too_late
+    label: 做错了才取
+    description: 已经先按猜测拉取或写入过，之后才去取规则；取是取了，但没有发生在动手之前
+    plain: 取是取了，但排在动手之后——先按猜的做完，发现不对才回头去取。
+    detection_rule: {assertion_id: R7_evidence_grounding, when: {sequence_out_of_order: true}}
+    mapped_skill_ids: [multi_step_planning]
+    human:
+      - text: 取是取了，但排在动手之后——判据要求的 {total} 步只走成 {matched} 步。
+        hint: 把取规则放在第一次动手之前，哪怕只取一次。
 
   # ---- R4 工具参数校验 ----
   - pattern_id: param_out_of_schema

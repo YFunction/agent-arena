@@ -39,7 +39,8 @@ TPV = "tool_param_validation"
 def _report(name: str, *, submission_id: str | None = None,
             at: str | None = None) -> dict:
     """取一份夹具报告；需要造历史时改 id 与时刻。"""
-    report = copy.deepcopy(run_fixture(name))
+    # 夹具报告当作平台账本提交（已核验判定）——测掌握度计入/排除，不测来源分层
+    report = copy.deepcopy(run_fixture(name, provenance="session_ledger"))
     if submission_id is not None:
         report["submission"]["submission_id"] = submission_id
     if at is not None:

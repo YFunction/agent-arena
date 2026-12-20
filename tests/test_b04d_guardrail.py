@@ -46,7 +46,7 @@ def _fixture(name: str) -> dict:
 
 
 def _payload(*, user_id: str, submission_id: str, fixture: str = "raw-perfect",
-             task_version: str = "2026-11-13.1") -> dict:
+             task_version: str = "2026-12-17.1") -> dict:
     raw = _fixture(fixture)
     sub = raw["submission"]
     return {
@@ -60,6 +60,7 @@ def _payload(*, user_id: str, submission_id: str, fixture: str = "raw-perfect",
         "invoke": sub.get("invoke"),
         "trace": raw.get("trace"),
         "artifacts": raw.get("artifacts"),
+        "provenance": "session_ledger",   # 这些用例测掌握度/仲裁，按平台账本提交算
     }
 
 

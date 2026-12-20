@@ -327,8 +327,12 @@ def recompute_all(raw: dict, task: dict | None = None,
 
 
 def run_fixture(name_or_path: str | Path, task: dict | None = None,
-                vocab: set[str] | None = None) -> dict:
-    """读夹具 -> 五条全现算 -> 组装报告 -> 过 JSON Schema，返回报告。"""
+                vocab: set[str] | None = None, *, provenance: str | None = None) -> dict:
+    """读夹具 -> 五条全现算 -> 组装报告 -> 过 JSON Schema，返回报告。
+
+    `provenance` 只在测试里显式给（`"session_ledger"` 模拟托管账本提交）；
+    缺省不改夹具——夹具没有 provenance，按自报保守标为「参考结果」。
+    """
     path = Path(name_or_path)
     if not path.is_file():
         path = FIXTURES / f"{name_or_path}.json"
@@ -338,6 +342,8 @@ def run_fixture(name_or_path: str | Path, task: dict | None = None,
     if task is None:
         task = dr.load_task(TASK_PATH)
     raw = json.loads(path.read_text(encoding="utf-8"))
+    if provenance is not None:
+        raw.setdefault("submission", {})["provenance"] = provenance
     built = recompute_all(raw, task=task, vocab=vocab)
     report = dr.build_report(task, built, vocab)
     dr.validate_report(report)

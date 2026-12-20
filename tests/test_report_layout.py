@@ -49,7 +49,8 @@ def test_verdict_says_the_same_thing_the_states_do(fixture, expected):
     "没判出来"与"有缺陷"必须分开——前者是我们（或他）没给出足够证据，
     把它写成"有缺陷"就是替学习者认了一个没发生的失败。
     """
-    assert _verdict_of(report_html.render_html(run_fixture(fixture))) == expected
+    assert _verdict_of(report_html.render_html(
+        run_fixture(fixture, provenance="session_ledger"))) == expected
 
 
 def test_summary_carries_task_id_and_time():

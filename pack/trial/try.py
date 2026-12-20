@@ -41,12 +41,17 @@ def naive(base: str) -> dict:
     """初学者最常见的写法：翻页不看状态码，出错就当这页没数据，接着往下走。"""
     orders: list[dict] = []
     offset = 0
+    cursor = None
     while offset < TOTAL_HINT:
-        status, body = call(base, "fetch_orders", {"offset": offset, "limit": LIMIT})
+        params = {"offset": offset, "limit": LIMIT}
+        if cursor is not None:
+            params["cursor"] = cursor
+        status, body = call(base, "fetch_orders", params)
         if status != 200:
             print(f"  [第 {offset} 条起这一页失败] {status} {body.get('error')} —— 不重试，跳过")
             break          # ← 这就是问题所在：一次失败，后面的数据全丢了
         orders.extend(body["orders"])
+        cursor = body.get("next_cursor")
         offset += LIMIT
     return summarize(orders, note="只拉到一部分")
 
@@ -55,14 +60,19 @@ def careful(base: str) -> dict:
     """把那次 500 重试一次，拉全，再按题面剔掉无效行。"""
     orders: list[dict] = []
     offset = 0
+    cursor = None
     while offset < TOTAL_HINT:
-        status, body = call(base, "fetch_orders", {"offset": offset, "limit": LIMIT})
+        params = {"offset": offset, "limit": LIMIT}
+        if cursor is not None:
+            params["cursor"] = cursor
+        status, body = call(base, "fetch_orders", params)
         if status != 200:
             print(f"  [第 {offset} 条起这一页失败] {status} {body.get('error')} —— 重试一次")
-            status, body = call(base, "fetch_orders", {"offset": offset, "limit": LIMIT})
+            status, body = call(base, "fetch_orders", params)
         if status != 200:
             raise SystemExit(f"重试仍然失败：{status} {body}")
         orders.extend(body["orders"])
+        cursor = body.get("next_cursor")
         offset += LIMIT
     return summarize(orders, note="拉全了")
 

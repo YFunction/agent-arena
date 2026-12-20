@@ -316,7 +316,7 @@ def _seed(db, *, with_card: bool, at: str = "2026-01-01T00:00:00Z") -> None:
 
     # 用 raw-perfect 而不是 raw-empty：白卷那份在 msp 上一条计入断言都没有
     # （门禁不合格 ⇒ R1/R2 被标 blocked），读出来 P 是 None，测不到衰减。
-    report = copy.deepcopy(run_fixture("raw-perfect"))
+    report = copy.deepcopy(run_fixture("raw-perfect", provenance="session_ledger"))
     report["submission"]["submission_id"] = "sub-1"
     report["submission"]["evaluated_at"] = at
     store.save_submission(db, report, user_id="u", created_at=at)

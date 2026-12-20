@@ -1,0 +1,443 @@
+/*
+ * 磷光调性（B 方案）的一层令牌重映射。
+ *
+ * 关键做法：**不换结构，只换令牌**。报告页现有的 live-* / apple-* 类一个都不改，
+ * 这里只在 .phosphor 容器里把颜色、圆角、阴影、字体重新指向磷光值。
+ * 所以回滚就是删掉这个文件和容器上的一个 class。
+ *
+ * 两条硬约束在这里落地：
+ * 1. 四态标记只吃 --mark-ink（单一墨色），色相不参与语义 —— 换肤与灰度都不会改变四态关系；
+ * 2. @media print 把整套换成白底黑墨，且标记不依赖任何 background-color，
+ *    所以浏览器"不打印背景色"时四态仍然分得开。
+ *
+ * 字体说明：本轮不引入 webfont（离线可打开是既有约束，下载字体等于新增网络依赖）。
+ * 个性来自"等宽 + 门牌号方括号 + 反色选中"这套语法，不是来自字体文件。
+ */
+
+html[data-theme="phosphor"] {
+  --phosphor-bg: #0b0a08;
+  --phosphor-surface: #15120d;
+  --phosphor-subtle: #1d1810;
+  --phosphor-subtle-2: #241d11;
+  --phosphor-ink: #ffb000;
+  --phosphor-ink-soft: #c08a00;
+  --phosphor-ink-dim: #a3790a;
+  --phosphor-ink-faint: #8a6a10;
+  --phosphor-line: #3a2c0a;
+  --phosphor-line-soft: #4a3a12;
+  --phosphor-line-faint: #2a2008;
+
+  --mark-ink: var(--phosphor-ink);
+
+  /* ── 表面 ── */
+  --color-bg-primary: var(--phosphor-surface);
+  --color-bg-secondary: var(--phosphor-bg);
+  --color-bg-elevated: var(--phosphor-surface);
+  --color-bg-subtle: var(--phosphor-subtle);
+  --color-bg-input: #1a150d;
+  --color-bg-glass: rgba(11, 10, 8, .82);
+  --color-bg-glass-white: rgba(21, 18, 13, .9);
+  --color-bg-glass-panel: rgba(11, 10, 8, .93);
+  --color-bg-elevated-translucent: rgba(21, 18, 13, .72);
+  --color-bg-glass-chip: rgba(21, 18, 13, .66);
+  --color-bg-glass-button: rgba(21, 18, 13, .72);
+  --color-bg-footer-link: rgba(21, 18, 13, .75);
+  --color-bg-action: var(--phosphor-subtle);
+  --color-bg-action-hover: var(--phosphor-subtle-2);
+  --color-bg-action-quiet: #1a150d;
+  --color-bg-hover-soft: var(--phosphor-subtle-2);
+  --color-bg-media: var(--phosphor-subtle);
+  --color-bg-callout: var(--phosphor-subtle);
+  --color-bg-selected: var(--phosphor-subtle-2);
+  --color-bg-card-grad: #12100b;
+  --color-bg-notice: var(--phosphor-subtle-2);
+  --color-bg-body-glow: rgba(255, 176, 0, .06);
+
+  /* ── 文字 ── */
+  --color-text-primary: var(--phosphor-ink);
+  --color-text-secondary: var(--phosphor-ink-soft);
+  --color-text-tertiary: var(--phosphor-ink-dim);
+  --color-text-muted: var(--phosphor-ink-dim);
+  --color-text-quiet: var(--phosphor-ink-faint);
+  --color-text-strong: #ffd166;
+  --color-text-dot-idle: var(--phosphor-line-soft);
+  --color-text-inverse: var(--phosphor-bg);
+  --color-text-on-dark-soft: var(--phosphor-ink-soft);
+  --color-text-on-dark: var(--phosphor-ink);
+
+  /* ── 边框 ── */
+  --color-border-hairline: var(--phosphor-line);
+  --color-border-subtle: var(--phosphor-line-faint);
+  --color-border-soft: var(--phosphor-line);
+  --color-border-nav: var(--phosphor-line);
+  --color-border-list: var(--phosphor-line);
+  --color-border-control: var(--phosphor-line);
+  --color-border-action: var(--phosphor-line);
+  --color-border-callout: var(--phosphor-line-soft);
+  --color-border-notice: var(--phosphor-line-soft);
+  --color-border-media: var(--phosphor-line-faint);
+  --color-border-chip: rgba(255, 176, 0, .18);
+  --color-border-glass: rgba(255, 176, 0, .16);
+  --color-border-dot: var(--phosphor-line-soft);
+
+  /* ── 强调 ── */
+  --color-accent: var(--phosphor-ink);
+  --color-accent-hover: #ffc84d;
+  --color-accent-active: #ffd166;
+  --color-accent-soft: #2a1f08;
+
+  /* 四态：标记本身仍只吃 --mark-ink（几何承载语义，色相不参与）；
+     标签/徽章给深色下可辨的低饱和色相，unscored 是灰蓝、不红、不归因。 */
+  --color-status-pass: #3ddc97;
+  --color-status-pass-bg: rgba(61, 220, 151, .14);
+  --color-status-fail: #ff7b7b;
+  --color-status-fail-bg: rgba(255, 123, 123, .14);
+  --color-status-blocked: #9fb0c6;
+  --color-status-blocked-bg: rgba(159, 176, 198, .14);
+  --color-status-unscored: #8b93a1;
+  --color-status-unscored-bg: rgba(139, 147, 161, .14);
+  --color-status-warn: #ffc857;
+  --color-status-warn-bg: rgba(255, 200, 87, .14);
+
+  /* ── 状态/徽章/任务卡（P2 新增令牌的深色值）── */
+  --color-success: #3ddc97;
+  --color-success-glow: rgba(61, 220, 151, .18);
+  --color-danger: #ff7b7b;
+  --color-info: #7fb3ff;
+  --color-info-bg: rgba(37, 99, 235, .18);
+  --color-info-glow: rgba(59, 130, 246, .2);
+  --color-badge-info-border: rgba(127, 179, 255, .45);
+  --color-badge-info: #a8cbff;
+  --color-badge-pass-border: rgba(61, 220, 151, .45);
+  --color-badge-pass-bg: rgba(61, 220, 151, .14);
+  --color-badge-pass: #3ddc97;
+  --color-badge-warn-border: rgba(255, 200, 87, .45);
+  --color-badge-warn-bg: rgba(255, 200, 87, .14);
+  --color-badge-warn: #ffc857;
+  --color-badge-next-border: rgba(183, 156, 255, .45);
+  --color-badge-next-bg: rgba(139, 92, 246, .18);
+  --color-badge-next: #b79cff;
+  --color-deck-review: #ffc857;
+  --color-deck-review-glow: rgba(245, 158, 11, .18);
+  --color-deck-next: #b79cff;
+  --color-deck-next-glow: rgba(139, 92, 246, .18);
+
+  --color-code-bg: #1a150d;
+  --color-code-text: #d8c9a8;
+  --overlay-scrim: rgba(0, 0, 0, .62);
+
+  /* ── 品牌 ── */
+  --brand-mark-from: #ffb000;
+  --brand-mark-to: #8a5f00;
+  --brand-shadow: rgba(255, 176, 0, .15);
+
+  /* ── 报告英雄卡（报告页另有 .phosphor 覆盖，这里兜底）── */
+  --report-hero-border: var(--phosphor-line);
+  --report-hero-glow: rgba(255, 176, 0, .12);
+  --report-hero-bg-from: var(--phosphor-subtle);
+  --report-hero-bg-to: var(--phosphor-bg);
+  --report-hero-shadow: rgba(0, 0, 0, .6);
+  --report-hero-texture: rgba(255, 176, 0, .06);
+
+  --radius-sm: 0;
+  --radius-card: 0;
+  --radius-card-lg: 0;
+  --radius-pill: 0;
+  --shadow-card: 0 10px 30px -8px rgba(0, 0, 0, .6), 0 2px 6px -1px rgba(0, 0, 0, .4);
+  --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, .5), 0 12px 32px rgba(0, 0, 0, .55);
+  --shadow-modal: 0 12px 48px rgba(0, 0, 0, .7);
+  --shadow-card-sm: 0 2px 8px rgba(0, 0, 0, .5);
+  --shadow-nav: 0 15px 32px -13px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .45);
+  --shadow-bottom-nav: 0 10px 34px rgba(0, 0, 0, .55), 0 1px 3px rgba(0, 0, 0, .4);
+  --shadow-deck: 0 20px 45px -15px rgba(0, 0, 0, .7), 0 4px 12px -2px rgba(0, 0, 0, .5);
+  --shadow-deck-incoming: 0 24px 50px -12px rgba(0, 0, 0, .8), 0 6px 16px -2px rgba(0, 0, 0, .55);
+
+  --font-sans: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono: var(--font-sans);
+
+  /* 整页底：深色 + 点阵氛围（扫描线会吃掉标记细纹理，200% 缩放下更糟） */
+  background-color: var(--phosphor-bg);
+  background-image: radial-gradient(circle at 1px 1px, #ffb0001f 1px, transparent 0);
+  background-size: 16px 16px;
+  color: var(--phosphor-ink);
+}
+
+/* body 自己那层浅色底会让整体偏亮，深色主题下交给 html 承担 */
+html[data-theme="phosphor"] body {
+  background: transparent;
+}
+
+/* 报告页容器：背景/纹理已上移到 html，这里只留内边距，避免双层重绘 */
+.phosphor {
+  padding: 20px 16px 24px;
+  color: var(--phosphor-ink);
+}
+
+/* 窄屏少给一点内边距：容器本身已有留白，这里再叠一层会把判定带挤成两列以下。 */
+@media (max-width: 640px) {
+  .phosphor { padding: 16px 12px 20px; }
+}
+
+/* 状态变化硬切换，不做缓动 —— 这是这套调性的手感，也是 200% 缩放下的安全选择。 */
+html[data-theme="phosphor"] *,
+html[data-theme="phosphor"] *::before,
+html[data-theme="phosphor"] *::after {
+  transition: none;
+}
+
+.phosphor .apple-card,
+.phosphor .live-issue-list,
+.phosphor .live-report-score,
+.phosphor .live-next-card {
+  border: 1px solid var(--phosphor-line);
+  background: var(--phosphor-surface);
+  box-shadow: none;
+}
+
+.phosphor .live-report-score::after { content: none; }
+.phosphor .live-report-score .live-eyebrow,
+.phosphor .arena-scoreline + p,
+.phosphor .arena-scoreline__task { color: var(--phosphor-ink-soft); }
+.phosphor .arena-scoreline strong { color: var(--phosphor-ink); }
+.phosphor .live-issue > summary:active { background: var(--color-bg-subtle); }
+.phosphor .live-footer-links button,
+.phosphor .live-footer-links a { border-color: var(--phosphor-line); background: transparent; }
+.phosphor .apple-btn { border-color: var(--phosphor-ink); background: transparent; color: var(--phosphor-ink); }
+.phosphor .apple-btn--primary { background: var(--phosphor-ink); color: var(--phosphor-bg); }
+.phosphor :focus-visible { outline: 2px solid var(--phosphor-ink); outline-offset: 2px; }
+
+.assertion-mark { display: block; flex: none; }
+
+/* ── 判定带 ───────────────────────────────────────── */
+
+.verdict-strip {
+  display: grid;
+  gap: 12px;
+  padding: 14px 12px;
+  border: 1px solid var(--phosphor-line);
+  background: var(--phosphor-surface);
+}
+
+.verdict-strip__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--phosphor-ink-soft);
+}
+
+.verdict-strip__cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.verdict-cell {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 6px;
+  border: 1px solid var(--phosphor-line);
+  background: transparent;
+  color: var(--phosphor-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.verdict-cell__tag { font-size: 11px; letter-spacing: 0.06em; color: var(--phosphor-ink-soft); }
+.verdict-cell__label { font-size: 12px; line-height: 1.3; text-align: center; }
+
+/* 选中＝反色。层级只靠反色，不靠字号——标记在这里换成底色，四态关系不变。 */
+.verdict-cell.is-selected {
+  background: var(--phosphor-ink);
+  color: var(--phosphor-bg);
+  --mark-ink: var(--phosphor-bg);
+}
+.verdict-cell.is-selected .verdict-cell__tag { color: var(--phosphor-bg); }
+
+.verdict-strip__detail {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--phosphor-line);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--phosphor-ink-soft);
+}
+
+.verdict-strip__title { color: var(--phosphor-ink); }
+.verdict-strip__title span { color: var(--phosphor-ink-soft); }
+
+/* ── 桌面：仪表盘放宽、正文保持阅读宽度 ────────────────
+ *
+ * 报告页是「上面宽、下面窄」的两段式：
+ *   - 判定带 + 分数卡是横读的仪表盘，桌面放宽到 960，五条断言一排铺开；
+ *   - 明细（未通过 / 没跑完 / 证据不足）是纵读的文章，收窄回 720（中文
+ *     正文 44 字/行，落在 35–50 的舒适区上沿）。
+ * 两段之间用一条磷光线分隔，把「不是没对齐，是层级不同」说清楚。
+ *
+ * 只在侧边栏左移的同一断点（≥1001px）生效；手机/平板布局一行不动。
+ * 回滚 = 删掉这一段。 */
+@media (min-width: 1001px) {
+  /* 必须带 :not(.live-dashboard) 才能压过 experience.css 的 720（特异性 (0,4,0)） */
+  .live-stack.phosphor:not(.live-dashboard) {
+    max-width: 960px;
+  }
+
+  .phosphor .live-report-score {
+    /* 分数卡随仪表盘一起放宽，和判定带同一宽度档 */
+    width: 100%;
+  }
+
+  .phosphor .live-report-section {
+    max-width: 720px;
+    padding-top: 20px;
+    margin-top: 4px;
+    border-top: 1px solid var(--phosphor-line);
+  }
+}
+
+/* ── 打印：整套翻成白底黑墨，四态只靠几何 ───────────── */
+
+@media print {
+  /* 打印一律白底黑墨：整套令牌翻回浅色，否则深底深字印出来是空白 */
+  html[data-theme="phosphor"] {
+    --phosphor-bg: #ffffff;
+    --phosphor-surface: #ffffff;
+    --phosphor-subtle: #ffffff;
+    --phosphor-subtle-2: #ffffff;
+    --phosphor-ink: #000000;
+    --phosphor-ink-soft: #333333;
+    --phosphor-ink-dim: #333333;
+    --phosphor-ink-faint: #555555;
+    --phosphor-line: #999999;
+    --phosphor-line-soft: #bbbbbb;
+    --phosphor-line-faint: #dddddd;
+
+    --color-bg-primary: #ffffff;
+    --color-bg-secondary: #ffffff;
+    --color-bg-elevated: #ffffff;
+    --color-bg-subtle: #ffffff;
+    --color-bg-input: #ffffff;
+    --color-bg-glass: #ffffff;
+    --color-bg-glass-white: #ffffff;
+    --color-bg-glass-panel: #ffffff;
+    --color-bg-elevated-translucent: #ffffff;
+    --color-bg-glass-chip: #ffffff;
+    --color-bg-glass-button: #ffffff;
+    --color-bg-footer-link: #ffffff;
+    --color-bg-action: #ffffff;
+    --color-bg-action-hover: #ffffff;
+    --color-bg-action-quiet: #ffffff;
+    --color-bg-hover-soft: #ffffff;
+    --color-bg-media: #ffffff;
+    --color-bg-callout: #ffffff;
+    --color-bg-selected: #ffffff;
+    --color-bg-card-grad: #ffffff;
+    --color-bg-notice: #ffffff;
+    --color-bg-body-glow: transparent;
+
+    --color-text-primary: #000000;
+    --color-text-secondary: #333333;
+    --color-text-tertiary: #333333;
+    --color-text-muted: #333333;
+    --color-text-quiet: #555555;
+    --color-text-strong: #000000;
+    --color-text-dot-idle: #999999;
+    --color-text-inverse: #ffffff;
+    --color-text-on-dark-soft: #333333;
+    --color-text-on-dark: #000000;
+
+    --color-border-hairline: #999999;
+    --color-border-subtle: #dddddd;
+    --color-border-soft: #999999;
+    --color-border-nav: #999999;
+    --color-border-list: #999999;
+    --color-border-control: #999999;
+    --color-border-action: #999999;
+    --color-border-callout: #bbbbbb;
+    --color-border-notice: #bbbbbb;
+    --color-border-media: #dddddd;
+    --color-border-chip: #999999;
+    --color-border-glass: #999999;
+    --color-border-dot: #bbbbbb;
+
+    --color-accent: #000000;
+    --color-accent-hover: #000000;
+    --color-accent-active: #000000;
+    --color-accent-soft: #ffffff;
+
+    --color-status-pass: #000000;
+    --color-status-pass-bg: transparent;
+    --color-status-fail: #000000;
+    --color-status-fail-bg: transparent;
+    --color-status-blocked: #000000;
+    --color-status-blocked-bg: transparent;
+    --color-status-unscored: #000000;
+    --color-status-unscored-bg: transparent;
+    --color-status-warn: #000000;
+    --color-status-warn-bg: transparent;
+
+    --color-badge-info-border: #999999;
+    --color-badge-info: #000000;
+    --color-badge-pass-border: #999999;
+    --color-badge-pass-bg: transparent;
+    --color-badge-pass: #000000;
+    --color-badge-warn-border: #999999;
+    --color-badge-warn-bg: transparent;
+    --color-badge-warn: #000000;
+    --color-badge-next-border: #999999;
+    --color-badge-next-bg: transparent;
+    --color-badge-next: #000000;
+    --color-deck-review: #000000;
+    --color-deck-next: #000000;
+    --color-code-bg: #ffffff;
+    --color-code-text: #000000;
+
+    --brand-mark-from: #ffffff;
+    --brand-mark-to: #ffffff;
+    --brand-shadow: none;
+
+    --shadow-card: none;
+    --shadow-card-hover: none;
+    --shadow-modal: none;
+    --shadow-card-sm: none;
+    --shadow-nav: none;
+    --shadow-bottom-nav: none;
+    --shadow-deck: none;
+    --shadow-deck-incoming: none;
+
+    padding: 0;
+    background: #ffffff;
+    background-image: none;
+    color: #000000;
+  }
+  /* 反色选中在打印时没有背景色可依赖，会变成黑字压白底——必须显式翻回来。 */
+  .phosphor .verdict-cell.is-selected {
+    background: transparent;
+    color: #000000;
+    --mark-ink: #000000;
+  }
+  .phosphor .verdict-cell.is-selected .verdict-cell__tag { color: #333333; }
+
+  /* 分数英雄卡：屏上靠"深底白字"，打印丢背景色后会变成白底白字。
+     这里强制白底黑墨，且不依赖任何 background-color。 */
+  .live-report-score {
+    background: #ffffff !important;
+    border-color: #999999 !important;
+    box-shadow: none !important;
+    color: #000000 !important;
+  }
+  .live-report-score::after { content: none !important; }
+  .live-report-score * { color: #000000 !important; }
+  .live-report-score .live-eyebrow,
+  .live-report-score p { color: #333333 !important; }
+}

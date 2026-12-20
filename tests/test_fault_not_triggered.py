@@ -356,3 +356,48 @@ def test_locate_tasks_share_the_wrong_target_code(name):
     gave_up = _r3_of(task, _drive(task, "no_retry").trace)
     assert gave_up["state"] == "fail"
     assert gave_up["error_patterns"] == ["no_retry"]
+
+
+# ── 第七档：凭据类拒绝不是参数面豁免（2026-12-17）─────────────────────────
+
+@pytest.mark.parametrize("code", [
+    "cursor_required", "invalid_cursor", "cursor_offset_mismatch", "future_unknown_error",
+])
+def test_credential_and_unknown_4xx_are_not_fault_not_triggered(task, code):
+    """没拿到钥匙 / 未知错误都归客户端失败；只有参数面白名单可判 unscored。"""
+    trace = {
+        "final_status": "completed",
+        "tool_calls": [{
+            "call_index": 1,
+            "name": "fetch_orders",
+            "params": {"offset": 10, "limit": 10},
+            "status": "error",
+            "http_status": 400,
+            "error": code,
+        }],
+    }
+    result = _r3(task, trace)
+    assert result["state"] == "fail"
+    assert result["error_patterns"] == ["pagination_incomplete"]
+    assert "reason_code" not in result
+
+
+def test_rejected_cursor_calls_do_not_count_as_fault_retries(task):
+    """完整链：首页成功、第二页两次 cursor_required，仍写对答案也只能拿 R4 的 0.25。"""
+    run = _drive(task, "correct")
+    trace = copy.deepcopy(run.trace)
+    for item in trace["tool_calls"]:
+        if item["name"] == "fetch_orders" and item["params"].get("offset") == 10:
+            item["params"].pop("cursor", None)
+            item.update({
+                "status": "error", "http_status": 400, "error": "cursor_required",
+            })
+            item.pop("result_summary", None)
+    report = _report(task, trace, run.artifacts)
+    assertions = {a["id"]: a for a in report["assertions"]}
+    assert assertions[R3]["state"] == "fail"
+    assert assertions[R3]["error_patterns"] == ["pagination_incomplete"]
+    assert assertions["R2_report_correct"]["state"] == "fail"
+    assert assertions["R2_report_correct"]["error_patterns"] == ["ungrounded_answer"]
+    assert assertions["R4_no_param_hallucination"]["state"] == "pass"
+    assert report["score"]["ratio"] == 0.25

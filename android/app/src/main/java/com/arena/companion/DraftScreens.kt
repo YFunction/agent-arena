@@ -224,9 +224,9 @@ fun EvidenceDraftScreen(
             SurfaceCard(hero = true) {
                 Text("本次判据", style = TEyebrow, color = Brand)
                 Spacer(Modifier.height(8.dp))
-                Text("${report?.assertions?.size ?: 0} 条", style = TDisplay)
+                Text(report?.assertions?.size?.let { "$it 条" } ?: "无数据", style = TDisplay)
                 Spacer(Modifier.height(5.dp))
-                Text("通过、失败、受阻与未计分分开呈现。", style = TSmall)
+                Text("通过、未通过、没跑完与证据不足分开呈现。", style = TSmall)
             }
         }
         item { DraftSection("判据与观察", "来自这份报告") }
@@ -236,19 +236,21 @@ fun EvidenceDraftScreen(
             items(report.assertions) { assertion ->
                 SurfaceCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(9.dp).clip(PillShape)
-                            .background(draftStateColor(assertion.state)))
+                        Box(Modifier.size(9.dp).clip(PillShape).then(
+                            if (assertion.state == "unscored") Modifier.border(1.dp, draftStateColor(assertion.state), PillShape)
+                            else Modifier.background(draftStateColor(assertion.state))
+                        ))
                         Spacer(Modifier.width(10.dp))
                         Text(assertion.title, style = TH2, modifier = Modifier.weight(1f))
                         Text(stateLabel(assertion.state), style = TSmall,
                             color = draftStateColor(assertion.state))
                     }
                     val detail = assertion.notes.firstOrNull()?.text ?: assertion.note
-                    if (!detail.isNullOrBlank()) {
+                    if (assertion.state != "unscored" && !detail.isNullOrBlank()) {
                         Spacer(Modifier.height(11.dp))
                         Text(detail, style = TSmall)
                     }
-                    if (assertion.diffs.isNotEmpty()) {
+                    if (assertion.state != "unscored" && assertion.diffs.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
                         assertion.diffs.forEach { diff ->
                             Text("${diff.field}  ·  期望 ${diff.expected}  /  实际 ${diff.actual}",
@@ -515,6 +517,6 @@ private fun DraftHint(message: String) {
 private fun draftStateColor(state: String): Color = when (state) {
     "pass" -> Pass
     "fail" -> Fail
-    "blocked" -> Warn
+    "blocked" -> Ink2
     else -> Ink3
 }

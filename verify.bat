@@ -18,6 +18,9 @@ rem Encoding note: this file is ASCII-only and every check it calls prints ASCII
 rem   cmd.exe parses UTF-8 CJK bytes as GBK and can even turn them into redirections.
 
 cd /d "%~dp0"
+rem Keep Python's child output and subprocess text decoding on the same UTF-8 codec.
+set PYTHONIOENCODING=
+set PYTHONUTF8=1
 
 rem Unattended mode: no trailing pause, and the exit code carries the verdict.
 rem Why it exists: without it this script cannot be run by CI or by another script

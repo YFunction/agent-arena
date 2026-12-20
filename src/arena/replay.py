@@ -44,6 +44,7 @@ if str(_SRC) not in sys.path:  # pragma: no cover - 只在脚本模式生效
     sys.path.insert(0, str(_SRC))
 
 from arena import mock_tools as mt  # noqa: E402
+from arena import session_variation as sv  # noqa: E402
 from arena.derivation import derive, load_rule  # noqa: E402
 
 
@@ -152,19 +153,31 @@ def _checked_order(calls: list) -> list[dict]:
     return sorted(calls, key=lambda c: c["call_index"])
 
 
+def _reject_variation(task: dict) -> None:
+    """随机题（session_variation）不支持按账本重放：账本里没有会话种子。"""
+    if sv.has_variation(task):
+        raise ReplayError(
+            f"任务 {task.get('task_id')!r} 的数据每会话随机（session_variation），"
+            "账本里没有种子，无法重建同一会话的数据；不能按静态任务重放（会得到假绿）"
+        )
+
+
 def replay(task: dict, calls: list[dict]) -> list[tuple[int, dict]]:
     """在**新服务**上按原顺序重放，返回每条 (status, body)。
 
     不开端口：`HTTPServer.shutdown()` 在没起过 `serve_forever` 时会永久阻塞，
     重放不需要 HTTP 层，也就不该为了对称去开一个（`test_replay_premise.py` 踩过）。
     """
+    _reject_variation(task)
     svc = mt.MockToolService(task)
     svc.reset()
+    svc.prime_replay(calls)
     return [svc.call(c["name"], c["params"]) for c in calls]
 
 
 def rows_from_calls(task: dict, calls: list[dict]) -> Rows:
     """重放并拼行：只取成功页，失败页记进 `skipped`（见模块文档第 2 条）。"""
+    _reject_variation(task)
     calls = _checked_order(calls)
     sources = row_sources(task)
     tool, key = next(iter(sources.items()))

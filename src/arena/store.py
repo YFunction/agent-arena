@@ -70,7 +70,7 @@ VOCAB_PATH = ROOT / "docs" / "error-patterns-v0.yaml"
 # 以前写着"写完把这段文字发回给我"，却没有任何地方能收：文本只在浏览器里，
 # 关掉就没了。表里存的是**原文**，不存分数：复述不给分（没有第二真相源），
 # 它的用途是给人看，而不是喂掌握度。
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 15
 
 # 迁移步骤表：按版本号逐级升。写成数据而不是一串 if，是为了加 v4 时只加一行，
 # 以及让"从这个版本升到那个版本要跑哪几步"能被测试逐一覆盖。
@@ -358,31 +358,6 @@ CREATE INDEX IF NOT EXISTS idx_recalls_user ON recalls(user_id, updated_at DESC)
 """
 
 SCHEMA_SQL_V11 = """
--- 一次报告或一条复习项只能领一条后续做题链接。来源与新会话同库提交，
--- 刷新/重试请求不会制造第二份作答，也能追查这次练习从哪里来。
-CREATE TABLE IF NOT EXISTS practice_links (
-    origin_token        TEXT NOT NULL REFERENCES sessions(token),
-    source_key          TEXT NOT NULL,
-    child_token         TEXT NOT NULL UNIQUE REFERENCES sessions(token),
-    source_submission_id TEXT REFERENCES submissions(submission_id),
-    review_id           TEXT UNIQUE REFERENCES review_items(review_id),
-    created_at          TEXT NOT NULL,
-    PRIMARY KEY (origin_token, source_key)
-);
-"""
-
-SCHEMA_SQL_V12 = """
--- 提示文本在领取时快照，任务作者日后修订文案也不会改写学习者当时看到的内容。
-CREATE TABLE IF NOT EXISTS session_hints (
-    token       TEXT NOT NULL REFERENCES sessions(token),
-    level       INTEGER NOT NULL CHECK (level BETWEEN 1 AND 3),
-    text        TEXT NOT NULL,
-    revealed_at TEXT NOT NULL,
-    PRIMARY KEY (token, level)
-);
-"""
-
-SCHEMA_SQL_V13 = """
 -- 「某人的某个技能什么时候要用」（B-09b ①）。四因子里唯一没有数据的那个，这是它的家。
 --
 -- **为什么不是 `tasks.deadline`**：`tasks` 是全局表（同一道题所有学习者共享一行），
@@ -411,9 +386,66 @@ CREATE INDEX IF NOT EXISTS idx_user_skill_deadlines_due
     ON user_skill_deadlines(user_id, skill_id, due);
 """
 
+SCHEMA_SQL_V12 = """
+-- 一次报告或一条复习项只能领一条后续做题链接。来源与新会话同库提交，
+-- 刷新/重试请求不会制造第二份作答，也能追查这次练习从哪里来。
+CREATE TABLE IF NOT EXISTS practice_links (
+    origin_token        TEXT NOT NULL REFERENCES sessions(token),
+    source_key          TEXT NOT NULL,
+    child_token         TEXT NOT NULL UNIQUE REFERENCES sessions(token),
+    source_submission_id TEXT REFERENCES submissions(submission_id),
+    review_id           TEXT UNIQUE REFERENCES review_items(review_id),
+    created_at          TEXT NOT NULL,
+    PRIMARY KEY (origin_token, source_key)
+);
+"""
+
+SCHEMA_SQL_V13 = """
+-- 提示文本在领取时快照，任务作者日后修订文案也不会改写学习者当时看到的内容。
+CREATE TABLE IF NOT EXISTS session_hints (
+    token       TEXT NOT NULL REFERENCES sessions(token),
+    level       INTEGER NOT NULL CHECK (level BETWEEN 1 AND 3),
+    text        TEXT NOT NULL,
+    revealed_at TEXT NOT NULL,
+    PRIMARY KEY (token, level)
+);
+"""
+
+SCHEMA_SQL_V14 = """
+-- 账号（2026-12-17）：名单 + 初始口令的登录页。口令只存 scrypt 哈希，不存明文。
+CREATE TABLE IF NOT EXISTS user_accounts (
+    user_id       TEXT PRIMARY KEY REFERENCES users(user_id),
+    username      TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+
+-- 登录态（服务器可撤销）：cookie 里放 token，退出/改密码就删行。
+CREATE TABLE IF NOT EXISTS login_sessions (
+    token      TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(user_id),
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_sessions_user ON login_sessions(user_id);
+"""
+
+SCHEMA_SQL_V15 = """
+-- 每会话随机种子（2026-12-18，内容链代表题 chn-001）：`session_variation` 任务的
+-- 数据与期望由这个种子决定。种子只在服务端，不跟会话 token 走（token 在地址栏里）。
+-- 单独一张表而不是给 sessions 加列：现有迁移对账按表名认缺表。
+CREATE TABLE IF NOT EXISTS session_seeds (
+    token      TEXT PRIMARY KEY REFERENCES sessions(token),
+    seed       TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
 SCHEMA_SQL = (SCHEMA_SQL_V1 + SCHEMA_SQL_V2 + SCHEMA_SQL_V3 + SCHEMA_SQL_V5
               + SCHEMA_SQL_V6 + SCHEMA_SQL_V7 + SCHEMA_SQL_V8 + SCHEMA_SQL_V10
-              + SCHEMA_SQL_V11 + SCHEMA_SQL_V12 + SCHEMA_SQL_V13)
+              + SCHEMA_SQL_V11 + SCHEMA_SQL_V12 + SCHEMA_SQL_V13 + SCHEMA_SQL_V14
+              + SCHEMA_SQL_V15)
 
 
 def _ensure_artifacts_column(conn: sqlite3.Connection) -> None:
@@ -463,9 +495,13 @@ MIGRATION_STEPS: dict[int, tuple[Any, tuple[str, ...]]] = {
     8: (SCHEMA_SQL_V8, ("sessions", "session_calls")),
     9: (_ensure_scoring_version_column, ("submissions.scoring_version",)),
     10: (SCHEMA_SQL_V10, ("recalls",)),
-    11: (SCHEMA_SQL_V11, ("practice_links",)),
-    12: (SCHEMA_SQL_V12, ("session_hints",)),
-    13: (SCHEMA_SQL_V13, ("user_skill_deadlines",)),
+    # 11 归 A 线：user_skill_deadlines（2026-12-03 上游 main）。
+    # B 线的两张表顺延到 12/13，避免同一个版本号在两线表示不同表。
+    11: (SCHEMA_SQL_V11, ("user_skill_deadlines",)),
+    12: (SCHEMA_SQL_V12, ("practice_links",)),
+    13: (SCHEMA_SQL_V13, ("session_hints",)),
+    14: (SCHEMA_SQL_V14, ("user_accounts", "login_sessions")),
+    15: (SCHEMA_SQL_V15, ("session_seeds",)),
 }
 
 
@@ -476,6 +512,30 @@ def _apply_step(conn: sqlite3.Connection, step: int) -> None:
         action(conn)
     else:
         conn.executescript(action)
+
+
+def _reconcile_legacy_b_layout(conn: sqlite3.Connection, current: int) -> list[str]:
+    """按磁盘上的表名修复双轨旧库，版本号已到但相应表缺失的情况。
+
+    2026-12-03 的合并（687c2e6）曾把 A 线的 `user_skill_deadlines` 从 v11 挪到
+    v13，把 v11/v12 让给 `practice_links` / `session_hints`。另有 A 线 v11 库
+    被旧 B 线代码升到 v13 后缺 `practice_links` 的交叉路径。只检查版本号会漏表；
+    对已记录的步骤逐一核对真实表名，缺哪张就只补哪张。未到的版本仍交给正常迁移。
+    """
+    if current < 11:
+        return []
+    names = {str(row[0]) for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    )}
+    added = []
+    for step in range(11, min(current, SCHEMA_VERSION) + 1):
+        missing = [t for t in MIGRATION_STEPS[step][1] if t not in names]
+        if missing:
+            _apply_step(conn, step)
+            added.extend(missing)
+            names.update(missing)
+    return added
+
 
 # 需要 JSON 编解码的列：写库前 dumps，读库后 loads（NULL 保持 NULL，不转成空数组）。
 JSON_COLUMNS = {
@@ -621,8 +681,11 @@ def migrate(conn: sqlite3.Connection, *, target: int = SCHEMA_VERSION) -> dict:
         raise StoreError(
             f"库版本 {current} 高于目标 {target}——拒绝降级，先确认是不是用旧代码开了新库"
         )
+    # 先按真实表名对账，再按版本号补步骤。B 线旧库可能版本号已经是 11/12/13，
+    # 但缺 A 线 v11 的 deadlines；只靠版本号永远补不到它。
+    reconciled = _reconcile_legacy_b_layout(conn, current)
     if current == target:
-        return {"from": current, "to": target, "added_tables": [], "backfilled": 0}
+        return {"from": current, "to": target, "added_tables": reconciled, "backfilled": 0}
 
     applied: list[int] = []
     with conn:
@@ -653,7 +716,7 @@ def migrate(conn: sqlite3.Connection, *, target: int = SCHEMA_VERSION) -> dict:
     return {
         "from": current,
         "to": target,
-        "added_tables": [t for step in applied for t in MIGRATION_STEPS[step][1]],
+        "added_tables": reconciled + [t for step in applied for t in MIGRATION_STEPS[step][1]],
         "backfilled": backfilled,
     }
 
@@ -1805,6 +1868,22 @@ def effective_report(conn: sqlite3.Connection, submission_id: str) -> dict:
 def effective_ratio(conn: sqlite3.Connection, submission_id: str) -> float:
     """这份作答当前生效的分数（`score.ratio`）。原始分数仍看 `submissions.assert_score`。"""
     return float(_require(effective_report(conn, submission_id), "score", "ratio"))
+
+
+def effective_passed(conn: sqlite3.Connection, submission_id: str) -> bool:
+    """这份作答当前生效的**通过**判定：满分且判定可信。
+
+    两层缺一不可（2026-12-16 外部裁判后的「分数分层」）：
+      · 产物对：`score.ratio >= 1.0`；
+      · 判定可信：`verification.counts_as_pass` 不为 false。参考结果（自报未对账 /
+        时序矛盾 / 轨迹与故障位不符）即使满分也不算通过。
+    旧报告没有 `verification` 块时按旧口径（只判分数），不追溯。
+    """
+    report = effective_report(conn, submission_id)
+    verification = report.get("verification")
+    if isinstance(verification, dict) and verification.get("counts_as_pass") is False:
+        return False
+    return float(_require(report, "score", "ratio")) >= 1.0
 
 
 

@@ -1,6 +1,15 @@
 # 数据模型 v0.1（M-1 第 2 步）
 
-> 状态：**v0.8（2026-12-03 / B-09b ①：本仓库 `SCHEMA_VERSION` 12→13。新增第十八张表
+> 状态：**v0.11（2026-12-18 / 内容链代表题：`SCHEMA_VERSION` 14→15。新增第二十一张表
+> `session_seeds`（每会话随机种子，供 `session_variation` 任务生成数据与期望；见 §2 末节）。
+> 只加表，旧表一个字段没动、没删；未声明 `session_variation` 的 36 题不写种子行、行为不变。
+> 上一版：**v0.10（2026-12-17 / 登录页：`SCHEMA_VERSION` 13→14。新增第十九、二十张表
+> `user_accounts`（账号 + scrypt 口令哈希）与 `login_sessions`（服务端可撤销的登录态），
+> 见 §2 末两节。只加表，旧表一个字段没动、没删；token 链接与 `/tools/` 那条线不受影响。
+> 上一版：**v0.9（2026-12-08 / 双轨 schema 编号对账。`SCHEMA_VERSION` 13：v11 = `user_skill_deadlines`
+> （A 线，见 §5.9），v12 = `practice_links`，v13 = `session_hints`。双轨旧库若版本号已到、
+> 对应表却缺失，由 `store._reconcile_legacy_b_layout()` 按真实表名补齐；迁移仍是单向。
+> 上一版：**v0.8（2026-12-03 / B-09b ①：`SCHEMA_VERSION` 12→13。新增第十八张表
 > `user_skill_deadlines`（每人每技能的截止，见 §5.9）。旧表一个字段没动、没删；
 > 排程的截止因子从「只有接口、没有数据」变成「有表、但录入口未做 ⇒ 真实库通常仍是 0 行」。
 > 上一版：**v0.7（2026-11-17 / round-101：`SCHEMA_VERSION` 5→6。新增第十一张表
@@ -134,12 +143,15 @@
 
 ## 2. 运行时实体（2026-11-06 拍板采纳）
 
-> **结构补记（2026-12-02，SQLite v11）**：新增 `practice_links`，见下方
+> **结构补记（2026-12-02，SQLite v12）**：新增 `practice_links`，见下方
 > PracticeLink。它只记录“从哪份会话/复习项领取了哪道题”，不存成绩，也不改变
 > `Submission`、`ReviewItem` 或掌握度的判定口径。旧库由 `store.migrate()` 从 v10 增量升级。
-> 同日 v12 新增 `session_hints`：每个会话每级提示只领取一次，保存当时看到的文字快照。
+> 同日 v13 新增 `session_hints`：每个会话每级提示只领取一次，保存当时看到的文字快照。
+> 2026-12-17（v14）新增 `user_accounts` / `login_sessions`：登录页的账号与服务端登录态。
+> 2026-12-18（v15）新增 `session_seeds`：每会话随机种子（内容链代表题 chn-001；仅声明
+> `session_variation` 的任务写行）。
 
-### PracticeLink（练习来源，v11）
+### PracticeLink（练习来源，v12）
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -154,7 +166,7 @@
 领取不推进 FSRS、不修改掌握度，也不把复习项标为完成。未来其他来源种类须升结构版本
 或增加受约束的字段，不能把任意字符串直接当作有效来源。
 
-### SessionHint（提示领取，v12）
+### SessionHint（提示领取，v13）
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -415,7 +427,7 @@
 
 | 因子（优先级由高到低） | 来源 | 现状 |
 |---|---|---|
-| 项目截止 | `user_skill_deadlines`（本仓库 v13，见 §5.9），取 `MIN(due)` | 有表、**通常为空**：录入口未做 ⇒ 真实库多为 0 行 ⇒ 实际仍**弃权** |
+| 项目截止 | `user_skill_deadlines`（v11（A 线），见 §5.9），取 `MIN(due)` | 有表、**通常为空**：录入口未做 ⇒ 真实库多为 0 行 ⇒ 实际仍**弃权** |
 | 遗忘风险 `1-R` | py-fsrs `get_card_retrievability(card, at)` | 有。`stability is None`（未复习过的卡）记 `None`，**不用 py-fsrs 的 0.0**——那会把"还没开始"说成"已经忘完" |
 | 错误热度 | `submissions.detected_patterns` × `error_patterns.mapped_skill_ids`，近 7 天 | 有。按**提交**计数：一份提交同时踩两个同类错，对该技能只算 1 次 |
 | 掌握度缺口 `1-P` | `mastery.replay()`（`submissions.diagnosis`） | 有。排程只要"此刻的 P"，走重放、不读快照表（避免把缓存当权威）；v2 已有 `mastery_snapshots` 缓存，但本层刻意不用 |
@@ -439,7 +451,7 @@
 要"改不了"需要服务端 append-only + 身份认证，等 B-10 有前端之后再定表。
 **禁止**在对外材料里说"四因子排程已实现"——准确说法是「四因子框架、三因子已接入数据、
 截止因子留接口并会显式弃权」。
-> 2026-12-03 补：截止有了表（`user_skill_deadlines`，本仓库 v13，见 §5.9），但**录入口未做**，
+> 2026-12-03 补：截止有了表（`user_skill_deadlines`，v11（A 线），见 §5.9），但**录入口未做**，
 > 真实库通常仍是 0 行 ⇒ **仍显式弃权**。对外那句话不用改：「接口在、数据没有」依然成立。
 
 ### 5.4 ArbitrationEntry（v3 / B-04b：judge 双评不一致时的人工待办）
@@ -632,7 +644,7 @@
 缺的是"复核日期"——这一条不补，理由是：名单是**空的或一条**，且每次跑测试都会被执行到，
 加日期字段只会变成另一个没人看的数（B-09c 那类需要数据的标定才值得引入期限）。
 
-### 5.9 UserSkillDeadline（本仓库 v13 / B-09b ①：某人某技能什么时候要用）
+### 5.9 UserSkillDeadline（v11（A 线） / B-09b ①：某人某技能什么时候要用）
 
 **为什么单开一节**：排程的四个因子里，「项目截止」一直处于弃权状态——不是判断难，
 是**没地方存**（此前 `SCHEMA_SQL` 里没有任何截止字段，也没有项目/日程实体）。
@@ -681,6 +693,47 @@
 截止因子照旧弃权——**表存在不等于数据存在**，对外措辞仍按
 「四因子框架、三因子已接数据、截止留接口」说。
 
+### UserAccount（账号，v14）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| user_id | TEXT PK FK→User | 与 `users.user_id` 同一人；默认等于规范化后的登录名 |
+| username | TEXT UNIQUE | 登录名（小写规范化；不区分大小写） |
+| password_hash | TEXT | `scrypt$n$r$p$salt$hash`，不存明文 |
+| created_at / updated_at | DATETIME | 开通 / 最近改口令 |
+
+账号是"登录页"的人机身份；学习记录仍以 `user_id` 归并。没有账号的老用户（如 `preview`）
+照旧可用 token 链接访问，登录页与 token 路是并行的。
+
+### LoginSession（登录态，v14）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| token | TEXT PK | 浏览器 cookie（`arena_login`，HttpOnly + SameSite=Lax）里的随机串 |
+| user_id | TEXT FK→User | 这个登录态属于谁 |
+| created_at / expires_at | DATETIME | 默认 30 天；过期在读取时顺手删除 |
+
+退出登录删一行、改密码删该用户全部行——服务端可撤销，不是"签名 cookie 知道密钥就能伪造"。
+登录成功后服务端把用户换成他的工作台链接（最近一次交卷所在的那条会话；没交过卷取最近开的会话；
+一条会话都没有就用默认题补开一条），303 到 `/s/<token>/app`。2026-12-18 前取的是「最早一条」，
+导致后来在别的会话里交过卷的人重新登录后，首页「上次」还是第一道题的旧报告。
+
+### SessionSeed（每会话随机种子，v15）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| token | TEXT PK FK→Session | 哪个会话；一条会话最多一个种子 |
+| seed | TEXT | 32 位十六进制随机串（`secrets.token_hex(16)`）；只存服务端，不进 URL/token/题面 |
+| created_at | DATETIME | 建会话时写入（与 `sessions` 同一笔事务） |
+
+**为什么单独一张表**：现有迁移对账按表名认缺表（`ALTER TABLE sessions ADD COLUMN` 不在
+对账范围内），单独建表才能被 v15 迁移补齐。**谁写谁读**：`hosting` 建会话时写；
+`MockToolService(task, seed=...)` 与 `hosting.grade` 读同一把种子生成/判分。
+**边界**：仅声明了 `session_variation` 的任务（当前 `chn-001-return-review`）才有行；
+`prepare` 只接受 `provenance=session_ledger` 且带 `session_context.seed` 的提交——自报入口
+（HTTP `POST /submissions`）拒绝 `session_context`，无种子打随机题返回 422
+`session_ledger_required`；重评与重放/日志校验对随机题明确拒绝（库里不存可供重放的种子副本）。
+
 ## 3. 关系一览
 
 ```
@@ -689,7 +742,9 @@ User ──1:N── Submission ──N:1── Task ──N:1── Skill（pri
   │                ├─ 1:0..1 ── Recall（复述原文，不参与任何评分）
   │                └─ source_submission_id ←─────┼── ReviewItem ──N:1── Skill
   └──1:N── UserSkillState ──N:1── Skill          └── ErrorPattern ──N:N── Skill（mapped_skill_ids）
-  └──1:N── UserSkillDeadline ──N:1── Skill（每人每技能的截止，本仓库 v13 / B-09b）
+  └──1:N── UserSkillDeadline ──N:1── Skill（每人每技能的截止，v11（A 线） / B-09b）
+  ├──1:1── UserAccount（登录名 + 口令哈希，v14）
+  └──1:N── LoginSession（登录态，v14）
 ```
 
 一次闭环的数据流：提交 → Submission（trace+分数+检出模式）→ detected_patterns ∘ mapped_skill_ids 定位技能缺口 → 初始化/更新 UserSkillState 卡片（fsrs_rating）→ 生成 ReviewItem（due）→ 排程层读 due 集合 + 卡片 + 历史产出建议排期（§5.3：四因子加权，三因子有数据、截止弃权）。

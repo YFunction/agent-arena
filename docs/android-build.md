@@ -5,7 +5,7 @@
 在 PowerShell 中运行：
 
 ```powershell
-cd D:\软创\agent-arena\android
+cd <仓库根目录>\android
 .\gradlew.bat :app:assembleDebug
 ```
 
@@ -14,7 +14,8 @@ Gradle wrapper 已固定到官方 `downloads.gradle.org` 的 8.9 完整包，并
 `gradle-wrapper.properties` 中写入官方 SHA-256；下载不完整时会直接报校验错误，
 不会把损坏包当作可用安装。本机 SDK 位于 `%LOCALAPPDATA%\Android\Sdk`，
 本地 `android/local.properties` 已指向该路径。
-由于仓库当前位于含中文字符的 `D:\软创`，`android/gradle.properties` 已启用
+由于仓库路径可能含中文字符（本机实测：中文目录会触发 AGP 的路径检查），
+`android/gradle.properties` 已启用
 `android.overridePathCheck=true`，让 Android Gradle Plugin 接受这个路径。
 
 > 目的：让人在**不装 Android Studio** 的前提下，从零把它编成一个能装到手机上的 APK。

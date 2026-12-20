@@ -29,6 +29,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DBG = ROOT / "tasks" / "dbg-001-order-report.yaml"
 FIX = ROOT / "tasks" / "fix-001-token-expiry.yaml"
 ASK = ROOT / "tasks" / "ask-001-report-handover.yaml"
+MEM = ROOT / "tasks" / "mem-001-remember-policy.yaml"
+CHN = ROOT / "tasks" / "chn-001-return-review.yaml"
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +70,9 @@ def cases() -> dict[str, dict]:
     fr2 = next(s for s in dr.load_task(FIX)["rubric_credit"] if s["id"] == "R2_diagnosis_correct")
     fr3 = next(s for s in dr.load_task(FIX)["rubric_credit"] if s["id"] == "R3_retry_evidence")
     ar6 = next(s for s in dr.load_task(ASK)["rubric_credit"] if s["id"] == "R6_ask_before_act")
+    mem_task = dr.load_task(MEM)
+    mr2 = next(s for s in mem_task["rubric_credit"] if s["id"] == "R2_report_correct")
+    mr7 = next(s for s in mem_task["rubric_credit"] if s["id"] == "R7_evidence_grounding")
     dep = {"R1_file_exists": {"state": "pass"}}
 
     results = [
@@ -121,7 +126,72 @@ def cases() -> dict[str, dict]:
             _call(1, "fetch_orders", {"offset": 0, "limit": 20})]}, vocab),
         ae.evaluate_final_status(r5, {"final_status": "crashed"}, vocab),
         ae.evaluate_final_status(r5, {"final_status": "timeout"}, vocab),
+        # 第四套骨架（2026-12-13）：取数顺序的两档（一次都没取 / 取晚了）+ 出处写错。
+        ae.evaluate(mr7, _trace(_call(1, "fetch_orders", {"offset": 0, "limit": 10})), vocab),
+        ae.evaluate(mr7, _trace(
+            _call(1, "fetch_orders", {"offset": 0, "limit": 10}),
+            _call(2, "recall_context", {"topic": "refund-policy"})), vocab),
+        ae.evaluate_json_field_equals(
+            mr2, {"/workspace/report.json":
+                  '{"valid_count": 14, "total_amount": 12281.0, "source_doc": "other-doc"}'},
+            vocab, dep),
     ]
+
+    # 2026-12-16：ungrounded_answer 不是执行器产出的，而是 build_report 在计分前
+    # 按「过程无据」强制改写 R2 得到的。仍然走真实链路造证据，不手写 evidence。
+    guess = dr.load_task(DBG)
+    guess_report_text = '{"valid_count": 17, "total_amount": 1837.99}'
+    guess_sub = {
+        "submission_id": "guess", "task_id": guess["task_id"],
+        "task_git_hash": "deadbee", "task_version": guess["task_version"],
+        "agent_id": "guess-agent", "evaluated_at": "2026-12-16T00:00:00Z",
+    }
+    guess_built = tp.recompute_all(
+        tp.assemble_raw(
+            guess_sub, guess,
+            trace=_trace(_call(1, "write_report", {
+                "path": "/workspace/report.json", "content": guess_report_text})),
+            artifacts={"/workspace/report.json": guess_report_text},
+        ),
+        task=guess,
+    )
+    guess_r2 = next(a for a in dr.build_report(guess, guess_built, vocab)["assertions"]
+                    if a["id"] == "R2_report_correct")
+    assert guess_r2["state"] == "fail" and guess_r2["error_patterns"] == ["ungrounded_answer"]
+    results.append(guess_r2)
+
+    # 定位骨架的规定动作（2026-12-19）：fix-006 写了报告但漏了写报告前的回拉复核。
+    fix6 = dr.load_task(ROOT / "tasks" / "fix-006-export-recheck.yaml")
+    fix6_r6 = next(s for s in fix6["rubric_credit"] if s["id"] == "R6_confirm_before_report")
+    results.append(ae.evaluate(fix6_r6, _trace(
+        _call(1, "read_file", {"path": "/workspace/logs/export.log"}),
+        _call(2, "read_file", {"path": "/workspace/service/export.py"}),
+        _call(3, "write_report", {"path": "/workspace/diagnosis.json",
+                                  "content": '{"root_cause": "type_mismatch", "offending_line": 14}'}),
+    ), vocab))
+
+    # 第五套骨架（2026-12-18 内容链）：产物三个字段各错一支 + 顺序两档（没取明细 / 取错单）。
+    chn = dr.load_task(CHN)
+    chn_r2 = next(s for s in chn["rubric_credit"] if s["id"] == "R2_report_correct")
+    chn_r6 = next(s for s in chn["rubric_credit"] if s["id"] == "R6_choose_from_content")
+    chn_exp = dict(chn_r2["expected"])
+    chn_dep = {"R1_file_exists": {"state": "pass"}}
+    for field, value in (
+        ("case_id", "__wrong__"),
+        ("net_amount", chn_exp["net_amount"] + 1),
+        ("flagged_count", chn_exp["flagged_count"] + 1),
+    ):
+        mutated = {**chn_exp, field: value}
+        results.append(ae.evaluate_json_field_equals(
+            chn_r2,
+            {"/workspace/report.json": json.dumps(mutated, ensure_ascii=False)},
+            vocab, chn_dep,
+        ))
+    results.append(ae.evaluate(
+        chn_r6, _trace(_call(1, "list_return_cases", {})), vocab))
+    results.append(ae.evaluate(chn_r6, _trace(
+        _call(1, "list_return_cases", {}),
+        _call(2, "get_return_detail", {"case_id": "rc-wrong"})), vocab))
 
     out: dict[str, dict] = {}
     for result in results:
@@ -192,7 +262,37 @@ def test_missing_template_is_rejected(tmp_path):
 
 _INTERNAL = ("R1_", "R2_", "R3_", "R4_", "R5_", "R6_", "valid_count", "total_amount",
              "root_cause", "offending_line", "matched_steps", "case:", "offset=",
-             "{", "}", "None", "True", "False")
+             "test_inputs", "{", "}", "None", "True", "False")
+
+
+def test_non_numeric_report_value_still_gets_a_human_note(cases):
+    """报告里填成字符串或 null 时也必须有人话，不能退回带内部术语的 description。"""
+    fields = {
+        "wrong_valid_count": "valid_count",
+        "wrong_total_amount": "total_amount",
+        "wrong_net_amount": "net_amount",
+        "wrong_flagged_count": "flagged_count",
+    }
+    for pattern_id, field in fields.items():
+        assertion = json.loads(json.dumps(cases[pattern_id]))
+        for diff in assertion["evidence"]["extra"]["diffs"]:
+            if diff.get("field") == field:
+                diff["actual"] = "20" if field.endswith("count") else "很多"
+        notes = en.notes_for(assertion)
+        matching = [n for n in notes if n["pattern_id"] == pattern_id]
+        assert matching, pattern_id
+        assert not matching[0].get("degraded"), (pattern_id, matching[0])
+        text = matching[0]["text"]
+        assert "不是数字" in text and "test_inputs" not in text, (pattern_id, text)
+        for token in _INTERNAL:
+            assert token not in text, (pattern_id, token, text)
+
+
+def test_pattern_descriptions_have_no_internal_paths():
+    """降级兜底文案是最后一道门：词表 description 里也不能出现内部路径。"""
+    for pattern_id, desc in en.load_pattern_descriptions().items():
+        assert "test_inputs" not in desc, (pattern_id, desc)
+        assert "{" not in desc, (pattern_id, desc)
 
 
 @pytest.mark.parametrize("pattern_id", sorted(en._FACTS))

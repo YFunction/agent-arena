@@ -48,7 +48,7 @@ def _payload(name: str = "raw-perfect", submission_id: str = "sub-judge-1", **ov
     sub = raw["submission"]
     body = {
         "task_id": sub["task_id"],
-        "task_version": "2026-11-13.1",
+        "task_version": "2026-12-17.1",
         "user_id": "u-judge",
         "agent_id": sub["agent_id"],
         "submission_id": submission_id,

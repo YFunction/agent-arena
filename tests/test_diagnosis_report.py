@@ -48,7 +48,10 @@ def _raw(name: str) -> dict:
 
 
 def _build(name: str) -> dict:
-    return build_report(TASK, _raw(name), VOCAB)
+    # 这些用例测的是判分/归因，不是来源分层：夹具提交当作平台账本提交（已核验判定）
+    raw = _raw(name)
+    raw["submission"]["provenance"] = "session_ledger"
+    return build_report(TASK, raw, VOCAB)
 
 
 def _by_id(report: dict) -> dict:
@@ -629,6 +632,7 @@ def test_td035_order_does_not_change_score():
 
 def _build_with_version(name: str, version: str | None) -> dict:
     raw = copy.deepcopy(_raw(name))
+    raw["submission"]["provenance"] = "session_ledger"
     if version is None:
         raw["submission"].pop("task_version", None)
     else:

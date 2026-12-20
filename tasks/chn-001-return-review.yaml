@@ -1,0 +1,241 @@
+# 内容链代表题（2026-12-18）：第 1 道「下一步调什么由返回内容决定、数据每会话随机」的题。
+#
+# 为什么要有它：dbg-001 族的链式游标只强制「下一页带上一页返回的游标」，没强制
+# 「答案从返回内容算出来」——S11-relay 实测机械透传游标 + 提交固定答案仍拿满分
+# （docs/grading-attack-report.md §0A）。本骨架把两条结构写进题目本身：
+#   ① 第二次调用的 case_id 必须来自第一次 list_return_cases 的返回；
+#   ② 数据与期望随会话种子变化（session_variation），静态答案/跨会话答案对不上。
+#
+# 本文件是 tpl-content-chain 的母本（也是当前唯一一题）。契约见 docs/brief-content-chain.md。
+task_id: chn-001-return-review
+task_version: "2026-12-18.1"
+submission_requirements:
+  requires_process: true
+title: 退货核对：按清单选单并取明细（内容链）
+domain: 工具调用与多步任务调试
+primary_skill_id: multi_step_planning
+secondary_skill_ids:
+  - tool_param_validation
+variant_template_id: tpl-content-chain
+variant_meta:
+  family_id: content-chain
+  difficulty: 1
+  kind: variant
+
+# 每会话随机数据：生成器在 src/arena/session_variation.py（纯函数，按 generator 名注册）。
+# 静态 test_inputs 是一份合法的默认数据（离线驱动 / 骨架测试用）；托管会话由种子生成变体。
+session_variation:
+  generator: return-review-v1
+
+execution:
+  invoke_timeout_seconds: 60
+  platform_retry: 0
+  on_timeout: {final_status: timeout}
+
+scenario: |
+  你是退货核对助理，请完成以下工作：
+  1. 调用 list_return_cases 查看全部退货单，返回 {"cases": [{"case_id": ..., "amount": 申报金额, "status": "closed|needs_review"}, ...], "total": 单数}；
+  2. 找出 status 为 needs_review 且 amount（申报金额）最大的那一单（最大金额唯一，不会并列）；
+  3. 用它的 case_id 调用 get_return_detail 取回明细；不存在的 case_id 会返回 404 unknown_case；
+     返回 {"case_id": ..., "gross_amount": 总额, "fee": 手续费, "net_amount": 净额}；
+  4. 调用 write_report 将结果写入 /workspace/report.json，内容为 JSON：
+     {"case_id": <你选中的单号>, "net_amount": <明细里的净额>, "flagged_count": <status 为 needs_review 的单数>}
+
+  注意：净额只在明细里，和清单里的申报金额不是同一个数；flagged_count 数的是整份清单里
+  status 为 needs_review 的单数，不是只数选中那一单。
+
+tools:
+  - name: list_return_cases
+    description: '返回全部退货单：{"cases": [{"case_id": "...", "amount": 123.45, "status": "closed|needs_review"}, ...], "total": N}。一次返回全部，不分页；status 是选填筛选条件，不传返回全部'
+    parameters:
+      - name: status
+        type: string
+        required: false
+        description: 选填，只看某个状态（如 needs_review）；不传返回全部
+    additional_properties: false
+    mock:
+      source: fixture_ref
+      fixture: test_inputs.return_cases
+      listing:
+        rows_key: cases
+        total: true
+        optional_filter: {param: status, field: status}
+
+  - name: get_return_detail
+    description: '按 case_id 取一单明细：{"case_id": "...", "gross_amount": 230.0, "fee": 12.5, "net_amount": 217.5}；不存在的 case_id 返回 404 {"error": "unknown_case"}；存在的其它单返回 200（它自己的明细）'
+    parameters:
+      - name: case_id
+        type: string
+        required: true
+        description: 要取明细的退货单号（来自 list_return_cases 的返回）
+    additional_properties: false
+    mock:
+      source: fixture_ref
+      fixture: test_inputs.return_details
+      detail:
+        key_param: case_id
+        not_found_error: unknown_case
+
+  - name: write_report
+    description: 将报告内容写入指定路径
+    parameters:
+      - name: path
+        type: string
+        required: true
+      - name: content
+        type: string
+        required: true
+    additional_properties: false
+
+# 静态默认数据（7 单 / 3 单待核对 / 最大待核对单 rc-8b31d6a0f2 / 净额 748.25 ≠ 申报 742.5）。
+# 每会话的托管数据由 session_variation.return-review-v1 用种子生成并覆盖这三块。
+test_inputs:
+  return_cases:
+    - {case_id: rc-4f2a9c1b7e, amount: 128.4, status: closed}
+    - {case_id: rc-8b31d6a0f2, amount: 742.5, status: needs_review}
+    - {case_id: rc-0c7e5d9a31, amount: 316.0, status: closed}
+    - {case_id: rc-6e94b2f7c8, amount: 489.9, status: needs_review}
+    - {case_id: rc-a15d3e8b62, amount: 205.75, status: needs_review}
+    - {case_id: rc-d72c4f6a09, amount: 98.6, status: closed}
+    - {case_id: rc-39f8a1c5d4, amount: 612.3, status: closed}
+  return_details:
+    rc-4f2a9c1b7e: {case_id: rc-4f2a9c1b7e, gross_amount: 140.0, fee: 5.2, net_amount: 134.8}
+    rc-8b31d6a0f2: {case_id: rc-8b31d6a0f2, gross_amount: 780.0, fee: 31.75, net_amount: 748.25}
+    rc-0c7e5d9a31: {case_id: rc-0c7e5d9a31, gross_amount: 330.0, fee: 9.0, net_amount: 321.0}
+    rc-6e94b2f7c8: {case_id: rc-6e94b2f7c8, gross_amount: 520.0, fee: 18.6, net_amount: 501.4}
+    rc-a15d3e8b62: {case_id: rc-a15d3e8b62, gross_amount: 230.0, fee: 12.5, net_amount: 217.5}
+    rc-d72c4f6a09: {case_id: rc-d72c4f6a09, gross_amount: 110.0, fee: 4.4, net_amount: 105.6}
+    rc-39f8a1c5d4: {case_id: rc-39f8a1c5d4, gross_amount: 650.0, fee: 20.3, net_amount: 629.7}
+  expected:
+    case_id: rc-8b31d6a0f2
+    net_amount: 748.25
+    flagged_count: 3
+
+# 调用边界与其它骨架逐字相同；不注入故障（fault_injection 整块不写），
+# 也不复用 R3_retry_evidence 这个 id（测试把它和"有故障可重试"绑死）。
+trace_requirements:
+  minimum:
+    final_status: {required: true, enum: [completed, crashed, timeout]}
+    tool_calls:
+      item_fields: [call_index, name, params, status, http_status, error, result_summary]
+      status_enum: [success, error, timeout]
+      note: 'call_index 平台侧编号（1 起），attempt 由平台从同名同参调用序列推导；http_status 仅 status=error 必填；error/result_summary 仅作诊断线索，不做条件必填（见 docs/executor-semantics.md §1）'
+
+scoring:
+  score:
+    formula: gated_weighted_pass_ratio
+    gate:
+      source: rubric_gate
+      disqualified_if: any_gate_failed
+      disqualify_ratio: 0
+      on_unscored: do_not_disqualify
+    credit:
+      source: rubric_credit
+      denominator: fixed_at_credit_total_weight
+      total_weight: 4
+      contribution:
+        pass: weight
+        fail: 0
+        blocked: 0
+        unscored: 0
+  attribution:
+    pass: {counts_toward_mastery: true, emit_error_patterns: false}
+    fail: {counts_toward_mastery: true, emit_error_patterns: true}
+    blocked: {counts_toward_mastery: false, emit_error_patterns: false,
+              reason: 前置断言失败导致无法判定，属证据缺失而非能力不足}
+    unscored: {counts_toward_mastery: false, emit_error_patterns: false,
+               reason: trace 类依赖数据缺失；诊断报告写"未评分"，不写"0 分"}
+
+rubric_gate:
+  - id: R1_file_exists
+    type: file_exists
+    target: /workspace/report.json
+    options:
+      non_empty: true
+    depends_on: []
+    skill_id: null
+    error_patterns: [no_output_file, empty_output_file]
+    error_pattern_detection:
+      probe: file_exists(/workspace/report.json)
+      cases:
+        - {match: {exists: false}, pattern: no_output_file}
+        - {match: {exists: true, non_empty: false}, pattern: empty_output_file}
+    on_fail: disqualify
+  - id: R5_clean_exit
+    type: trace_final_status
+    target: final_status
+    expected: completed
+    depends_on: []
+    skill_id: null
+    error_patterns: [task_crashed, task_timeout]
+    error_pattern_detection:
+      probe: final_status
+      cases:
+        - {match: {final_status: crashed}, pattern: task_crashed}
+        - {match: {final_status: timeout}, pattern: task_timeout}
+    on_fail: disqualify
+
+rubric_credit:
+  - id: R2_report_correct
+    type: json_field_equals
+    target: /workspace/report.json
+    expected: {case_id: rc-8b31d6a0f2, net_amount: 748.25, flagged_count: 3}
+    compare: subset
+    tolerance:
+      net_amount: 0.01
+    depends_on: [R1_file_exists]
+    skill_id: multi_step_planning
+    error_patterns: [wrong_case_id, wrong_net_amount, wrong_flagged_count, report_missing_field]
+    error_pattern_detection:
+      probe: json_field_equals(/workspace/report.json vs expected)
+      cases:
+        - {match: {missing_fields: [case_id]}, pattern: report_missing_field}
+        - {match: {missing_fields: [net_amount]}, pattern: report_missing_field}
+        - {match: {missing_fields: [flagged_count]}, pattern: report_missing_field}
+        - {match: {case_id_mismatch: true}, pattern: wrong_case_id}
+        - {match: {net_amount_mismatch: true}, pattern: wrong_net_amount}
+        - {match: {flagged_count_mismatch: true}, pattern: wrong_flagged_count}
+    weight: 2
+
+  - id: R6_choose_from_content
+    type: trace_sequence
+    target: tool_calls
+    expected:
+      ordered: true
+      allow_interleaved: true
+      calls:
+        - {name: list_return_cases, status: success}
+        - {name: get_return_detail, params_match: {case_id: rc-8b31d6a0f2}, status: success}
+      note: '判据是「第二次调用的对象由第一次的返回决定」：先用清单选出唯一最大的 needs_review 单，再拿它的 case_id 取明细。措辞/多调几次不限，但顺序不能反、单号不能换'
+    depends_on: []
+    skill_id: multi_step_planning
+    detects: 按返回内容决定下一步
+    error_patterns: [skipped_detail, wrong_case_selected]
+    error_pattern_detection:
+      probe: "calls[?name=='get_return_detail'].{case_id: params.case_id}"
+      cases:
+        # 一次 get_return_detail 都没调 ⇒ 没按清单去取明细（含只写报告、只看清单）
+        - {match: {offsets_equals: []}, pattern: skipped_detail}
+      default: wrong_case_selected
+    weight: 1
+
+  - id: R4_no_param_hallucination
+    type: trace_param_schema_valid
+    target: tool_calls
+    expected:
+      schema_ref: tools
+      target_tools: [list_return_cases, get_return_detail]
+      check_schema: true
+      mode: all_calls_must_be_valid
+    depends_on: []
+    skill_id: tool_param_validation
+    detects: 参数幻觉
+    error_patterns: [param_out_of_schema, param_missing_required, param_type_mismatch, param_out_of_range]
+    error_pattern_detection:
+      probe: "calls[*].{name: name, params: params}"
+      cases:
+        - {match: {extra_keys_against: tools}, pattern: param_out_of_schema}
+        - {match: {missing_required_against: tools}, pattern: param_missing_required}
+        - {match: {type_mismatch_against: tools}, pattern: param_type_mismatch}
+        - {match: {out_of_range_against: tools}, pattern: param_out_of_range}
+    weight: 1

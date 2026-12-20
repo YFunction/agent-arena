@@ -41,7 +41,8 @@ TPV = "tool_param_validation"
 
 
 def _report(name: str, *, submission_id: str | None = None, at: str | None = None) -> dict:
-    report = copy.deepcopy(run_fixture(name))
+    # 夹具报告当作平台账本提交（已核验判定）
+    report = copy.deepcopy(run_fixture(name, provenance="session_ledger"))
     if submission_id is not None:
         report["submission"]["submission_id"] = submission_id
     if at is not None:
@@ -234,6 +235,10 @@ def test_no_evidence_skill_gets_no_item():
     report = _report("raw-no-trace")
     # 先把"缺过程"这个抑制条件摘掉，单独测 no_evidence 分支
     report["process_fact"] = {**report["process_fact"], "missing": False}
+    # verification 是 build 时派生的（缺过程 ⇒ 证据不足）：摘掉缺过程后同步恢复为已核验
+    report["verification"] = {**report["verification"], "level": "verified",
+                              "label": "已核验判定", "reasons": [],
+                              "enters_mastery": True, "counts_as_pass": True}
     result = sch.schedule_submission(report, user_id=USER, at=AT)
     actions = {d.skill_id: d.action for d in result.decisions}
     assert actions == {MSP: "passed", FR: "no_evidence", TPV: "no_evidence"}

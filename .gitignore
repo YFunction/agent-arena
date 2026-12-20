@@ -54,3 +54,8 @@ android/.kotlin/
 # 试用包产物（scripts/make_trial_pack.py 生成，不进仓）
 dist/
 .pytest-tmp-run/
+# 本机预览库（preview.py --db tmp-verify/…）：是跑出来的数据，不是源码
+tmp-verify/
+
+# 本地 UI 预览截图
+web/previews/

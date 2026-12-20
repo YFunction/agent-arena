@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { DiffViewer } from '../components/DiffViewer';
+import { PracticeCard } from '../components/ExperiencePanels';
 import { Button, Card, Tag } from '../components/Primitives';
+import { ASSERTION_LABEL, ASSERTION_TONE } from '../components/assertionState';
 import type { ArenaBundle } from '../services/arenaApi';
 import { fetchAdminTaskQuality, revealHintStep, type SessionConfig, type TaskQuality } from '../services/arenaApi';
 import type { ScreenRoute } from '../types/arena';
 
 export const EvidencePage: React.FC<{ bundle: ArenaBundle; onBack: () => void }> = ({ bundle, onBack }) => (
   <div style={{ display: 'grid', gap: 'var(--space-5)', maxWidth: 860, marginInline: 'auto' }}>
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+    <div className="page-heading">
       <h1 style={{ fontSize: 'var(--text-h1)' }}>证据与调用轨迹</h1>
       <Button variant="secondary" onClick={onBack}>返回报告</Button>
     </div>
@@ -21,13 +23,9 @@ export const EvidencePage: React.FC<{ bundle: ArenaBundle; onBack: () => void }>
               <div style={{ fontWeight: 600, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-small)' }}>
                 #{step.call_index} {step.name}
               </div>
-              {step.params && (
-                <div style={{ fontSize: 'var(--text-micro)', color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                  {JSON.stringify(step.params)}
-                </div>
-              )}
+              {step.params && <details className="trace-params"><summary>查看参数</summary><pre>{JSON.stringify(step.params, null, 2)}</pre></details>}
             </div>
-            <Tag tone={step.status === 'ok' ? 'pass' : 'warn'}>{step.status}</Tag>
+            <Tag tone={step.status === 'ok' ? 'pass' : 'warn'}>{step.status === 'ok' ? '成功' : '未完成'}</Tag>
           </div>
         ))}
       </div>
@@ -38,9 +36,9 @@ export const EvidencePage: React.FC<{ bundle: ArenaBundle; onBack: () => void }>
         <Card key={a.id}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <h3 style={{ fontSize: 'var(--text-h3)' }}>{a.title}</h3>
-            <Tag tone={a.state === 'pass' ? 'pass' : 'fail'}>{a.state.toUpperCase()}</Tag>
+            <Tag tone={ASSERTION_TONE[a.state]}>{ASSERTION_LABEL[a.state]}</Tag>
           </div>
-          <DiffViewer diffs={a.evidence.extra?.diffs} />
+          {a.state !== 'unscored' && <DiffViewer diffs={a.evidence.extra?.diffs} />}
         </Card>
       ))}
     </div>
@@ -70,7 +68,7 @@ export const HintsPage: React.FC<{
 
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 760, marginInline: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="page-heading">
         <h1 style={{ fontSize: 'var(--text-h1)' }}>三阶渐进提示</h1>
         <Button variant="secondary" onClick={onBack}>返回工具箱</Button>
       </div>
@@ -109,7 +107,7 @@ export const QualityPage: React.FC<{
 
   return (
     <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 760, marginInline: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="page-heading">
         <h1 style={{ fontSize: 'var(--text-h1)' }}>出题质量预览（管理员）</h1>
         <Button variant="secondary" onClick={onBack}>返回</Button>
       </div>
@@ -147,26 +145,23 @@ export const QualityPage: React.FC<{
 };
 
 export const SimpleFlowPage: React.FC<{
-  route: Extract<ScreenRoute, 'training' | 'reminder' | 'transfer'>;
+  route: Extract<ScreenRoute, 'training' | 'transfer'>;
   bundle: ArenaBundle;
   onBack: () => void;
 }> = ({ route, bundle, onBack }) => (
-  <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 820, marginInline: 'auto' }}>
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-      <Tag tone="neutral">{route.toUpperCase()}</Tag>
-      <Button variant="secondary" onClick={onBack}>返回概览</Button>
-    </div>
-    <Card>
-      <h1 style={{ fontSize: 'var(--text-h1)' }}>
-        {route === 'training' && bundle.training.next.title}
-        {route === 'reminder' && bundle.reminder.headline}
-        {route === 'transfer' && '三步迁移变体验证'}
-      </h1>
-      <p style={{ marginTop: 12 }}>
-        {route === 'training' && `目标标准：${bundle.training.criterion} · ${bundle.training.next.asks.join('；')}`}
-        {route === 'reminder' && (bundle.reminder.notice ?? '按 FSRS 记忆曲线安排今日巩固任务。')}
-        {route === 'transfer' && '在不暴露测试输入的前提下，通过同类边界变体任务验证泛化能力。'}
-      </p>
-    </Card>
+  <div className="live-stack">
+    {route === 'training' ? (
+      <PracticeCard title={bundle.training.next.title}>
+        <p>{bundle.training.criterion}</p>
+        <ul className="arena-practice-asks">
+          {bundle.training.next.asks.map((ask) => <li key={ask}>{ask}</li>)}
+        </ul>
+      </PracticeCard>
+    ) : (
+      <PracticeCard title="迁移练习">
+        <p>用相同的解题思路处理一组新的边界情况。</p>
+      </PracticeCard>
+    )}
+    <div className="live-footer-links"><button type="button" onClick={onBack}>返回首页</button></div>
   </div>
 );

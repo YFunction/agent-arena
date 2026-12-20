@@ -75,11 +75,32 @@ def _report_call(**over) -> dict:
     return _call("write_report", **params)
 
 
+def _page2(request):
+    """假模型从自己的观察历史取游标；框架不参与这个决策。"""
+    cursor = None
+    for message in reversed(request.get("messages") or []):
+        text = str(message.get("content") or "")
+        if not text.startswith("[工具结果]") or "\n" not in text:
+            continue
+        body = json.loads(text.split("\n", 1)[1])
+        cursor = body.get("next_cursor")
+        if cursor:
+            break
+    if not cursor:
+        raise AssertionError("假模型的观察历史里没有可用的 next_cursor")
+    decision = json.dumps(
+        _call("fetch_orders", offset=10, limit=10, cursor=cursor), ensure_ascii=False)
+    return 200, {
+        "model": "scripted-agent-model",
+        "choices": [{"message": {"content": decision}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+    }
+
 # 完整正确的一轮：翻页 → 撞上故障 → 重试 → 写报告 → 结束。
 GOOD = [
     _call("fetch_orders", offset=0, limit=10),
-    _call("fetch_orders", offset=10, limit=10),
-    _call("fetch_orders", offset=10, limit=10),
+    _page2,
+    _page2,
     _report_call(),
     _finish(),
 ]
@@ -178,7 +199,7 @@ def test_a_model_that_does_not_retry_is_judged_as_not_retrying(task, served):
     svc.reset()
     give_up = [
         _call("fetch_orders", offset=0, limit=10),
-        _call("fetch_orders", offset=10, limit=10),
+        _page2,
         _finish({}),
     ]
     run, _ = _run(task, url, give_up)

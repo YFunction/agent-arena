@@ -30,7 +30,7 @@ export const Button: React.FC<
 );
 
 export const Tag: React.FC<{
-  tone?: 'pass' | 'fail' | 'warn' | 'neutral';
+  tone?: 'pass' | 'fail' | 'blocked' | 'warn' | 'unscored' | 'neutral';
   children: React.ReactNode;
 }> = ({ tone = 'neutral', children }) => (
   <span className={`apple-tag apple-tag--${tone}`}>{children}</span>
