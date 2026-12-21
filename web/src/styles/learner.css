@@ -262,3 +262,58 @@ button.problem-line:hover,button.problem-line:focus-visible { background:var(--c
   .palette { padding:18px; }
   .studio .brief nav { font-size:13px; gap:10px; }
 }
+
+/* 新手指南：站内文档页 */
+.guide-page {
+  max-width:1120px; margin:0 auto; padding:28px 0 56px; display:grid;
+  grid-template-columns:190px minmax(0,1fr); gap:28px; align-items:start;
+  color:var(--color-text-secondary); font:15px/1.8 var(--font-sans);
+}
+.guide-toc {
+  position:sticky; top:76px; display:flex; flex-direction:column; gap:2px; padding:14px;
+  background:var(--color-bg-primary); border:1px solid var(--color-border-soft); border-radius:14px; font-size:13px;
+}
+.guide-toc strong { color:var(--color-text-primary); font-size:14px; margin-bottom:6px; }
+.guide-toc a { color:var(--color-text-secondary); text-decoration:none; padding:5px 8px; border-radius:8px; }
+.guide-toc a:hover { color:var(--color-accent); background:var(--color-accent-soft); }
+.guide-doc {
+  min-width:0; padding:30px 36px 34px; background:var(--color-bg-primary);
+  border:1px solid var(--color-border-soft); border-radius:16px;
+}
+.guide-doc h1 { font-size:28px; color:var(--color-text-primary); margin:0 0 6px; line-height:1.35; }
+.guide-lead { margin:0 0 26px; font-size:15px; }
+.guide-doc section { scroll-margin-top:80px; }
+.guide-doc section + section { margin-top:24px; padding-top:24px; border-top:1px solid var(--color-border-soft); }
+.guide-doc h2 { font-size:20px; color:var(--color-text-primary); margin:0 0 10px; }
+.guide-doc h3 { font-size:15px; color:var(--color-text-primary); margin:16px 0 4px; }
+.guide-doc p { margin:0 0 10px; }
+.guide-doc ul, .guide-doc ol { margin:0 0 10px; padding-left:22px; }
+.guide-doc li { margin:4px 0; }
+.guide-doc b { color:var(--color-text-primary); font-weight:600; }
+.guide-doc code {
+  color:var(--color-code-text); background:var(--color-code-bg); font:.9em var(--font-mono);
+  padding:1px 5px; border-radius:5px; overflow-wrap:anywhere;
+}
+.guide-doc pre {
+  margin:8px 0 14px; padding:12px 14px; background:var(--color-code-bg); border-radius:10px;
+  overflow:auto; font:13px/1.7 var(--font-mono); color:var(--color-code-text);
+}
+.guide-doc pre code { background:none; padding:0; }
+.guide-note {
+  padding:12px 14px; margin:10px 0 14px; background:var(--color-bg-subtle);
+  border:1px solid var(--color-border-soft); border-left:3px solid var(--color-accent); border-radius:10px; font-size:14px;
+}
+.guide-steps { list-style:none; padding:0; counter-reset:gs; }
+.guide-steps li { counter-increment:gs; position:relative; padding-left:34px; margin:10px 0; }
+.guide-steps li::before {
+  content:counter(gs); position:absolute; left:0; top:3px; width:22px; height:22px;
+  display:grid; place-items:center; border-radius:50%; background:var(--color-accent-soft);
+  color:var(--color-accent); font-weight:600; font-size:12px; line-height:1;
+}
+@media(max-width:820px) {
+  .guide-page { grid-template-columns:1fr; gap:14px; padding:16px 0 32px; }
+  .guide-toc { position:static; flex-direction:row; flex-wrap:wrap; gap:4px; padding:10px; }
+  .guide-toc strong { width:100%; margin:0 0 2px; }
+  .guide-doc { padding:20px 18px 24px; }
+  .guide-doc h1 { font-size:24px; }
+}

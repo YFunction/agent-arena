@@ -9,7 +9,8 @@ export type ScreenRoute =
   | 'hints'
   | 'transfer'
   | 'workspace'
-  | 'catalog';
+  | 'catalog'
+  | 'guide';
 
 export type AssertionState = 'pass' | 'fail' | 'blocked' | 'unscored';
 

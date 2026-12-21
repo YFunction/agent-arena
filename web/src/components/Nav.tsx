@@ -10,7 +10,6 @@ interface NavProps {
   mode: 'sample' | 'loading' | 'live' | 'error';
   onOpenSessionModal: () => void;
   onRefresh?: () => void;
-  guideHref?: string | null;
 }
 
 const BOTTOM_TABS: Array<{ id: ScreenRoute; label: string }> = [
@@ -49,11 +48,11 @@ export const Nav: React.FC<NavProps> = ({
   mode,
   onOpenSessionModal,
   onRefresh,
-  guideHref,
 }) => {
   const tabs = mode === 'sample' ? SAMPLE_TABS : BOTTOM_TABS;
   const activeTab =
-    current === 'home' || current === 'catalog' || current === 'report' || current === 'journey' || current === 'reminder'
+    current === 'guide' ? null
+      : current === 'home' || current === 'catalog' || current === 'report' || current === 'journey' || current === 'reminder'
       ? current
       : current === 'evidence' || current === 'feynman'
       ? 'report'
@@ -80,7 +79,7 @@ export const Nav: React.FC<NavProps> = ({
         <nav aria-label="主导航">
           {tabs.map(t => <button key={t.id} aria-current={activeTab === t.id ? 'page' : undefined}
             onClick={() => t.id === 'journey' ? onPractice() : onNavigate(t.id)}>{t.label}</button>)}
-          {guideHref && <a href={guideHref} target="_blank" rel="noreferrer">新手指南</a>}
+          <button aria-current={current === 'guide' ? 'page' : undefined} onClick={() => onNavigate('guide')}>新手指南</button>
         </nav>
         <Palette key={String(dark)} dark={dark} />
         <button className="theme-toggle" aria-label={dark ? '浅色模式' : '深色模式'} onClick={() => setDark(!dark)}>{dark ? '☀' : '☾'}</button>
@@ -93,7 +92,7 @@ export const Nav: React.FC<NavProps> = ({
               <button onClick={onRefresh}>刷新数据</button>
               <button onClick={() => onNavigate('journey')}>练习选项</button>
               <button onClick={() => onNavigate('workspace')}>当前工作台</button>
-              {guideHref && <a href={guideHref} target="_blank" rel="noreferrer">新手指南</a>}
+              <button aria-current={current === 'guide' ? 'page' : undefined} onClick={() => onNavigate('guide')}>新手指南</button>
               <a href="/password">修改密码</a><a href="/logout">退出登录</a>
             </>}
             <button onClick={() => onNavigate('evidence')}>练习过程</button>

@@ -13,6 +13,7 @@ import { EvidencePage, HintsPage, SimpleFlowPage } from './pages/DetailPages';
 import { ArrowIcon, ChevronIcon, LiveExperience } from './pages/LiveExperience';
 import { PracticeWorkspace } from './pages/PracticeWorkspace';
 import { CatalogPage, defaultFilters } from './pages/CatalogPage';
+import { GuidePage } from './pages/GuidePage';
 import './styles/workflows.css';
 import { loadLiveSession, ApiError, bootstrapSession, defaultBaseUrl, persistSession, syncSessionUrl, type ArenaBundle, type LiveSessionData, type SessionConfig, type StartedSession, type SubmittedSession } from './services/arenaApi';
 import type { ScreenRoute } from './types/arena';
@@ -225,7 +226,6 @@ export const App: React.FC = () => {
         mode={!session ? 'sample' : liveState.status === 'ready' ? 'live' : liveState.status}
         onOpenSessionModal={openSessionModal}
         onRefresh={refreshSession}
-        guideHref={session ? `/s/${encodeURIComponent(session.token)}/guide` : null}
       />
 
       <main ref={page} className="container app-main">
@@ -237,11 +237,12 @@ export const App: React.FC = () => {
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示">×</button>
         </div>}
-        {session && liveState.status === 'loading' && route !== 'workspace' && route !== 'catalog' && <Card className="live-state-card"><h1>正在连接会话</h1><p>正在读取当前会话的数据…</p></Card>}
-        {session && liveState.status === 'error' && route !== 'workspace' && route !== 'catalog' && <Card className="live-state-card"><h1>连接未完成</h1><p role="alert">{liveState.error}</p><div className="report-actions"><Button onClick={refreshSession}>重试</Button><Button variant="secondary" onClick={openSessionModal}>更换会话</Button></div></Card>}
-        {session && liveState.status === 'ready' && route !== 'workspace' && route !== 'catalog' && <LiveExperience key={`${session.baseUrl}:${session.token}`} session={session} data={liveState.data} route={route} onSearch={q => { setFilters({ ...defaultFilters, query: q }); setRoute('catalog'); }} onNavigate={setRoute} onStarted={handleStarted} />}
+        {session && liveState.status === 'loading' && route !== 'workspace' && route !== 'catalog' && route !== 'guide' && <Card className="live-state-card"><h1>正在连接会话</h1><p>正在读取当前会话的数据…</p></Card>}
+        {session && liveState.status === 'error' && route !== 'workspace' && route !== 'catalog' && route !== 'guide' && <Card className="live-state-card"><h1>连接未完成</h1><p role="alert">{liveState.error}</p><div className="report-actions"><Button onClick={refreshSession}>重试</Button><Button variant="secondary" onClick={openSessionModal}>更换会话</Button></div></Card>}
+        {session && liveState.status === 'ready' && route !== 'workspace' && route !== 'catalog' && route !== 'guide' && <LiveExperience key={`${session.baseUrl}:${session.token}`} session={session} data={liveState.data} route={route} onSearch={q => { setFilters({ ...defaultFilters, query: q }); setRoute('catalog'); }} onNavigate={setRoute} onStarted={handleStarted} />}
         {session && route === 'workspace' && <PracticeWorkspace navigate={setRoute} onStarted={handleStarted} key={`${session.baseUrl}:${session.token}`} session={session} onSubmitted={handleSubmitted} />}
         {session && route === 'catalog' && <CatalogPage filters={filters} update={setFilters} key={`${session.baseUrl}:${session.token}`} session={session} onNavigate={setRoute} onStarted={handleStarted} />}
+        {route === 'guide' && <GuidePage />}
 
         {!session && route === 'home' && (
           <div className="live-stack live-dashboard">
