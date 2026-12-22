@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Card } from './Primitives';
+import { TaskTitle } from './TaskTitle';
 
 export function ReportSummary({ score, task, result, scoreLabel = '本次得分' }: {
   score: string;
@@ -12,7 +13,7 @@ export function ReportSummary({ score, task, result, scoreLabel = '本次得分'
       <span className="live-eyebrow">{scoreLabel}</span>
       <div className="arena-scoreline">
         <strong>{score}</strong>
-        {task && <h2 className="arena-scoreline__task">{task}</h2>}
+        {task && <h2 className="arena-scoreline__task"><TaskTitle title={task}/></h2>}
       </div>
       <p>{result}</p>
     </Card>
@@ -27,7 +28,7 @@ export function PracticeCard({ label, title, children }: {
   return (
     <Card className="live-next-card">
       {label && <span className="live-eyebrow">{label}</span>}
-      <h2>{title}</h2>
+      <h2><TaskTitle title={title}/></h2>
       {children}
     </Card>
   );
@@ -55,7 +56,7 @@ export function ReviewQueue({ tasks, busy, onStart }: {
               <circle cx="12" cy="12" r="8" />
             </svg>
             <span className="live-review-item__body">
-              <strong>{task.title}</strong>
+              <strong><TaskTitle title={task.title}/></strong>
               <small>{task.due}</small>
             </span>
           </>

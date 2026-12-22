@@ -125,6 +125,7 @@ export interface LiveTransfer {
 
 export interface LiveSessionData {
   dashboard: LiveDashboard;
+  catalog: CatalogData | null;
   practice: LivePractice;
   report: LiveReport | null;
   evidence: LiveEvidence | null;
@@ -260,12 +261,13 @@ export async function loadLiveSession(session: SessionConfig): Promise<LiveSessi
   const base = session.baseUrl.replace(/\/$/, '');
   // dashboard / practice 是这一屏的主数据，失败就明确报错。
   // hints / transfer 是加分块：旧版后端或某一题没有提示时不应该把整页打挂。
-  // 四路并行拉：以前先等 dashboard/practice 再拉 hints/transfer，白多一个往返。
-  const [dashboard, practice, hints, transfer] = await Promise.all([
+  // 题库和进度一起读取，避免首页先显示临时推荐，又切换到专项练习。
+  const [dashboard, practice, hints, transfer, catalog] = await Promise.all([
     fetchJson<LiveDashboard>(`${prefix}/dashboard`),
     fetchJson<LivePractice>(`${prefix}/practice`),
     fetchJson<LiveHints>(`${prefix}/hints`).catch(() => null),
     fetchJson<LiveTransfer>(`${prefix}/transfer`).catch(() => null),
+    loadCatalog(session).catch(() => null),
   ]);
   if (!dashboard.learner || !Array.isArray(dashboard.recent_sessions) || !('source_submission_id' in practice)) {
     throw new ApiError('后端返回的数据结构与当前界面不兼容', 500);
@@ -282,7 +284,7 @@ export async function loadLiveSession(session: SessionConfig): Promise<LiveSessi
   if (report && (!report.score || !Array.isArray(report.assertions))) {
     throw new ApiError('报告数据结构与当前界面不兼容', 500);
   }
-  return { dashboard, practice, report, evidence, hints, transfer };
+  return { dashboard, practice, report, evidence, hints, transfer, catalog };
 }
 
 export async function startPractice(session: SessionConfig, payload: { kind: 'next' } | { kind: 'review'; review_id: string }): Promise<StartedSession> {
@@ -436,11 +438,23 @@ export interface SubmittedSession {
 }
 
 export async function submitSession(session: SessionConfig): Promise<SubmittedSession> {
-  return fetchJson(`${sessionPrefix(session)}/submit`, { method: 'POST', body: '{}' });
+  // 交卷只使用会话账本。服务端不读取请求体，发送 {} 会干扰同一连接上的下一个请求。
+  const result = await fetchJson<SubmittedSession>(`${sessionPrefix(session)}/submit`, { method: 'POST' });
+  pendingCatalogs.delete(session);
+  return result;
 }
 
-export async function loadCatalog(session: SessionConfig): Promise<CatalogData> {
-  return fetchJson<CatalogData>(`${sessionPrefix(session)}/catalog`);
+// 做题页和工作台可能同时请求题库。只共享进行中的请求，交卷后重新取进度。
+const pendingCatalogs = new WeakMap<SessionConfig, Promise<CatalogData>>();
+export function loadCatalog(session: SessionConfig): Promise<CatalogData> {
+  const pending = pendingCatalogs.get(session);
+  if (pending) return pending;
+  const request = fetchJson<CatalogData>(`${sessionPrefix(session)}/catalog`)
+    .finally(() => {
+      if (pendingCatalogs.get(session) === request) pendingCatalogs.delete(session);
+    });
+  pendingCatalogs.set(session, request);
+  return request;
 }
 
 export async function startCatalogTask(session: SessionConfig, taskId: string, redo = false): Promise<StartedSession> {

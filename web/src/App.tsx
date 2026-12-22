@@ -65,7 +65,7 @@ export const App: React.FC = () => {
     label: index === 0 ? '今天' : index === 1 ? '复习' : `复习 ${index + 1}`,
     status: item.overdue_text,
     title: item.task_title ?? item.skill,
-    subtitle: `${item.kind_label} · ${item.skill}`,
+    subtitle: item.skill,
     action: '查看复习',
     onAction: () => setRoute('reminder'),
   }));
@@ -83,10 +83,10 @@ export const App: React.FC = () => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const animation = page.current?.animate(
       [
-        { transform: 'translateY(16px)', opacity: .55 },
+        { transform: 'translateY(6px)', opacity: .78 },
         { transform: 'translateY(0)', opacity: 1 },
       ],
-      { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' },
+      { duration: 225, easing: 'cubic-bezier(.2, .72, .3, 1)' },
     );
     return () => animation?.cancel();
   }, [route]);
@@ -95,7 +95,8 @@ export const App: React.FC = () => {
     let cancelled = false;
     const currentRequest = ++requestId.current;
     if (!session) return;
-    setLiveState({ status: 'loading' });
+    // 同一会话切回窗口时保留当前画面，避免进度卡片闪烁、对话框消失。
+    setLiveState(current => current.status === 'ready' ? current : { status: 'loading' });
     loadLiveSession(session)
       .then((data) => {
         if (!cancelled && requestId.current === currentRequest) setLiveState({ status: 'ready', data });
@@ -175,6 +176,7 @@ export const App: React.FC = () => {
   };
 
   const switchSession = (token: string) => {
+    setLiveState({ status: 'loading' });
     setSession((current) => current ? { ...current, token } : { baseUrl: defaultBaseUrl(), token });
     setDraftToken(token);
     setRoute('journey');
@@ -315,7 +317,7 @@ export const App: React.FC = () => {
         {!session && route === 'feynman' && (
           <div style={{ display: 'grid', gap: 'var(--space-4)', maxWidth: 760, marginInline: 'auto' }}>
             <div className="page-heading">
-              <h1 style={{ fontSize: 'var(--text-h1)' }}>费曼复盘 · {bundle.feynman.task_title}</h1>
+              <h1 style={{ fontSize: 'var(--text-h1)' }}>费曼复盘</h1>
               <Button variant="secondary" onClick={() => setRoute('report')}>返回报告</Button>
             </div>
             {bundle.feynman.questions.map((q) => (

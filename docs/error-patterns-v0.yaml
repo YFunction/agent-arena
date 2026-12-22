@@ -396,7 +396,7 @@ patterns:
     mapped_skill_ids: [tool_param_validation]
     human:
       - text: 本次共 {count} 处参数问题：{listing}。
-        hint: 必填参数一个都不能少，缺了这次调用就是白跑。
+        hint: 展开工具的参数说明，检查标有 * 的必填项。补齐后再执行一次。
 
   - pattern_id: param_type_mismatch
     label: 参数类型错误
@@ -416,7 +416,7 @@ patterns:
     mapped_skill_ids: [tool_param_validation]
     human:
       - text: 本次共 {count} 处参数问题：{listing}。
-        hint: 先看工具声明的取值范围，别用试探的方式找边界。
+        hint: 在参数说明里找到允许的最小值和最大值，再检查这次填写的数字。
 
   # ---- R5 退出状态（任务完成度，不属于当前三技能）----
   - pattern_id: task_crashed

@@ -6,6 +6,7 @@ import { App } from './App';
 import './styles/experience.css';
 import './styles/phosphor.css';
 import './styles/learner.css';
+import './styles/learning.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

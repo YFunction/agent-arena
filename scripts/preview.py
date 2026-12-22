@@ -130,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="起服务并在浏览器里打开成品（本机预览）")
     ap.add_argument("--db", default=None, help="SQLite 路径；默认放在用户数据目录，不进仓库")
     ap.add_argument("--fresh", action="store_true", help="使用一次性的空库，退出后自动删除")
+    ap.add_argument("--history", action="store_true", help="在独立临时库生成近一年的学习记录")
     ap.add_argument("--host", default="127.0.0.1",
                     help="绑定地址；手机真机联调时用 0.0.0.0（无鉴权，别在不可信网络上开）")
     ap.add_argument("--port", type=int, default=8080, help="被占用时自动换一个")
@@ -139,6 +140,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-demo", action="store_true", help="不预交演示答卷（报告页会空着）")
     ap.add_argument("--no-open", action="store_true", help="不起浏览器，只打印地址")
     args = ap.parse_args(argv)
+    if args.history:
+        if args.host != "127.0.0.1" or args.db or args.no_demo:
+            ap.error("--history 只用于本机临时预览，不能与 --db、--no-demo 或其他监听地址合用")
+        args.fresh = True
+        args.user = "demo-history"
     if args.fresh and args.db:
         ap.error("--fresh 和 --db 不能同时使用")
 
@@ -156,6 +162,10 @@ def main(argv: list[str] | None = None) -> int:
     server = None
     for port in (args.port, 0):
         try:
+            # Windows 的 HTTPServer 允许重用正在监听的端口，可能把演示登录送到旧库。
+            if args.history and port and os.name == "nt":
+                with socket.socket() as probe:
+                    probe.bind((args.host, port))
             server = submission_api.make_server(
                 db, host=args.host, port=port, admin_token=admin_token, quiet=True
             )
@@ -168,7 +178,8 @@ def main(argv: list[str] | None = None) -> int:
     host, port = server.server_address[:2]
     # 绑 0.0.0.0 时浏览器不能打开 0.0.0.0；本机展示统一用 127.0.0.1，另印局域网地址。
     local_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
-    base = f"http://{local_host}:{port}"
+    # 本机历史演示用独立主机名，避免覆盖平常在 127.0.0.1 上使用的登录 cookie。
+    base = f"http://{'localhost' if args.history else local_host}:{port}"
     lan_ips = _lan_ips() if host in ("0.0.0.0", "::") else []
     lan_base = f"http://{lan_ips[0]}:{port}" if lan_ips else None
     web_ready = (ROOT / "web" / "dist" / "index.html").is_file()
@@ -177,7 +188,12 @@ def main(argv: list[str] | None = None) -> int:
     assert sessions is not None, "内部错误：admin_token 没传下去"
 
     try:
-        session = sessions.create(args.task, user_id=args.user)
+        if args.history:
+            from preview_history import seed_history
+            print("正在生成演示记录，使用临时库，不会修改已有账号。", flush=True)
+            session = seed_history(ctx, args.user, _default_db().with_name("history-demo.sqlite3"))
+        else:
+            session = sessions.create(args.task, user_id=args.user)
     except hosting.HostError as exc:
         print(f"开不了会话：{exc.message}")
         return 2
@@ -206,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     demo_url = None
-    if not args.no_demo:
+    if not args.no_demo and not args.history:
         demo_url = _seed_demo(submission_api, sessions, ctx, base, args.task, args.user)
 
     print()
@@ -222,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
                                      if login_account else ""))
     print(f" 做题页   {student_url}")
     print(f" 刷题区   {student_url}/problems    （按知识点分板块的题库）")
-    print(f" 报告页   {student_url}/report    （自己交卷后才有内容）")
+    print(f" 报告页   {student_url}/report" + ("    （最近一次模拟交卷）" if args.history else "    （自己交卷后才有内容）"))
     print(f" 掌握度   {student_url}/progress")
     print(f" 复习     {student_url}/review")
     # 须知页必须印出来：三种跑法都写在那一页上，而它最容易被漏（侧栏第六项，不是日常动作）。

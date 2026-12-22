@@ -87,7 +87,7 @@ export const Nav: React.FC<NavProps> = ({
           onKeyDown={e => { if (e.key === 'Escape') e.currentTarget.open = false; }}>
           <summary>我的 ▾</summary>
           <div onClick={() => { if (menu.current) menu.current.open = false; }}>
-            <button onClick={onOpenSessionModal}>{modeLabel} · 切换</button>
+            <button onClick={onOpenSessionModal} title={modeLabel}>切换会话</button>
             {mode === 'live' && <>
               <button onClick={onRefresh}>刷新数据</button>
               <button onClick={() => onNavigate('journey')}>练习选项</button>

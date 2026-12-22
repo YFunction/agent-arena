@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Card, Tag } from '../components/Primitives';
+import { TaskTitle } from '../components/TaskTitle';
 import type { ScreenRoute } from '../types/arena';
 import { ApiError, loadAgentManifest, loadAgentStatus, type AgentStatus, loadCatalog, startCatalogTask, type StartedSession, loadWorkbench, callTool, submitSession, type WorkbenchData, type SessionConfig, type SubmittedSession } from '../services/arenaApi';
 
@@ -159,9 +160,21 @@ function ResultTree({ value, depth = 0 }: { value: unknown; depth?: number }) {
   if (value === null || typeof value !== 'object' || depth > 12)
     return <CopyValue value={value}/>;
   const entries = Object.entries(value);
-  return <details open={depth < 2}><summary>{Array.isArray(value) ? '数组' : '对象'} · {entries.length}</summary>
+  return <details open={depth < 2}><summary>{Array.isArray(value) ? '数组' : '对象'}（{entries.length}）</summary>
     {entries.map(([name, child]) => <div key={name}><b>{name}</b> <ResultTree value={child} depth={depth + 1}/></div>)}
   </details>;
+}
+
+// 只对扁平记录提供表格，嵌套结构和非列表字段仍能从原文、树形视图读取。
+function recordsOf(body: unknown) {
+  if (!body || typeof body !== 'object') return;
+  for (const [key, rows] of Object.entries(body)) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > 500) continue;
+    if (!rows.every(row => row && typeof row === 'object' && !Array.isArray(row)
+      && Object.values(row).every(v => v == null || typeof v !== 'object'))) continue;
+    const columns = [...new Set(rows.flatMap(row => Object.keys(row)))];
+    if (columns.length && columns.length <= 30) return { key, columns, rows };
+  }
 }
 
 function Divider({ vertical, change, value }: { vertical: boolean; change: (n: number) => void; value: number }) {
@@ -201,10 +214,11 @@ export const PracticeWorkspace: React.FC<{
   const [chapter, setChapter] = useState('题目描述');
   const [pane, setPane] = useState('题目');
   const [history, setHistory] = useState(false);
-  const [tree, setTree] = useState(false);
+  const [view, setView] = useState<'raw' | 'tree' | 'table'>('raw');
   const [resultCopied, setResultCopied] = useState('');
   const [width, setWidth] = useState(44);
-  const [height, setHeight] = useState(61);
+  const [height, setHeight] = useState(53);
+  const [largeOutput, setLargeOutput] = useState(false);
   const [order, setOrder] = useState<string[]>([]);
   const [moving, setMoving] = useState(false);
   const [sent, setSent] = useState<Record<number, string>>({});
@@ -239,6 +253,7 @@ export const PracticeWorkspace: React.FC<{
       setData(workbench);
       setStatus(agentStatus);
       setError(null);
+      if (showLoadError) setForms(Object.fromEntries(workbench.task.tools.map(t => [t.name, {}])));
       setSelectedTool((current) => current ?? workbench.task.tools[0]?.name ?? null);
       return workbench;
     } catch (e) {
@@ -295,18 +310,18 @@ export const PracticeWorkspace: React.FC<{
           ok: taskOk,
           label: '题目',
           detail: taskOk
-            ? `${manifest.task.task_id} · 版本 ${manifest.task.task_version ?? '未标注'}`
+            ? `${manifest.task.task_id} v${manifest.task.task_version ?? '未标注'}`
             : `契约是 ${manifest.task.task_id}，当前会话是 ${data.task.task_id}`,
         },
         {
           ok: toolsOk,
           label: '工具 schema',
-          detail: `${tools.length} 个工具 · 调用上限 ${manifest.limits.max_calls} 次`,
+          detail: `${tools.length} 个工具，最多调用 ${manifest.limits.max_calls} 次`,
         },
         {
           ok: agentStatus.used <= agentStatus.max_calls,
           label: '账本',
-          detail: `已用 ${agentStatus.used} / ${agentStatus.max_calls} 次 · 错误 ${agentStatus.errors_recorded} 次 · 产物 ${agentStatus.artifacts.length} 个`,
+          detail: `已用 ${agentStatus.used} / ${agentStatus.max_calls} 次，错误 ${agentStatus.errors_recorded} 次，产物 ${agentStatus.artifacts.length} 个`,
         },
       ];
       setStatus(agentStatus);
@@ -321,11 +336,13 @@ export const PracticeWorkspace: React.FC<{
   const handleCall = async () => {
     if (moving || !selectedTool || calling || submitting || data?.session.submission_id ||
         (data && data.session.used >= data.session.max_calls)) return;
-    let parsed;
+    let parsed: Record<string, unknown>;
     try {
       parsed = form && tool ? valuesOf(tool, fields) : objectOf(toolParams);
+      const missing = tool?.parameters.filter(p => p.required && !Object.prototype.hasOwnProperty.call(parsed, p.name));
+      if (missing?.length) throw new Error('请补齐必填参数 ' + missing.map(p => p.name).join('、'));
     } catch (e) {
-      setCallError(e instanceof Error ? e.message : '请检查参数格式');
+      setCallError((e instanceof Error ? e.message : '请检查参数格式') + '（未发送，不计入调用）');
       return;
     }
     setCalling(true);
@@ -385,6 +402,22 @@ print(client.status())                          # 已用次数、产物 sha256`;
   const last = data.calls[data.calls.length - 1];
   const result = last && data.session.used > (callResult?.used ?? 0) ? last : callResult ?? last;
   const output = result && JSON.stringify(result.body, null, 2);
+  const body = result?.body;
+  const table = recordsOf(body);
+  const activeView = view === 'table' && !table ? 'raw' : view;
+  const cursor = body && typeof body === 'object' && 'next_cursor' in body ? body.next_cursor : null;
+  const canUseCursor = typeof cursor === 'string' && !!cursor && result?.name === selectedTool
+    && tool?.parameters.some(p => p.name === 'cursor' && p.type === 'string');
+  function fillCursor() {
+    if (!canUseCursor) return;
+    try {
+      if (form) setFields({ ...fields, cursor });
+      else setToolParams(JSON.stringify({ ...objectOf(toolParams), cursor }, null, 2));
+      setCallError(null);
+      setPane('操作');
+      setLargeOutput(false);
+    } catch { setCallError('请先检查 JSON 格式，原有参数已保留。'); }
+  }
   const move = async (id: string) => {
     setMoving(true);
     try { onStarted(await startCatalogTask(session, id)); }
@@ -430,7 +463,7 @@ print(client.status())                          # 已用次数、产物 sha256`;
         <nav>{['题目描述','评分标准','接入 Agent','辅助工具'].map(t => <button key={t} aria-pressed={chapter === t} onClick={() => setChapter(t)}>{t}</button>)}</nav>
         <article>
           {chapter === '题目描述' ? <>
-            <h1>{data.task.title}</h1>
+            <h1><TaskTitle title={data.task.title}/></h1>
             {data.task.scenario.split('\n').map((line,i) => <p key={i}>{line.split(/(\b[a-z]+_[a-z_]+\b|\/workspace\/[\w./-]+|\b(?:offset|cursor|limit|null)\b)/g)
               .map((chunk,j) => j%2 ? <code key={j}>{chunk}</code> : chunk)}</p>)}
           </> : chapter === '评分标准' ? <>
@@ -514,7 +547,7 @@ print(client.status())                          # 已用次数、产物 sha256`;
         <div className="agent-head">
           <h2 className="ws-card-title">实时调用记录</h2>
           <span className="agent-usage">
-            已用 {used} / {maxCalls} 次{status && status.errors_recorded > 0 ? ` · 错误 ${status.errors_recorded} 次` : ''}
+            已用 {used} / {maxCalls} 次{status && status.errors_recorded > 0 ? `，错误 ${status.errors_recorded} 次` : ''}
           </span>
         </div>
 
@@ -536,49 +569,28 @@ print(client.status())                          # 已用次数、产物 sha256`;
       </Card>
           </> : <>
       <details className="lab-help"><summary>使用 AI 助手</summary>
-        <p style={{ margin: '0 0 12px', fontSize: 14 }}>
-          根据助手能否发送请求、能否连接当前服务选择接入方式。
-        </p>
-        {/* 两件条件是并列的，不是「装在哪」的粗分：装在本机但不会调任意网址的聊天客户端，
-            和跑在云上、会发请求却进不来 127.0.0.1 的助手，都不是「直连」那一格。 */}
         <div className="fork-grid">
           <article className="fork-cell">
-            <p className="fork-when">支持请求 · 可直连</p>
-            <p className="fork-who">装在你电脑上的助手：Cursor、Claude Code、通义灵码、WorkBuddy 这类</p>
+            <p className="fork-when">助手可直接请求本机服务</p>
             <a className="fork-do" href={`${sessionUrl}/prompt.txt`} target="_blank" rel="noreferrer">下载任务提示词</a>
-            <p className="fork-note">把文件交给它，它自己调；调完回来点「交卷」。</p>
           </article>
           <article className="fork-cell">
-            <p className="fork-when">支持请求 · 无法直连</p>
-            <p className="fork-who">跑在云上的助手：会发请求，但进不来你这台机器</p>
-            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">使用复制粘贴模式</a>
-            <p className="fork-note">它说调什么，你贴进去；贴一条也行，整段清单一次贴完也行。</p>
-          </article>
-          <article className="fork-cell">
-            <p className="fork-when">不支持请求 · 可直连</p>
-            <p className="fork-who">装在你电脑上的聊天客户端：能聊天，但不会自己调工具</p>
-            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">使用复制粘贴模式</a>
-            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
-          </article>
-          <article className="fork-cell">
-            <p className="fork-when">不支持请求 · 无法直连</p>
-            <p className="fork-who">网页版聊天：豆包、DeepSeek 的网页</p>
-            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">使用复制粘贴模式</a>
-            <p className="fork-note">来回次数多，就在那一页下载「双击版」，跑完把结果贴回给 AI。</p>
+            <p className="fork-when">助手无法直接请求本机服务</p>
+            <a className="fork-do" href={`${sessionUrl}/manual`} target="_blank" rel="noreferrer">复制粘贴模式</a>
           </article>
         </div>
-        <p className="fork-foot">不管走哪条，调用都由服务器记账；做完了回这一页点「交卷」。</p>
+        <p className="fork-foot">完成调用后，回到这里交卷。</p>
       </details>
 
       <details className="lab-help"><summary>本地编辑器配置</summary>
         <p style={{ margin: 0, fontSize: 14 }}>
-          不必在这个页面点。终端跑下面这条，它会起本地工具服务并打印工具地址、可复制的调用示例：
+          在终端启动本地工具服务
         </p>
         <pre style={{ margin: '10px 0 0', padding: '10px 12px', background: 'var(--color-code-bg)', color: 'var(--color-code-text)', borderRadius: 8, fontSize: 12, lineHeight: 1.6, overflowX: 'auto' }}>
 {`PYTHONPATH=src python -m arena.lab --task ${data.task.task_id} --log my-run.jsonl`}
         </pre>
         <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', margin: '8px 0 0' }}>
-          跑完用 <code>--from-log my-run.jsonl --report report.html</code> 直接出与报告页同一份判分结果。
+          用 <code>--from-log my-run.jsonl --report report.html</code> 生成报告。
         </p>
       </details>
 
@@ -589,7 +601,7 @@ print(client.status())                          # 已用次数、产物 sha256`;
         </article>
       </section>
       <Divider vertical change={setWidth} value={width}/>
-      <div className="right-pane" style={{ gridTemplateRows: height + '% 12px minmax(0,1fr)' }}>
+      <div className={largeOutput ? 'right-pane expanded-output' : 'right-pane'} style={{ gridTemplateRows: height + '% 12px minmax(0,1fr)' }}>
         <section className="editor" onKeyDown={e => {
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void handleCall(); }
         }}>
@@ -600,19 +612,19 @@ print(client.status())                          # 已用次数、产物 sha256`;
             }}>{t.name}</button>)}</nav>
           {tool ? <>
             <details className="docs" key={tool.name}>
-              <summary>参数说明　{tool.parameters.map(p => p.name + (p.required ? '*' : '')).join(', ')}</summary>
+              <summary>参数说明</summary>
               <p>{tool.description}</p>
-              {tool.parameters.map(p => <p key={p.name}><code>{p.name}</code> · {p.type} {p.required ? '必填' : '可选'} {p.description} {p.minimum != null && '最小 ' + p.minimum} {p.maximum != null && '最大 ' + p.maximum}</p>)}
+              {tool.parameters.map(p => <p key={p.name}><code>{p.name}</code> {p.type} {p.required ? '必填' : '可选'} {p.description} {p.minimum != null && '最小 ' + p.minimum} {p.maximum != null && '最大 ' + p.maximum}</p>)}
             </details>
             {form ? <div className="fields">{tool.parameters.map(p => <label key={p.name}>
               <span>{p.name} {p.required && '*'}</span>
-              <input disabled={disabled} value={fields[p.name] ?? ''} placeholder={[p.type,p.minimum != null && '≥ '+p.minimum,p.maximum != null && '≤ '+p.maximum,p.description].filter(Boolean).join(' · ')}
+              <input disabled={disabled} value={fields[p.name] ?? ''} placeholder={[p.type,p.minimum != null && '≥ '+p.minimum,p.maximum != null && '≤ '+p.maximum].filter(Boolean).join(' ')}
                 onChange={e => setFields({ ...fields, [p.name]: e.target.value })}/>
             </label>)}{!tool.parameters.length && '此工具无需参数'}</div> :
               <JsonEditor key={'editor-' + tool.name} text={toolParams} edit={setToolParams} disabled={disabled}/>}
             <footer>
               <button disabled={disabled} onClick={switchMode}>{form ? '切换 JSON' : '切换表单'}</button>
-              {form ? <button disabled={disabled} onClick={() => { setFields(); setToolParams('{}'); setCallError(null); }}>清空</button> :
+              {form ? <button disabled={disabled} onClick={() => { setFields({}); setToolParams('{}'); setCallError(null); }}>清空</button> :
                 <button disabled={disabled} onClick={() => {
                   try { setToolParams(JSON.stringify(objectOf(toolParams), null, 2)); setCallError(null); }
                   catch (e) { setCallError(String(e)); }
@@ -627,24 +639,40 @@ print(client.status())                          # 已用次数、产物 sha256`;
             <button aria-pressed={!history} onClick={() => setHistory(false)}>执行结果</button>
             <button aria-pressed={history} onClick={() => setHistory(true)}>历史 ({data.calls.length})</button>
             {!history && result && <>
-              <button onClick={() => setTree(!tree)}>{tree ? '原文' : '树形'}</button>
+              {table && <button aria-pressed={activeView === 'table'} onClick={() => setView(activeView === 'table' ? 'raw' : 'table')}>{activeView === 'table' ? '原文' : '表格'}</button>}
+              <button aria-pressed={activeView === 'tree'} onClick={() => setView(activeView === 'tree' ? 'raw' : 'tree')}>{activeView === 'tree' ? '原文' : '树形'}</button>
               <button onClick={async () => {
                 try { await navigator.clipboard.writeText(output); setResultCopied('已复制'); }
                 catch { setResultCopied('请手动复制'); }
               }}>{resultCopied || '复制'}</button>
             </>}
+            <button className="output-zoom" aria-pressed={largeOutput} onClick={() => setLargeOutput(!largeOutput)}>{largeOutput ? '还原' : '放大'}</button>
           </nav>
           <article aria-live="polite" key={String(history) + data.session.used}>
             {history ? data.calls.length ? [...data.calls].reverse().map(c => <details key={c.index}>
-              <summary>#{c.index} {c.name} · HTTP {c.status}</summary>
+              <summary>#{c.index} {c.name}　HTTP {c.status}</summary>
               {sent[c.index] && <button disabled={disabled} onClick={() => {
-                setSelectedTool(c.name); setForms({ ...forms, [c.name]: undefined }); setDrafts({ ...drafts, [c.name]: sent[c.index] }); setPane('操作');
+                setSelectedTool(c.name); setForms({ ...forms, [c.name]: undefined }); setDrafts({ ...drafts, [c.name]: sent[c.index] }); setPane('操作'); setLargeOutput(false);
               }}>填入参数</button>}
               <pre>{JSON.stringify(c.body,null,2)}</pre>
             </details>) : '暂无调用记录' : calling ? '调用中…' : result ? <>
               <Tag tone={result.status < 400 ? 'pass' : 'warn'}>HTTP {result.status}</Tag> {result.name}
-              {tree ? <ResultTree value={result.body}/> : <pre>{output}</pre>}
-            </> : '执行工具后，返回数据会显示在这里。'}
+              {canUseCursor && <div className="result-guide">
+                <button disabled={disabled} onClick={fillCursor}>填入下一页 cursor</button>　同步检查 offset。
+              </div>}
+              {result.status >= 500 && result.status < 600 && <p className="result-guide">只读查询可重试，写入前先确认是否已生效。</p>}
+              {result.status === 400 && <p className="result-guide">请核对参数。</p>}
+              {result.status >= 200 && result.status < 300 && data.calls.length >= 2 &&
+                data.calls[data.calls.length - 2].name === result.name && data.calls[data.calls.length - 2].status >= 500 &&
+                <p className="result-guide">重试成功。</p>}
+              {activeView === 'table' && table ? <table className="response-table">
+                <caption>{table.key}（{table.rows.length} 条）</caption>
+                <thead><tr>{table.columns.map(k => <th key={k}>{k}</th>)}</tr></thead>
+                <tbody>{table.rows.map((row, i) => <tr key={i}>{table.columns.map(k =>
+                  <td key={k}>{!Object.prototype.hasOwnProperty.call(row, k) ? <em>缺失</em> :
+                    typeof row[k] === 'string' ? row[k] : JSON.stringify(row[k])}</td>)}</tr>)}</tbody>
+              </table> : activeView === 'tree' ? <ResultTree value={result.body}/> : <pre>{output}</pre>}
+            </> : '暂无结果，失败调用也计次。'}
           </article>
         </section>
       </div>

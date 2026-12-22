@@ -2,73 +2,43 @@ import React, { useEffect, useState } from 'react';
 import { PracticeCard, ReportSummary, ReviewQueue } from '../components/ExperiencePanels';
 import { Button, Card, Tag } from '../components/Primitives';
 import { ASSERTION_LABEL, ASSERTION_TONE } from '../components/assertionState';
-import type { TaskDeckCard } from '../components/TaskDeck';
+import { FirstMission, ParameterDrill, WeatherIcon } from '../components/FirstMission';
 import { DiffViewer } from '../components/DiffViewer';
 import { AssertionMark } from '../components/AssertionMark';
 import { VerdictStrip } from '../components/VerdictStrip';
 import { RecallPage } from './RecallPage';
 import '../styles/phosphor.css';
 import {
-  loadCatalog, type CatalogData,
+  startCatalogTask,
   revealHintStep,
   startPractice,
   startTransfer,
-  type LiveDashboard,
   type LiveSessionData,
   type SessionConfig,
   type StartedSession,
 } from '../services/arenaApi';
+import { StudyRecord } from '../components/StudyRecord';
+import { TaskTitle } from '../components/TaskTitle';
 import type { ScreenRoute } from '../types/arena';
 
-type LiveAssertion = NonNullable<LiveSessionData['report']>['assertions'][number];
 type LiveEvidence = NonNullable<LiveSessionData['evidence']>;
 
 function percent(ratio: number): string {
   return `${Math.round(ratio * 100)}%`;
 }
 
-// 战绩热力图：近 12 周，按天聚合；同一天多次交卷取最近一次，颜色按分数档分。
-function buildHeatWeeks(history: NonNullable<LiveDashboard['history']>, weeks = 12) {
-  const dayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  const byDay = new Map<string, { ratio: number; title: string; count: number }>();
-  for (const item of history) {
-    const when = new Date(item.created_at);
-    if (Number.isNaN(when.getTime())) continue;
-    const key = dayKey(when);
-    const previous = byDay.get(key);
-    byDay.set(key, { ratio: item.score_ratio, title: item.title, count: (previous?.count ?? 0) + 1 });
-  }
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const mondayOffset = (today.getDay() + 6) % 7;
-  const start = new Date(today);
-  start.setDate(start.getDate() - mondayOffset - (weeks - 1) * 7);
-  const columns: Array<Array<{ key: string; level: number; future: boolean; label: string }>> = [];
-  for (let w = 0; w < weeks; w += 1) {
-    const column = [];
-    for (let r = 0; r < 7; r += 1) {
-      const day = new Date(start);
-      day.setDate(start.getDate() + w * 7 + r);
-      const key = dayKey(day);
-      const hit = byDay.get(key);
-      const future = day.getTime() > today.getTime();
-      const level = hit
-        ? (hit.ratio >= 0.999 ? 4 : hit.ratio >= 0.75 ? 3 : hit.ratio >= 0.5 ? 2 : hit.ratio > 0 ? 1 : 0)
-        : -1;
-      const label = hit
-        ? `${day.getMonth() + 1}月${day.getDate()}日 · ${hit.title} · ${percent(hit.ratio)}${hit.count > 1 ? `（当日 ${hit.count} 次）` : ''}`
-        : '';
-      column.push({ key, level, future, label });
-    }
-    columns.push(column);
-  }
-  return columns;
-}
-
 const callStatusLabel: Record<string, string> = {
   success: '成功',
   error: '失败',
   timeout: '超时',
+};
+
+const passedLabels: Record<string, string> = {
+  R1_file_exists: '已写入交付文件',
+  R5_clean_exit: '任务正常结束',
+  R2_report_correct: '报告结果正确',
+  R3_retry_evidence: '遇到故障后成功重试',
+  R4_no_param_hallucination: '工具参数符合要求',
 };
 
 function assertionSourceNote(item: LiveEvidence['assertions'][number]): string {
@@ -83,7 +53,7 @@ function assertionSourceNote(item: LiveEvidence['assertions'][number]): string {
 
 function evidenceCallStatus(call: LiveEvidence['calls'][number]): string {
   const label = callStatusLabel[call.status] ?? '状态无数据';
-  return call.http_status == null ? label : `${label} · HTTP ${call.http_status}`;
+  return call.http_status == null ? label : `${label} ${call.http_status}`;
 }
 
 export const LiveExperience: React.FC<{
@@ -124,92 +94,31 @@ export const LiveExperience: React.FC<{
     { state: 'unscored' as const, label: '证据不足', items: unscored },
   ]).filter((group) => group.items.length > 0);
   const reviewCount = review?.today.length ?? 0;
-  // 首页「下一步」只在下结论可信时才说“短板”：作废/不合格/仅参考/不计掌握度的结果
-  // 都可能是评测本身的问题，不能拿去推能力缺口。技能名只取报告下发的中文标签。
-  const skillGap = (() => {
-    if (!report || report.score.voided || report.score.disqualified) return null;
-    if (report.verification?.enters_mastery === false) return null;
-    if (report.report_attribution?.counts_toward_mastery === false) return null;
-    const gap = report.skill_gaps?.[0];
-    if (!gap) return null;
-    return report.display_labels?.skills?.[gap.skill_id] ?? null;
-  })();
+  const [intro, setIntro] = useState(false);
+  const catalog = data.catalog;
+
+  const tasks = (catalog?.chapters?.length ? catalog.chapters : catalog?.sections ?? []).flatMap(group => group.tasks);
+  // 参考、作废或缺证据的报告不作能力归因。只在主技能匹配时推荐专项题。
+  const eligible = report && !report.score.voided && !report.score.disqualified && !reference
+    && report.verification?.enters_mastery !== false && report.report_attribution?.counts_toward_mastery !== false;
+  const gapId = eligible && failed.length ? report.skill_gaps?.[0]?.skill_id : undefined;
+  const section = catalog?.sections.find(group => group.skill_id === gapId);
+  const skillGap = gapId && (report?.display_labels?.skills?.[gapId] ?? section?.skill);
+  const current = data.dashboard.current_task;
   const nextTask = data.practice.next;
+  const focusedTask = section?.tasks.filter(t => t.task_id !== report?.submission.task_id && !t.passed)
+    .sort((a, b) => (a.difficulty ?? 9) - (b.difficulty ?? 9) || Number(a.done) - Number(b.done))[0];
   const sessionUrl = `${session.baseUrl.replace(/\/$/, '')}/s/${encodeURIComponent(session.token)}`;
-  const reviewCards: TaskDeckCard[] = reviewCount ? review!.today.map((item, index) => ({
-    id: index === 0 ? 'today' : `review-${item.review_id}`,
-    tone: index === 0 ? 'today' : 'review',
-    label: index === 0 ? '今天' : index === 1 ? '复习' : `复习 ${index + 1}`,
-    status: item.overdue_text,
-    title: item.task_title ?? item.skill,
-    subtitle: item.task_title ? `${item.kind_label} · ${item.skill}` : item.kind_label,
-    action: '查看复习',
-    onAction: () => onNavigate('reminder'),
-  })) : [(() => {
-    if (!report) return {
-      id: 'today', tone: 'today' as const, label: '今天', status: '进行中',
-      title: data.dashboard.current_task?.title ?? '继续当前题目',
-      action: '继续做题',
-      onAction: () => onNavigate('workspace'),
-    };
-    if (nextTask) return {
-      id: 'today', tone: 'today' as const, label: '今天',
-      status: skillGap ? '下一步 · 补短板' : '下一题',
-      title: nextTask.title,
-      subtitle: skillGap ? `短板：${skillGap}` : undefined,
-      action: '前往练习',
-      onAction: () => onNavigate('journey'),
-    };
-    if (skillGap) return {
-      id: 'today', tone: 'today' as const, label: '今天', status: '下一步',
-      title: `去题库补「${skillGap}」`,
-      action: '浏览题库',
-      onAction: () => onNavigate('catalog'),
-    };
-    return {
-      id: 'today', tone: 'today' as const, label: '今天', status: '可继续练习',
-      title: '当前题目暂无下一档',
-      action: '浏览题库',
-      onAction: () => onNavigate('catalog'),
-    };
-  })()];
-  const homeCards: TaskDeckCard[] = [
-    reviewCards[0],
-    ...(report ? [{ id: 'past', tone: 'past' as const, label: '上次', metric: report.score.voided || !hasJudgment ? undefined : percent(report.score.ratio), status: report.score.voided ? '本次不计分' : !hasJudgment ? '无判定结果' : report.report_attribution?.counts_toward_mastery === false ? '不计入掌握度' : undefined, title: report.score.voided ? '结果已作废' : report.score.disqualified ? '结果不合格' : '练习结果', subtitle: report.score.voided ? '本次结果不计入成绩' : resultLine, action: '查看报告', onAction: () => onNavigate('report') }] : []),
-
-    ...(nextTask && reviewCount ? [{ id: 'next', tone: 'next' as const, label: '接下来', title: nextTask.title, subtitle: skillGap ? `短板：${skillGap}` : undefined, action: '查看题目', onAction: () => onNavigate('journey') }] : []),
-    ...(data.transfer?.candidate ? [{ id: 'transfer', tone: 'transfer' as const, label: '换题', title: data.transfer.candidate.title, action: '查看题目', onAction: () => onNavigate('transfer') }] : []),
-  ];
-
-  const [catalog, setCatalog] = useState<CatalogData>();
-  useEffect(() => {
-    if (route !== 'home' && route !== 'journey') return;
-    let active = true;
-    setCatalog(undefined);
-    loadCatalog(session).then(result => {
-      if (active) setCatalog(result);
-    }).catch(() => { /* 题库不可用时仍可继续练习。 */ });
-    return () => { active = false; };
-  }, [session, route, data.dashboard]);
-
-  const tasks = (catalog?.chapters ?? catalog?.sections ?? []).flatMap(group => group.tasks);
   const history = data.dashboard.history ?? [];
-  const heatWeeks = history.length ? buildHeatWeeks(history) : [];
 
-  // 同一道题开过几次就有几条会话。按题号去重，保留最新一条并记住次数：
-  // 次数本身是信息（来回做过几轮），重复的题号不是。
-  const recentByTask = (() => {
-    const seen = new Map<string, { task_id: string; submitted: boolean; count: number }>();
-    for (const item of data.dashboard.recent_sessions) {
-      const previous = seen.get(item.task_id);
-      seen.set(item.task_id, {
-        task_id: item.task_id,
-        submitted: item.submitted,
-        count: (previous?.count ?? 0) + 1,
-      });
-    }
-    return [...seen.values()].reverse();
-  })();
+
+  // 同题只保留最新会话。
+  const seen = new Set<string>();
+  const recentByTask = data.dashboard.recent_sessions.filter(({ task_id }) => {
+    if (seen.has(task_id)) return false;
+    seen.add(task_id);
+    return true;
+  });
 
   const run = async (action: () => Promise<StartedSession>) => {
     setBusy(true);
@@ -240,76 +149,106 @@ export const LiveExperience: React.FC<{
   };
 
   const actionFeedback = actionError && <p role="alert" className="live-feedback live-feedback--error">{actionError}</p>;
+  const openTask = (id: string, redo = false) => run(() => startCatalogTask(session, id, redo));
+  const next = !report ? {
+    label: '当前练习', title: current?.title ?? '继续当前题目', action: '继续做题',
+    start: () => onNavigate('workspace'),
+  } : focusedTask ? {
+    label: '专项练习', title: focusedTask.title, action: focusedTask.state === 'open' ? '继续练习' : '开始练习',
+    start: () => openTask(focusedTask.task_id, focusedTask.state === 'tried'),
+  } : nextTask ? {
+    label: '下一题', title: nextTask.title, action: '开始下一题',
+    start: () => run(() => startPractice(session, { kind: 'next' })),
+  } : skillGap ? {
+    label: '巩固练习', title: skillGap, action: '查看相关题目', start: () => onSearch(skillGap),
+  } : data.transfer?.candidate ? {
+    label: '换个场景', title: data.transfer.candidate.title, action: '换题试试',
+    start: () => run(() => startTransfer(session)),
+  } : {
+    label: '自由练习', title: '试试其他章节', action: '浏览题库', start: () => onSearch(''),
+  };
+  const due = review?.today[0];
+  const focus = due ? {
+    label: '今日复习', title: due.task_title ?? due.skill,
+    action: '查看复习', start: () => onNavigate('reminder'),
+  } : next;
+  const nextButton = <Button disabled={busy} onClick={next.start}>{next.action} →</Button>;
 
   useEffect(() => {
     if (route !== 'evidence' || !data.evidence?.trace_available) return;
-    const firstCallIndex = expandedAssertion?.call_indices[0];
+    const firstCallIndex = expandedAssertion?.call_indices[0] ?? expandedCallIndex;
     if (firstCallIndex == null) return;
     const frame = window.requestAnimationFrame(() => {
       document.getElementById(`evidence-call-${firstCallIndex}`)?.scrollIntoView({ block: 'nearest' });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [expandedAssertion, route, data.evidence]);
+  }, [expandedAssertion, expandedCallIndex, route, data.evidence]);
 
   if (route === 'home') return <div className="live-stack live-dashboard">
     <section className="welcome">
       <h1><span>Agent</span> 练习场</h1>
       <form role="search" onSubmit={e => { e.preventDefault(); onSearch(String(new FormData(e.currentTarget).get('q') ?? '')); }}>
         <svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-        <input name="q" aria-label="搜索题库" placeholder="搜索题目、技能或章节" />
+        <input name="q" aria-label="搜索题库" placeholder="题目、技能或章节" />
         <button>搜索</button>
       </form>
     </section>
     <div className="study-focus">
       <section>
-        <small>{homeCards[0].label} · {homeCards[0].status}</small>
-        <h2>{homeCards[0].title}</h2>
-        <Button onClick={homeCards[0].onAction}>{homeCards[0].action}　→</Button>
-        {homeCards.slice(1).map(card => <button className="study-link" key={card.id} title={card.title} onClick={card.onAction}>{card.label} · {card.action}</button>)}
+        <small>{focus.label}</small>
+        <h2><TaskTitle title={focus.title} skill={!due && focusedTask ? skillGap : undefined}/></h2>
+        <div className="study-actions">
+          <Button disabled={busy} onClick={focus.start}>{focus.action} →</Button>
+          {due && focusedTask && <button className="study-link" disabled={busy} onClick={next.start}>专项练习</button>}
+          {report && <button className="study-link" onClick={() => onNavigate('report')}>本次报告</button>}
+          {!(due && focusedTask) && data.transfer?.candidate && focus.action !== '换题试试' && <button className="study-link" onClick={() => onNavigate('transfer')}>换题试试</button>}
+        </div>
+        {actionFeedback}
       </section>
       <section className="study-summary">
         <h2>学习进度</h2>
-        {catalog && <><p><b>{catalog.stats.passed}</b> / {catalog.stats.total} 题满分通过</p>
-          <progress aria-label="总进度" value={catalog.stats.passed} max={catalog.stats.total || 1}/></>}
-        <button onClick={() => onNavigate('reminder')}>待复习 {reviewCount} 项 →</button>
-        {data.dashboard.latest_submission && <button onClick={() => onNavigate('report')}>上次成绩 {percent(data.dashboard.latest_submission.score_ratio)}</button>}
+        {catalog && <>
+          <p><b>{catalog.stats.done}</b> / {catalog.stats.total} 已交卷<span>满分 {catalog.stats.passed} 题</span></p>
+          <progress aria-label="已交卷进度" value={catalog.stats.done} max={catalog.stats.total || 1}/>
+        </>}
+        <button onClick={() => onNavigate('reminder')}>{reviewCount ? `待复习 ${reviewCount} 项` : '暂无复习'} →</button>
+        {report && hasJudgment && !report.score.voided && !report.score.disqualified &&
+          <button onClick={() => onNavigate('report')}>{reference ? '参考' : ''}得分 {percent(report.score.ratio)}</button>}
       </section>
     </div>
+    <StudyRecord history={history} demo={data.dashboard.learner.user_id === 'demo-history'}/>
+    {!report && !due && <section className="mission-banner">
+      <WeatherIcon/>
+      <div><small>入门体验（不计分）</small><h2>今天适合去室外打球吗？</h2></div>
+      <Button variant="secondary" onClick={() => setIntro(true)}>试一试 →</Button>
+    </section>}
+    {intro && <FirstMission onClose={() => setIntro(false)} onStart={() => onNavigate('workspace')}/>}
     {catalog?.chapters?.length ? <section className="chapter-status">
         <header><h2>章节进度</h2><button onClick={() => onSearch('')}>进入题库 →</button></header>
-        {catalog.chapters.map(ch => <div key={ch.id}>
-          <span>{ch.title}</span><small>{ch.passed} / {ch.total}</small>
-          <progress aria-label={ch.title} value={ch.passed} max={ch.total || 1} />
-        </div>)}
+        {catalog.chapters.map(ch => {
+          const done = ch.tasks.filter(task => task.done).length;
+          return <div key={ch.id}>
+            <button onClick={() => onSearch(ch.title)}>{ch.title} ›</button>
+            <small>已交 {done} / {ch.total}　满分 {ch.passed}</small>
+            <progress aria-label={ch.title + '已交卷'} value={done} max={ch.total || 1} />
+          </div>;
+        })}
       </section> : null}
     {recentByTask.length > 0 && <section className="home-recent">
-        <h2>最近练习 · 累计练过 {data.dashboard.trained_tasks ?? recentByTask.length} 题</h2>
-        {/* 同一道题开过几次就有几条会话，原样列出来是几条一样的题号。
-            按题号去重、只留最新一条，并写明开过几次——次数本身是信息。 */}
-        <ul>{recentByTask.slice(0, 5).map((item) => <li key={item.task_id}>
-          <b title={item.task_id}>{tasks.find(task => task.task_id === item.task_id)?.title ?? item.task_id}</b>
-          <span>{item.count > 1 ? `开过 ${item.count} 次 · ` : ''}{item.submitted ? '已交卷' : '未交卷'}</span>
-        </li>)}</ul>
+        <h2>最近练习</h2>
+        <ul>{recentByTask.slice(0, 5).map((item) => {
+          const task = tasks.find(t => t.task_id === item.task_id);
+          const label = task?.state === 'open' && task.done ? '重练中'
+            : task?.done || item.submitted ? '已交卷' : '进行中';
+          return <li key={item.task_id}>
+            <b><TaskTitle title={task?.title ?? item.task_id} compact/></b>
+            <span>{label}</span>
+          </li>;
+        })}</ul>
       </section>}
-    {history.length > 0 && <section className="home-record" aria-label="近 12 周战绩">
-      <div className="home-record__head">
-        <h2>战绩</h2>
-        <span>近 12 周 · {history.length} 次交卷</span>
-      </div>
-      <div className="home-heatmap" role="img" aria-label={`近 12 周共 ${history.length} 次有效交卷，颜色越亮分数越高`}>
-        {heatWeeks.map((week, weekIndex) => <div className="home-heatmap__week" key={weekIndex}>
-          {week.map((day) => <span
-            key={day.key}
-            className={`heat-cell${day.future ? ' is-future' : ''}${day.level >= 0 ? ` heat-cell--l${day.level}` : ''}`}
-            title={day.label || undefined}
-          />)}
-        </div>)}
-      </div>
-    </section>}
     {data.dashboard.skill_states.length > 0 && <section className="home-profile" aria-label="能力画像">
       <div className="home-profile__head">
         <h2>能力画像</h2>
-        <span>{data.dashboard.skill_states.length} 项掌握度</span>
       </div>
       <div className="home-profile__list">
         {data.dashboard.skill_states.map((skill) => {
@@ -324,34 +263,40 @@ export const LiveExperience: React.FC<{
   </div>;
 
   if (route === 'report') return <div className="live-stack phosphor">
-    <header className="live-page-header"><h1>报告</h1></header>
-    {!report ? <Card className="live-empty"><h2>还没有报告</h2><p>完成这道题后再来看。</p><Button onClick={() => onNavigate('workspace')}>继续做题</Button></Card> : <>
-      <ReportSummary
-        score={report.score.voided || !hasJudgment ? '—' : percent(report.score.ratio)}
-        scoreLabel={report.score.voided ? '本次不计分' : reference ? '产物得分（参考）' : hasJudgment ? '本次得分' : '暂无判定结果'}
-        result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格' : resultLine}
-      />
-      <p className="live-feedback">这一页判的是本次的调用序列与写出的产物。</p>
-      <p className="live-feedback">
-        来源：{report.submission.provenance === 'session_ledger'
-          ? '平台账本（每次工具调用由服务端记录）。'
-          : '自报（未对账）——调用记录由提交方提供，平台没有逐条核对过。'}
-      </p>
-      {report.verification &&
+    <header className="live-page-header"><h1>练习报告</h1></header>
+    {!report ? <Card className="live-empty"><h2>还没有报告</h2><Button onClick={() => onNavigate('workspace')}>继续做题</Button></Card> : <>
+      <div className="report-lead">
+        <ReportSummary task={current?.title}
+          score={report.score.voided || !hasJudgment ? '—' : percent(report.score.ratio)}
+          scoreLabel={report.score.voided ? '本次不计分' : reference ? '产物得分（参考）' : hasJudgment ? '本次得分' : '暂无判定结果'}
+          result={report.score.voided ? '本次结果已作废' : report.score.disqualified ? '本次结果不合格'
+            : eligible && issueGroups.length ? `${passed.length} 项通过，${resultLine}` : resultLine}
+        />
+        <div className="report-next">
+          <small>{next.label}</small><h2><TaskTitle title={next.title} skill={focusedTask ? skillGap : undefined}/></h2>
+          <div className="study-actions">{nextButton}
+            <button className="study-link" disabled={busy} onClick={() => openTask(report.submission.task_id, true)}>再练本题</button>
+          </div>
+          {actionFeedback}
+        </div>
+      </div>
+      {!eligible && report.verification &&
         <p className="live-feedback" role="status"><strong>{report.verification.label}</strong>：{report.verification.note}</p>}
       {report.report_attribution?.counts_toward_mastery === false &&
-        <p className="live-feedback" role="status">本次结果不计入掌握度，不能仅凭这次分数判断能力。</p>}
-      <VerdictStrip assertions={report.assertions} />
+        <p className="live-feedback" role="status">本次不计入掌握度。</p>}
+      {eligible && passed.length > 0 && <div className="win-list">
+        {passed.map(item => <span key={item.id}><AssertionMark state="pass" size={16}/>{passedLabels[item.id] ?? item.title}</span>)}
+      </div>}
       {report.annotations?.map((item) => <p key={item.code} className="live-feedback">{item.text}</p>)}
       {issueGroups.map((group) => <section key={group.state} className="live-report-section">
         <h2>{group.label}</h2>
-        <div className="live-issue-list">{group.items.map((item) => <details key={item.id} className="live-issue">
+        <div className="live-issue-list">{group.items.map((item, index) => <details key={item.id} open={index === 0} className="live-issue">
           <summary><AssertionMark state={item.state} size={20} /><span className="live-issue__title">{item.title}</span><ChevronIcon /></summary>
           <div className="live-issue__detail">
             {group.state === 'unscored'
-              ? <p>这一项这次没判——缺的是证据，不是你会不会。</p>
+              ? <p>缺少判定证据。</p>
               : <>
-                {group.state === 'blocked' && <p>这一项没跑完，请结合本次记录查看原因。</p>}
+                {group.state === 'blocked' && <p>请查看中断前的调用记录。</p>}
                 {item.pattern_notes?.map((note, index) => <React.Fragment key={index}>
                   <p>{note.text}</p>
                   {note.hint && <p className="live-issue__hint">下一步：{note.hint}</p>}
@@ -361,9 +306,30 @@ export const LiveExperience: React.FC<{
           </div>
         </details>)}</div>
       </section>)}
-      {passed.length > 0 && <details className="live-disclosure live-passed"><summary><span>已通过 {passed.length} 项</span><ChevronIcon /></summary>
-        <ul>{passed.map((item) => <li key={item.id}>{item.title}</li>)}</ul>
-      </details>}
+      {gapId === 'tool_param_validation' && <ParameterDrill />}
+      {data.evidence?.trace_available && data.evidence.calls.length > 0 && <section className="run-timeline">
+        <h2>调用过程</h2>
+        <ol>{data.evidence.calls.map(call => <li key={call.call_index}>
+          <button onClick={() => {
+            setExpandedAssertionId(null);
+            setExpandedCallIndex(call.call_index);
+            onNavigate('evidence');
+          }}>
+            <span>{call.call_index}</span><code>{call.name}</code>
+            <Tag tone={call.status === 'success' ? 'pass' : 'warn'}>{evidenceCallStatus(call)}</Tag>
+            <span aria-hidden="true">›</span>
+          </button>
+        </li>)}</ol>
+      </section>}
+      <details className="report-basis">
+        <summary>评分依据与记录来源</summary>
+        <p className="live-feedback">评分依据包括本次的工具调用过程和最终产物。</p>
+        <p className="live-feedback">{report.submission.provenance === 'session_ledger'
+          ? '服务端记录了每次工具调用。'
+          : '调用记录由提交方提供，平台没有逐条核对。'}</p>
+        {eligible && report.verification && <p className="live-feedback"><strong>{report.verification.label}</strong>　{report.verification.note}</p>}
+        <VerdictStrip assertions={report.assertions} />
+      </details>
       <div className="live-footer-links"><button type="button" onClick={() => onNavigate('evidence')}>查看练习过程 <span aria-hidden="true">→</span></button>
         <a href={`${sessionUrl}/report`} target="_blank" rel="noreferrer">完整报告 <span aria-hidden="true">↗</span></a></div>
     </>}
@@ -371,10 +337,7 @@ export const LiveExperience: React.FC<{
 
   if (route === 'journey') return <div className="live-stack">
     <header className="live-page-header"><h1>练习</h1></header>
-    {report ? data.practice.next ? <PracticeCard label="下一题" title={data.practice.next.title}>
-      <Button disabled={busy} onClick={() => run(() => startPractice(session, { kind: 'next' }))}>开始练习 <span aria-hidden="true">→</span></Button>
-    </PracticeCard> : <Card className="live-empty"><h2>当前题目暂无下一档</h2><Button onClick={() => onNavigate('catalog')}>浏览题库 <span aria-hidden="true">→</span></Button></Card>
-      : <PracticeCard title="继续当前题目"><Button onClick={() => onNavigate('workspace')}>继续做题 <span aria-hidden="true">→</span></Button></PracticeCard>}
+    <PracticeCard label={next.label} title={next.title}>{nextButton}</PracticeCard>
     {reviewCount > 0 && <button className="live-quiet-row" type="button" onClick={() => onNavigate('reminder')}><span>今日复习</span><strong>{reviewCount} 项</strong><ArrowIcon /></button>}
     <button className="live-quiet-row" type="button" onClick={() => onNavigate('catalog')}><span>浏览全部题目</span><ArrowIcon /></button>
     {(data.transfer?.candidate || report || data.hints?.levels.some((item) => item.available)) && <details className="live-disclosure live-more">
@@ -391,7 +354,7 @@ export const LiveExperience: React.FC<{
 
   if (route === 'training') return <div className="live-stack">
     <header className="live-page-header"><h1>下一题</h1><Button variant="secondary" onClick={() => onNavigate('journey')}>返回</Button></header>
-    {data.practice.next ? <Card className="live-next-card"><span className="live-eyebrow">接下来</span><h2>{data.practice.next.title}</h2>
+    {data.practice.next ? <Card className="live-next-card"><h2><TaskTitle title={data.practice.next.title}/></h2>
       <Button disabled={busy} onClick={() => run(() => startPractice(session, { kind: 'next' }))}>开始练习 <span aria-hidden="true">→</span></Button>
     </Card> : <Card className="live-empty"><h2>还没有下一题</h2><p>{report ? '试试其他练习方式。' : '先完成手上的题目。'}</p></Card>}
     {actionFeedback}
@@ -399,7 +362,7 @@ export const LiveExperience: React.FC<{
 
   if (route === 'reminder') return <div className="live-stack">
     <header className="live-page-header"><h1>复习</h1></header>
-    {!review ? <Card className="live-empty"><h2>复习数据暂不可用</h2><p>稍后重新打开页面查看。</p></Card> : review.empty ? <Card className="live-empty"><h2>{review.headline}</h2><p>去练习新题目，积累复习内容吧。</p><Button onClick={() => onNavigate('journey')}>去练习 <span aria-hidden="true">→</span></Button></Card> :
+    {!review ? <Card className="live-empty"><h2>复习数据暂不可用</h2><p>稍后重新打开页面查看。</p></Card> : review.empty ? <Card className="live-empty"><h2>{review.headline}</h2><p><TaskTitle title={next.title}/></p>{nextButton}</Card> :
       <ReviewQueue
         tasks={review.today.map((item) => ({
           id: item.review_id,
@@ -416,8 +379,7 @@ export const LiveExperience: React.FC<{
   if (route === 'evidence') return <div className="live-stack">
     <header className="page-heading"><h1>证据与轨迹</h1><Button variant="secondary" onClick={() => onNavigate('report')}>返回报告</Button></header>
     {!report ? <Card className="live-empty">
-      <h2>这条会话还没有交卷</h2>
-      <p>练习过程要在交卷之后才有——这里会列出每一步工具调用，以及每条判定检视了哪几步。</p>
+      <h2>尚未交卷</h2>
       <div className="report-actions">
         <Button onClick={() => onNavigate('catalog')}>去题库选题 <span aria-hidden="true">→</span></Button>
         <Button variant="secondary" onClick={() => onNavigate('workspace')}>继续这道题</Button>
@@ -426,7 +388,7 @@ export const LiveExperience: React.FC<{
       <h2>证据地图暂不可用</h2>
       <p>报告已生成，但当前无法读取证据地图，请稍后重试。</p>
     </Card> : <>
-      <Card><h2>工具调用 · {data.evidence.calls.length} 步</h2>
+      <Card><h2>工具调用</h2>
         {!data.evidence.trace_available && <p>这份报告没有完整、可信的调用轨迹。</p>}
         <div className="live-skill-list evidence-call-list">{data.evidence.calls.map((call) => {
           const reviewedBy = data.evidence!.assertions.filter((item) => item.call_indices.includes(call.call_index));
@@ -445,7 +407,7 @@ export const LiveExperience: React.FC<{
               onClick={() => setExpandedCallIndex((current) => current === call.call_index ? null : call.call_index)}
             >
               <span className="evidence-call__name">
-                <span>第 {call.call_index} 步 · {call.name}</span>
+                <span>#{call.call_index} {call.name}</span>
                 <small>{reviewedBy.length ? `${reviewedBy.length} 条判定检视了这一步` : '查看判定关联'}</small>
               </span>
               <span className="evidence-call__status">
@@ -511,7 +473,7 @@ export const LiveExperience: React.FC<{
 
   if (route === 'transfer') return <div className="live-stack">
     <header className="live-page-header"><h1>换题试试</h1><Button variant="secondary" onClick={() => onNavigate('journey')}>返回</Button></header>
-    <Card className="live-next-card"><span className="live-eyebrow">新题型</span><h2>{!data.transfer ? '换题数据暂不可用' : data.transfer.candidate?.title ?? '暂时没有合适的题目'}</h2>
+    <Card className="live-next-card"><h2>{!data.transfer ? '换题数据暂不可用' : data.transfer.candidate ? <TaskTitle title={data.transfer.candidate.title}/> : '暂时没有合适的题目'}</h2>
       {data.transfer?.candidate && <Button disabled={busy} onClick={() => run(() => startTransfer(session))}>开始练习 <span aria-hidden="true">→</span></Button>}
     </Card>
     {actionFeedback}

@@ -18,9 +18,10 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 
-rem --- interpreter discovery (same rule as go.bat / verify.bat) --------------
+rem Prefer the project venv, then the shared Agent Arena workspace venv.
 set PY=
 if exist ".venv\Scripts\python.exe" set PY=".venv\Scripts\python.exe"
+if not defined PY if exist "..\.venv-agent-arena\Scripts\python.exe" set PY="..\.venv-agent-arena\Scripts\python.exe"
 if not defined PY if exist "%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe" set PY="%USERPROFILE%\.workbuddy\binaries\python\envs\default\Scripts\python.exe"
 if not defined PY set PY=python
 

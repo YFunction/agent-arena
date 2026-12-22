@@ -1,0 +1,106 @@
+.mission-banner,.report-next,.run-timeline,.report-basis,.parameter-drill,.first-mission {
+  background:var(--color-bg-primary); color:var(--color-text-primary);
+  border:1px solid var(--color-border-soft); border-radius:16px; padding:20px 24px;
+}
+.mission-banner {
+  display:flex; align-items:center; gap:20px; padding-block:14px;
+  background:linear-gradient(105deg,var(--color-accent-soft),transparent 80%),var(--color-bg-primary);
+}
+.weather-icon { width:116px; color:var(--color-accent); flex:none; }
+.mission-banner h2,.report-next h2,.run-timeline h2 { font-size:19px; margin:6px 0; }
+.mission-banner p,.first-mission p,.report-basis,.parameter-drill { font-size:14px; line-height:1.7; }
+.mission-banner small,.report-next small,.first-mission header { color:var(--color-code-text); font-size:13px; font-weight:600; }
+.mission-banner .apple-btn { margin-left:auto; flex:none; }
+.first-mission { margin:auto; width:min(92vw,520px); box-shadow:var(--shadow-modal); }
+.first-mission::backdrop { background:#0b203960; backdrop-filter:blur(5px); }
+.first-mission header { display:flex; align-items:center; justify-content:space-between; }
+.first-mission header button { background:none; border:0; font-size:22px; cursor:pointer; padding:0 6px; }
+.first-mission progress { margin:12px 0 20px; }
+.first-mission h2 { font-size:22px; }
+.mission-chat { margin:18px 0; display:grid; gap:10px; }
+.mission-chat p { justify-self:end; background:var(--color-accent-soft); padding:10px 14px; border-radius:12px 12px 0 12px; }
+.mission-chat p:nth-child(even) { justify-self:start; background:var(--color-bg-subtle); border-radius:12px 12px 12px 0; }
+.first-mission pre { color:var(--color-code-text); background:var(--color-code-bg); padding:14px; border-radius:10px; white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.6 var(--font-mono); }
+.mission-options,.parameter-drill form { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:14px; }
+.mission-options .apple-btn,.parameter-drill .apple-btn { font-size:14px; padding:9px 13px; }
+.first-mission select,.parameter-drill input { padding:5px; border:1px solid var(--color-border-control); border-radius:6px; color:var(--color-text-primary); background:var(--color-bg-primary); }
+.parameter-drill input { width:78px; }
+.first-mission [role=status]:not(:empty),.parameter-drill [role=status]:not(:empty) { margin-top:16px; font-size:14px; color:var(--color-code-text); }
+.report-lead { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.report-lead .live-report-score { padding:20px 24px; border-radius:16px; }
+.report-lead .arena-scoreline strong { font-size:44px; }
+.report-lead .arena-scoreline__task { font-size:16px; }
+.report-next { background:linear-gradient(110deg,var(--color-accent-soft),transparent),var(--color-bg-primary); }
+.win-list { display:flex; gap:8px 18px; flex-wrap:wrap; font-size:14px; color:var(--color-text-secondary); }
+.win-list span { display:inline-flex; align-items:center; gap:6px; }
+.win-list svg { --mark-ink:var(--color-status-pass); }
+.report-lead ~ .live-report-section { max-width:none; margin:0; padding:0; border:0; }
+.run-timeline ol { list-style:none; max-height:300px; overflow:auto; padding:0; margin-top:12px; }
+.run-timeline button {
+  display:grid; align-items:center; gap:12px; grid-template-columns:auto minmax(0,1fr) auto auto;
+  width:100%; cursor:pointer; background:none; border:0; font-size:14px; padding:7px; text-align:left;
+}
+.run-timeline button:hover { background:var(--color-bg-subtle); }
+.run-timeline code { overflow-wrap:anywhere; }
+.run-timeline button > span:first-child { border-radius:50%; background:var(--color-accent-soft); color:var(--color-code-text); min-width:26px; line-height:26px; text-align:center; }
+.report-basis summary,.parameter-drill summary { cursor:pointer; font-weight:600; }
+.report-basis[open] summary,.parameter-drill[open] summary { margin-bottom:12px; }
+.report-basis .live-feedback { margin:6px 0; }
+@media(max-width:720px) {
+  .report-lead { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .report-lead .live-report-score,.report-next,.run-timeline,.report-basis,.parameter-drill,.first-mission { padding:16px; }
+  .mission-banner { display:grid; grid-template-columns:1fr 68px; padding:16px; gap:12px; }
+  .mission-banner div { grid-column:1; grid-row:1; }
+  .mission-banner .apple-btn { grid-column:1/-1; margin:0; }
+  .weather-icon { width:72px; grid-column:2; grid-row:1; }
+  .run-timeline button { padding-inline:0; gap:7px; font-size:13px; }
+  .live-dashboard .home-recent { padding:18px; }
+  .home-recent li { align-items:center; }
+  .home-recent .task-labels,.record-detail .task-labels { display:flex; margin:4px 0 0; }
+  .live-stack,.workspace-stack { grid-template-columns:minmax(0,1fr); }
+  .report-lead .arena-scoreline__task { max-width:100%; }
+  .report-next .study-actions { margin-top:12px; gap:8px 12px; }
+}
+@media print {
+  .report-next,.parameter-drill { display:none; }
+  .report-lead { display:block; }
+  .run-timeline ol { max-height:none; }
+}
+
+/* 入场只做短距离位移。切换热力格时只更新当日详情，避免整张卡片重新播放。 */
+@keyframes learning-enter {
+  from { opacity:.35; transform:translateY(5px); }
+  to { opacity:1; transform:translateY(0); }
+}
+@keyframes lesson-open {
+  from { opacity:0; transform:translateY(8px) scale(.985); }
+  to { opacity:1; transform:none; }
+}
+@keyframes skill-fill { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+@media (prefers-reduced-motion:no-preference) {
+  .live-dashboard,.studio,.workspace-stack,.live-stack {
+    --motion-ease:cubic-bezier(.2,.72,.3,1);
+  }
+  .live-dashboard > :is(.study-focus,.home-record,.chapter-status,.mission-banner,.home-recent,.home-profile),
+  .record-detail > div,.live-issue[open] .live-issue__detail,.studio .output article,
+  .first-mission .mission-chat p,.first-mission .mission-options,.first-mission pre {
+    animation:learning-enter 240ms var(--motion-ease) backwards;
+  }
+  .live-dashboard > .home-record { animation-delay:45ms; }
+  .live-dashboard > :is(.chapter-status,.mission-banner) { animation-delay:80ms; }
+  .live-dashboard > :is(.home-recent,.home-profile) { animation-delay:110ms; }
+  .record-detail > div,.studio .output article { animation-duration:165ms; }
+  .first-mission[open] { animation:lesson-open 240ms var(--motion-ease); }
+  .home-profile__bar i { transform-origin:left; animation:skill-fill 500ms var(--motion-ease); }
+  .live-dashboard progress::-webkit-progress-value { transition:width 420ms var(--motion-ease); }
+  .study-actions button,.mission-banner button,.studio footer button,.first-mission button,
+  .site-bar nav button,button.problem-line,button.heat-cell,.chapter-status button {
+    transition:background-color 160ms ease,color 160ms ease,transform 170ms cubic-bezier(.2,.72,.3,1),box-shadow 160ms ease;
+  }
+  @media (hover:hover) {
+    button.heat-cell:hover { transform:scale(1.13); }
+    .study-actions button:enabled:hover,.mission-banner button:hover,.chapter-status button:hover { transform:translateY(-1px); }
+  }
+  .study-actions button:enabled:active,.mission-banner button:active,.studio footer button:enabled:active,
+  .first-mission button:active,button.heat-cell:active { transform:scale(.97); transition-duration:80ms; }
+}

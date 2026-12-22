@@ -149,7 +149,7 @@ import uuid
 # B 线 PR 也在改的同一段 import 头，两处相邻会在合并时制造一处纯格式冲突。
 import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -813,17 +813,16 @@ def _schedule_after_submission(conn, report: dict, prep) -> None:
 
 # ── HTTP 层 ──────────────────────────────────────────────────────────────────
 
-HISTORY_LIMIT = 60
-
-
-def _history_cells(reports: list[dict], title_of, *, limit: int = HISTORY_LIMIT) -> list[dict]:
-    """首页战绩的格子：一格 = 一条**可信的**有效交卷（按时间升序，只留最近 limit 条）。
+def _history_cells(reports: list[dict], title_of, *, limit: int = 0, since: str = "") -> list[dict]:
+    """按时间升序返回有效交卷。日历按日期筛选，不能按次数截断某一天。
 
     三种结果不进战绩：作废（不算数）、参考结果（verification 不入掌握度）、
     不计掌握度的提交（缺过程等）。它们的分数不是能力证据，画进热力图会误导。
     """
     out: list[dict] = []
     for item in reports:
+        if since and (item.get("created_at") or "") < since:
+            continue
         report = item.get("report") or {}
         score = report.get("score") or {}
         if score.get("voided"):
@@ -1590,10 +1589,12 @@ npm run build</pre>
                 return "题目已下架"
             return task.get("title") or "未命名题目"
 
+        # 服务端时间使用 UTC，给浏览器按当地自然日截取 365 天留出时差。
+        since = (datetime.now(timezone.utc).date() - timedelta(days=366)).isoformat()
         return {"learner": {"user_id": session["user_id"]},
                 "latest_submission": latest_obj,
                 "current_task": current_task,
-                "history": _history_cells(reports, _title_of),
+                "history": _history_cells(reports, _title_of, since=since),
                 "trained_tasks": trained_tasks,
                 "skill_states": skills, "review": review, "recent_sessions": recent}
 

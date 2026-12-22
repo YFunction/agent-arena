@@ -1290,6 +1290,13 @@ def test_history_cells_keep_only_credible_results_and_cap_newest():
     assert [cell["score_ratio"] for cell in capped] == [0.2, 0.3, 0.4]
 
 
+def test_calendar_history_preserves_busy_days_and_filters_older_dates():
+    old = dict(_history_report(), created_at="2025-12-17T23:59:59Z")
+    recent = [dict(_history_report(), submission_id=str(i)) for i in range(65)]
+    cells = api._history_cells([old, *recent], lambda _: "题", since="2025-12-18")
+    assert [c["submission_id"] for c in cells] == [str(i) for i in range(65)]
+
+
 def test_dashboard_history_lists_recent_credible_submissions(roomy):
     opened = _open(roomy)
     token = opened["session"]["token"]

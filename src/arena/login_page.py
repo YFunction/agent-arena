@@ -27,11 +27,12 @@ _CSS = """
 .login-lead { margin: 0 0 6px; color: var(--ink-soft); font-size: 14px; }
 .login-form { display: flex; flex-direction: column; margin-top: 14px; }
 .login-form label { margin-top: 12px; font-size: 14px; color: var(--ink-soft); }
-.login-form input { margin-top: 5px; padding: 10px 12px; font: inherit; color: var(--ink);
+.login-form input { margin-top: 5px; min-width: 0; min-height: 44px; padding: 10px 12px;
+                    font: inherit; font-size: 16px; color: var(--ink);
                     background: #ffffff; border: 1px solid var(--line-input);
                     border-radius: var(--radius-sm); }
 .login-form input:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
-.login-btn { margin-top: 20px; padding: 10px 14px; font: inherit; font-weight: 600;
+.login-btn { margin-top: 20px; min-height: 44px; padding: 10px 14px; font: inherit; font-weight: 600;
              color: var(--on-brand); background: var(--brand); border: 0;
              border-radius: var(--radius-sm); cursor: pointer; }
 .login-note { margin: 14px 0 0; padding: 10px 12px; border-radius: var(--radius-sm);
@@ -39,8 +40,17 @@ _CSS = """
 .login-note--error { background: var(--bad-bg); color: var(--bad-ink); }
 .login-note--warn { background: var(--warn-bg); color: var(--warn-ink); }
 .login-note--info { background: var(--ok-bg); color: var(--ok-ink); }
-.login-foot { margin: 18px 0 0; color: var(--muted); font-size: 13px; }
-.login-foot a { color: var(--brand); }
+.login-foot { display: flex; justify-content: space-between; margin: 18px 0 0; font-size: 14px; }
+.login-foot a, .login-help summary { color: var(--brand); }
+.login-help { margin-top: 10px; font-size: 14px; color: var(--ink-soft); }
+.login-help summary { cursor: pointer; width: fit-content; line-height: 44px; }
+.login-help p { margin: 0; }
+@media (max-width: 480px) {
+  .login-body { padding: 16px; }
+  .login-card { padding: 20px; }
+  .login-card::before { margin-bottom: 12px; }
+  .login-form { margin-top: 6px; }
+}
 """
 
 
@@ -67,8 +77,7 @@ def render(*, error: str | None = None, notice: str | None = None,
                 "这台服务器还没有开通任何账号，请联系老师或管理员。</p>")
     body = (
         '<div class="login-card">'
-        "<h1>练习台登录</h1>"
-        '<p class="login-lead">用老师发给你的用户名和初始口令登录。</p>'
+        "<h1>登录</h1>"
         f"{note}"
         '<form class="login-form" method="post" action="/login">'
         '<label for="username">用户名</label>'
@@ -79,11 +88,11 @@ def render(*, error: str | None = None, notice: str | None = None,
         'autocomplete="current-password" required>'
         '<button class="login-btn" type="submit">登录</button>'
         "</form>"
-        '<p class="login-foot">登录后就是自己的工作台，进度和复习只记在自己名下。'
-        "还没有账号或忘了密码？找老师开一个或重置。</p>"
+        '<details class="login-help"><summary>登录遇到问题？</summary>'
+        "<p>请联系老师开通账号或重置密码。</p></details>"
         "</div>"
     )
-    return _page("登录 · 练习台", body)
+    return _page("登录 Agent Arena", body)
 
 
 def render_password(*, username: str, error: str | None = None,
@@ -97,8 +106,8 @@ def render_password(*, username: str, error: str | None = None,
     body = (
         '<div class="login-card">'
         "<h1>修改密码</h1>"
-        f'<p class="login-lead">当前账号：{html.escape(username)}。'
-        "改完后其他设备上的登录会失效，需要用新密码重新登录。</p>"
+        f'<p class="login-lead">{html.escape(username)}</p>'
+        '<p class="login-lead">修改后，其他设备需重新登录。</p>'
         f"{note}"
         '<form class="login-form" method="post" action="/password">'
         '<label for="old_password">当前密码</label>'
@@ -112,7 +121,7 @@ def render_password(*, username: str, error: str | None = None,
         'autocomplete="new-password" required>'
         '<button class="login-btn" type="submit">保存新密码</button>'
         "</form>"
-        '<p class="login-foot"><a href="/">返回工作台</a> · <a href="/logout">退出登录</a></p>'
+        '<p class="login-foot"><a href="/">返回工作台</a><a href="/logout">退出登录</a></p>'
         "</div>"
     )
-    return _page("修改密码 · 练习台", body)
+    return _page("修改密码 Agent Arena", body)

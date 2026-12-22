@@ -270,7 +270,7 @@ export const TaskDeck: React.FC<{ cards: TaskDeckCard[] }> = ({ cards }) => {
               data-active={isFront}
               aria-hidden={!isFront || undefined}
             >
-              <span className="task-deck__badge">{card.label}{status && ` · ${status}`}</span>
+              <span className="task-deck__badge">{card.label}{status && status !== card.label && <span>　{status}</span>}</span>
               <div className="task-deck__copy">
                 <div><h2>{card.title}</h2>{card.subtitle && <p>{card.subtitle}</p>}</div>
                 <button className="task-deck__action" type="button" tabIndex={isFront ? undefined : -1} onClick={card.onAction}>

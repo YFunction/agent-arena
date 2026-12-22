@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Button, Card } from '../components/Primitives';
+import { TaskTitle, taskParts } from '../components/TaskTitle';
 import {
   loadCatalog, startCatalogTask,
   type CatalogChapter, type CatalogData, type CatalogTask as Task,
@@ -125,6 +126,14 @@ export const CatalogPage: React.FC<{
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const allChapters = chaptersOf(data);
+  // 章节会覆盖多项技能。按题目所属的技能板块匹配，避免整章误命中。
+  const skillsByTask = new Map<string, string[]>();
+  for (const section of data.sections) {
+    for (const task of section.tasks) {
+      const id = task.task_id;
+      skillsByTask.set(id, [...(skillsByTask.get(id) ?? []), section.skill]);
+    }
+  }
   // 章节的 total/passed 用接口原值：进度条不该因为"筛出了 2 道"就显示成 2/2 满格。
   const visibleChapters = allChapters.filter(ch => !chapterId || ch.id === chapterId).map((chapter) => ({
     ...chapter,
@@ -132,7 +141,7 @@ export const CatalogPage: React.FC<{
       if (level && String(task.difficulty) !== level) return false;
       if (stateFilter === 'done' ? !task.done : stateFilter !== 'all' && task.state !== stateFilter) return false;
       if (!normalizedQuery) return true;
-      const haystack = [task.title, task.family_label, chapter.title, chapter.skills.join(' ')].join(' ');
+      const haystack = [task.title, ...taskParts(task.title).tags, task.family_label, chapter.title, ...(skillsByTask.get(task.task_id) ?? [])].join(' ');
       return haystack.toLocaleLowerCase().includes(normalizedQuery);
     }),
   })).filter((chapter) => chapter.tasks.length > 0);
@@ -146,7 +155,7 @@ export const CatalogPage: React.FC<{
         <button type="button" onClick={() => setActionError(null)} aria-label="关闭错误提示">×</button>
       </div>}
 
-      <header className="library-title"><h1>题库</h1><span>共 {data.stats.total} 题 · 已交卷 {data.stats.done} · 满分通过 {data.stats.passed}</span></header>
+      <header className="library-title"><h1>题库</h1><span>已交 {data.stats.done}/{data.stats.total}　满分 {data.stats.passed}</span></header>
       <div className="library-tools">
         <input aria-label="搜索题目" type="search" value={query} placeholder="搜索题目、技能或章节"
           onChange={e => change({ query: e.target.value })}/>
@@ -169,22 +178,20 @@ export const CatalogPage: React.FC<{
       <div className="library-list">
         <div className="problem-line"><span>状态</span><span>题目</span><span>难度</span><span>章节</span></div>
         {visibleChapters.flatMap(ch => ch.tasks.map(task => {
-          const title = task.title.split('（')[0];
-          const note = task.title.slice(title.length);
           const done = task.state === 'tried' || task.state === 'passed';
           const busy = starting !== null;
           return <div className="problem-row" key={task.task_id}>
             <button className="problem-line" disabled={busy}
-              title={task.title} aria-label={ACTION_LABELS[task.state] + ' · ' + task.title + ' · ' + STATE_LABELS[task.state]}
+              title={task.title} aria-label={ACTION_LABELS[task.state] + '，' + task.title + '，' + STATE_LABELS[task.state]}
               onClick={() => void handleStart(task.task_id)}>
               <small data-state={task.state}>{starting === task.task_id ? '打开中' : STATE_LABELS[task.state]}</small>
-              <span>{title}<small>{note}</small></span>
+              <TaskTitle title={task.title}/>
               <small data-level={task.difficulty}>{difficultyLabel(task.difficulty)}</small>
               <small>{ch.title}</small>
             </button>
             {done && <button type="button" className="problem-redo" disabled={busy}
               aria-busy={starting === `${task.task_id}:redo`}
-              title={`重新挑战 · ${task.title}`}
+              title={`重新挑战，${task.title}`}
               onClick={() => void handleStart(task.task_id, true)}>
               {starting === `${task.task_id}:redo` ? '正在新建…' : '重新挑战'}
             </button>}
