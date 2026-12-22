@@ -8,7 +8,7 @@
 #
 # 【2026-12-19 改：漏做这一步以前只让 R4 变 unscored，学习者不知道错在哪】
 # 建题时（B-24）靠 R4 的 `coverage_mode: all` 覆盖面：少调 check_export_status ⇒ 判
-# unscored、不归因。线上反馈（董科宏账号的 fix-006 只拿 0.75）暴露了它的毛病：报告
+# unscored、不归因。线上反馈（外部测试账号的 fix-006 只拿 0.75）暴露了它的毛病：报告
 # 只有「4 项通过、1 项未评分」，没有一条失败原因，也没有该给学习者的下一步。
 # 现在：
 #   · 新增 R6_confirm_before_report（trace_sequence，跨工具：check_export_status(success)

@@ -536,7 +536,7 @@ def test_coverage_mode_all_has_no_task_consumer_after_fix_006_moved_to_r6():
     """`coverage_mode: all` 现在没有真题消费者（2026-12-19 起），执行器语义仍由上面 6b 的合成用例守着。
 
     此前唯一消费者是 fix-006（2026-11-29，B-24）：少调 check_export_status ⇒ R4 判
-    unscored、不归因。线上反馈（董科宏账号的 fix-006 只拿 0.75）暴露了毛病——学习者
+    unscored、不归因。线上反馈（外部测试账号的 fix-006 只拿 0.75）暴露了毛病——学习者
     只看到「4 项通过、1 项未评分」，没有失败原因也不知道下一步。现在漏复核由专门断言
     R6_confirm_before_report 判 fail（skipped_confirm + 人话），R4 退回默认 any 只管调过的
     入参；同一件事不再同时被两条断言扣分。

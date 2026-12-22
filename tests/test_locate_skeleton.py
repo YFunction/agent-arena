@@ -368,7 +368,7 @@ def test_confirm_reply_does_not_leak_the_answer():
 def test_skipping_the_recheck_fails_a_dedicated_assertion_with_a_human_note():
     """漏了「写结论前回拉复核」必须判 fail 并给一句人话，不再只是 R4 未评分（2026-12-19）。
 
-    线上反馈（董科宏账号 fix-006 只拿 0.75）：以前只把「工具参数合规」标成 unscored，
+    线上反馈（外部测试账号 fix-006 只拿 0.75）：以前只把「工具参数合规」标成 unscored，
     报告 4 项通过 + 1 项未评分，学习者不知道错在哪。现在：
       · R6_confirm_before_report 判 fail、模式 skipped_confirm、归因多步任务分解；
       · R4 只管调过的入参（都合规）⇒ pass；
